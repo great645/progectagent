@@ -1,0 +1,93 @@
+server:
+  port: 8087
+
+spring:
+  application:
+    name: sales-agent
+  main:
+    web-application-type: servlet   # 同时引了 webflux 时强制使用 servlet 模式，避免 actuator 端点映射异常
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      password:
+      database: 0
+
+  # 数据库
+  datasource:
+    url: jdbc:mysql://localhost:3306/sales_agent?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: root
+    password: 230831
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+
+  # SQL 初始化（建表 + 测试数据，IF NOT EXISTS + INSERT IGNORE 安全重复执行）
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+      data-locations: classpath:db/data.sql
+
+  # JPA
+  jpa:
+    hibernate:
+      ddl-auto: update            # 启动时自动同步表结构（添加缺失列/索引，不删列）。sa_sales_rep.password_hash 缺失列问题由此修复
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+    defer-datasource-initialization: true  # schema.sql 在 JPA 之后执行（用于兼容首次启动时建表 + data.sql 插数据）
+
+# LangChain4j OpenAI 兼容接口 → DashScope
+langchain4j:
+  open-ai:
+    chat-model:
+      base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+      api-key: ${QIANWEN_API_KEY}
+      model-name: qwen3.7-max
+      temperature: 0.1          # 数据分析场景用低温度，减少随机性
+      max-tokens: 2048
+    streaming-chat-model:
+      base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+      api-key: ${QIANWEN_API_KEY}
+      model-name: qwen3.7-max
+      temperature: 0.1
+      max-tokens: 2048
+
+# Sa-Token 配置（轻量权限框架）
+# 注意：token-name 必须与前端 salesApi.ts 的 'sa-token' header 一致
+sa-token:
+  token-name: sa-token
+  timeout: 86400
+  is-concurrent: true
+  is-share: true
+  token-style: uuid
+  is-log: false
+
+# Actuator
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+  endpoint:
+    health:
+      show-details: always
+
+# 应用自定义配置
+sales-agent:
+  tool:
+    anomaly-threshold-days: 5
+    trend-drop-threshold: 0.3
+
+logging:
+  level:
+    com.jiangwei.salesAgent: DEBUG
+    dev.langchain4j: INFO
+app:
+  auth:
+    enabled: true

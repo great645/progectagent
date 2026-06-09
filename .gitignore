@@ -1,0 +1,82 @@
+# ========================
+# Java / Spring Boot
+# ========================
+*.class
+*.jar
+*.war
+*.ear
+*.log
+*.gz
+target/
+!.mvn/wrapper/maven-wrapper.jar
+
+# ========================
+# Node.js / Frontend
+# ========================
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# ========================
+# IDE
+# ========================
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+.factorypath
+
+# ========================
+# OS
+# ========================
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ========================
+# Env & Secrets
+# ========================
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# ========================
+# Debug / Temp
+# ========================
+debug-*.md
+控制台日志.md
+*.tmp
+*.bak
+*.swp
+*~
+
+# ========================
+# Data & Cache
+# ========================
+*.h2.db
+*.mv.db
+*.trace.db
+chroma/
+data/embeddings/
+
+# ========================
+# Python (RAG)
+# ========================
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# ========================
+# Misc
+# ========================
+*.exe
+*.dll
+*.so
+*.dylib
