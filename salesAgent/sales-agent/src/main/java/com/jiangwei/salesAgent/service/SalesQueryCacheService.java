@@ -1,5 +1,6 @@
 package com.jiangwei.salesAgent.service;
 
+import com.jiangwei.salesAgent.security.UserContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
@@ -20,7 +21,12 @@ public class SalesQueryCacheService {
     private long cacheTtlSeconds;
 
     public BigDecimal queryTotalAmountCached(Long regionId, LocalDate start, LocalDate end) {
-        String cacheKey = String.format("total_amount:%s:%s:%s",
+        // 缓存键必须带用户身份，避免不同角色/用户之间复用同一份汇总结果
+        if (UserContext.get() == null) {
+            return BigDecimal.ZERO;
+        }
+        String cacheKey = String.format("total_amount:%s:%s:%s:%s",
+                queryService.userCacheKey(),
                 regionId != null ? regionId : "all", start, end);
 
         Object cached = redisTemplate.opsForValue().get(cacheKey);

@@ -3,10 +3,8 @@ package com.jiangwei.salesAgent.tool;
 import com.jiangwei.salesAgent.dto.AnomalyDTO;
 import com.jiangwei.salesAgent.entity.Product;
 import com.jiangwei.salesAgent.entity.SalesRegion;
-import com.jiangwei.salesAgent.entity.SalesRep;
 import com.jiangwei.salesAgent.repository.ProductRepository;
 import com.jiangwei.salesAgent.repository.SalesRegionRepository;
-import com.jiangwei.salesAgent.repository.SalesRepRepository;
 import com.jiangwei.salesAgent.security.UserContext;
 import com.jiangwei.salesAgent.service.SalesQueryService;
 import dev.langchain4j.agent.tool.Tool;
@@ -15,7 +13,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -29,7 +26,6 @@ public class AnomalyDetectionTool {
 
     private final SalesQueryService queryService;
     private final SalesRegionRepository regionRepository;
-    private final SalesRepRepository repRepository;
     private final ProductRepository productRepository;
 
     @Value("${sales-agent.tool.anomaly-threshold-days:5}")
@@ -190,19 +186,9 @@ public class AnomalyDetectionTool {
     // 检测四：销售员业绩骤降
     // ============================================================
     private List<AnomalyDTO> detectRepPerformanceDrop() {
-        List<AnomalyDTO> result = new ArrayList<>();
-        LocalDate today = LocalDate.now();
-        LocalDate curStart = today.minusDays(30);
-        LocalDate prevStart = today.minusDays(60);
-        LocalDate prevEnd = today.minusDays(31);
-
-        for (SalesRep rep : repRepository.findByRole("SALES_REP")) {
-            BigDecimal current = queryService.queryTotalAmount(null,
-                    curStart, today); // 简化：实际应按 repId 查
-            // 实际实现需要 Repository 支持 repId 的 sumAmount
-            // 这里演示逻辑，完整实现见工具层单元测试那节
-        }
-        return result; // 简化返回空，完整实现在真实项目代码里
+        // 当前版本未实现按销售员的业绩骤降检测；
+        // 不使用全公司口径代替，避免向受限角色输出越权数据。
+        return List.of();
     }
 
     private int severityOrder(String severity) {
@@ -215,18 +201,23 @@ public class AnomalyDetectionTool {
 
     /**
      * 根据当前用户角色过滤可访问的大区列表。
-     * SALES_REP/MANAGER 只能看本大区，SALES_DIRECTOR 可看全部。
+     * SALES_MANAGER 只能看本大区，SALES_DIRECTOR 可看全部；
+     * SALES_REP 仅能看本人数据，不允许做大区级异常检测；
+     * 无上下文或未知角色时返回空列表（拒绝）。
      */
     private List<SalesRegion> getAccessibleRegions() {
         UserContext.UserInfo u = UserContext.get();
-        if (u == null || "SALES_DIRECTOR".equals(u.role())) {
+        if (u == null || u.role() == null) {
+            return List.of();
+        }
+        if ("SALES_DIRECTOR".equals(u.role())) {
             return regionRepository.findAll();
         }
-        if (("SALES_REP".equals(u.role()) || "SALES_MANAGER".equals(u.role())) && u.regionId() != null) {
+        if ("SALES_MANAGER".equals(u.role()) && u.regionId() != null) {
             return regionRepository.findAll().stream()
                     .filter(r -> r.getId().equals(u.regionId()))
                     .collect(Collectors.toList());
         }
-        return List.of(); // 未知角色或字段缺失：无权限
+        return List.of(); // SALES_REP / 未知角色：无大区级权限
     }
 }

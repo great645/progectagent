@@ -54,38 +54,50 @@ public class SalesQueryService {
 
     /**
      * 获取当前用户限定的大区ID。
-     * SALES_REP / SALES_MANAGER 返回本大区ID；
      * SALES_DIRECTOR 返回 null（不限定）；
-     * 未知角色或关键字段缺失时返回 -1L（拒绝访问）。
+     * SALES_MANAGER 返回本大区ID；
+     * SALES_REP 返回 -1（专员必须走 repId 级过滤，不能查大区汇总）；
+     * 无上下文、未知角色或关键字段缺失时返回 -1L（拒绝访问）。
      */
     private Long getRestrictedRegionId() {
         UserContext.UserInfo u = UserContext.get();
-        if (u == null) return null; // 无上下文时不限制（由拦截器保障）
+        if (u == null || u.role() == null) {
+            log.warn("无用户上下文访问销售数据，默认拒绝");
+            return -1L;
+        }
         String role = u.role();
         if (!VALID_ROLES.contains(role)) {
             log.warn("未知角色 [{}] 尝试访问数据，默认拒绝", role);
-            return -1L; // 未知角色：返回无效ID，查询结果为空
+            return -1L;
         }
         if ("SALES_DIRECTOR".equals(role)) return null; // 总监不限制
-        if ("SALES_REP".equals(role) || "SALES_MANAGER".equals(role)) {
+        if ("SALES_MANAGER".equals(role)) {
             if (u.regionId() == null) {
                 log.warn("角色 [{}] 的 regionId 为 null，默认拒绝", role);
-                return -1L; // 关键字段缺失：拒绝
+                return -1L;
             }
             return u.regionId();
         }
+        // SALES_REP：区域级汇总同样属于他人数据，禁止
         return -1L;
     }
 
     /**
      * 获取当前用户限定的销售员ID。
      * SALES_REP 返回本人 repId；
-     * 其他角色返回 null（不限定到个人）；
-     * SALES_REP 的 repId 为 null 时返回 -1L（拒绝访问）。
+     * SALES_MANAGER / SALES_DIRECTOR 返回 null（不限定到个人）；
+     * 无上下文、未知角色或关键字段缺失时返回 -1L（拒绝访问）。
      */
     private Long getRestrictedRepId() {
         UserContext.UserInfo u = UserContext.get();
-        if (u == null) return null;
+        if (u == null || u.role() == null) {
+            log.warn("无用户上下文访问销售数据，默认拒绝");
+            return -1L;
+        }
+        if (!VALID_ROLES.contains(u.role())) {
+            log.warn("未知角色 [{}] 尝试访问数据，默认拒绝", u.role());
+            return -1L;
+        }
         if (!"SALES_REP".equals(u.role())) return null;
         if (u.repId() == null) {
             log.warn("SALES_REP 的 repId 为 null，默认拒绝");
@@ -109,6 +121,17 @@ public class SalesQueryService {
             Long restrictedRegionId = getRestrictedRegionId();
             if (restrictedRegionId != null) {
                 if (restrictedRegionId < 0) return Collections.emptyList(); // 拒绝
+                // SALES_MANAGER 传入的 repId 必须属于本大区，否则拒绝
+                if (repId != null) {
+                    boolean sameRegion = repRepository.findById(repId)
+                            .map(rep -> restrictedRegionId.equals(rep.getRegionId()))
+                            .orElse(false);
+                    if (!sameRegion) {
+                        log.warn("SALES_MANAGER 尝试查询非本大区销售员 repId={}", repId);
+                        return Collections.emptyList();
+                    }
+                    return executeQueryOrders(repId, null, start, end);
+                }
                 regionId = restrictedRegionId;
             }
         }
@@ -210,8 +233,8 @@ public class SalesQueryService {
 
     /**
      * 大区排名。
-     *   - SALES_REP 仅返回本人所在大区（单条）
-     *   - SALES_MANAGER 同上（本人管辖大区）
+     *   - SALES_REP 无大区汇总权限，返回空
+     *   - SALES_MANAGER 仅本人管辖大区（单条）
      *   - SALES_DIRECTOR 全部
      */
     @Cacheable(value = "region-ranking",
@@ -241,20 +264,26 @@ public class SalesQueryService {
 
     /**
      * 产品排名。
-     *   - SALES_REP   限定本大区
+     *   - SALES_REP   仅本人
      *   - SALES_MANAGER 限定本大区
      *   - SALES_DIRECTOR 全部
      */
     @Cacheable(value = "product-ranking",
             key = "#root.target.userCacheKey() + '_' + #start.toString() + '_' + #end.toString() + '_' + #topN")
     public List<ProductSalesDTO> queryProductRanking(LocalDate start, LocalDate end, int topN) {
-        Long restrictedRegionId = getRestrictedRegionId();
+        Long restrictedRepId = getRestrictedRepId();
         List<Object[]> raw;
-        if (restrictedRegionId != null) {
-            if (restrictedRegionId < 0) return Collections.emptyList(); // 拒绝
-            raw = orderRepository.findProductRankingByRegion(restrictedRegionId, start, end);
+        if (restrictedRepId != null) {
+            if (restrictedRepId < 0) return Collections.emptyList(); // 无上下文/未知角色：拒绝
+            raw = orderRepository.findProductRankingByRep(restrictedRepId, start, end);
         } else {
-            raw = orderRepository.findProductRanking(start, end);
+            Long restrictedRegionId = getRestrictedRegionId();
+            if (restrictedRegionId != null) {
+                if (restrictedRegionId < 0) return Collections.emptyList(); // 拒绝
+                raw = orderRepository.findProductRankingByRegion(restrictedRegionId, start, end);
+            } else {
+                raw = orderRepository.findProductRanking(start, end);
+            }
         }
 
         Map<Long, Product> productMap = productRepository.findAll().stream()
@@ -280,7 +309,8 @@ public class SalesQueryService {
 
     /**
      * 月度趋势。
-     *   - SALES_REP/MANAGER 强制限定本大区
+     *   - SALES_REP 仅本人
+     *   - SALES_MANAGER 强制限定本大区
      *   - SALES_DIRECTOR 按入参
      */
     @Cacheable(value = "monthly-trend",
@@ -288,19 +318,26 @@ public class SalesQueryService {
     public List<MonthlyTrendDTO> queryMonthlyTrend(Long regionId, int months) {
         log.debug("查询月度趋势（未命中缓存）: regionId={}, months={}", regionId, months);
 
-        Long restrictedRegionId = getRestrictedRegionId();
-        Long effectiveRegionId;
-        if (restrictedRegionId != null) {
-            if (restrictedRegionId < 0) return Collections.emptyList(); // 拒绝
-            effectiveRegionId = restrictedRegionId; // SALES_REP/MANAGER 强制本大区
-        } else {
-            effectiveRegionId = regionId; // SALES_DIRECTOR/无上下文 透传
-        }
-
         LocalDate end = LocalDate.now();
         LocalDate start = end.minusMonths(months).withDayOfMonth(1);
 
-        List<Object[]> raw = orderRepository.findMonthlyTrend(effectiveRegionId, start, end);
+        Long restrictedRepId = getRestrictedRepId();
+        List<Object[]> raw;
+        if (restrictedRepId != null) {
+            if (restrictedRepId < 0) return Collections.emptyList(); // 无上下文/未知角色：拒绝
+            raw = orderRepository.findMonthlyTrendByRep(restrictedRepId, start, end);
+        } else {
+            Long restrictedRegionId = getRestrictedRegionId();
+            Long effectiveRegionId;
+            if (restrictedRegionId != null) {
+                if (restrictedRegionId < 0) return Collections.emptyList(); // 拒绝
+                effectiveRegionId = restrictedRegionId; // SALES_MANAGER 强制本大区
+            } else {
+                effectiveRegionId = regionId; // SALES_DIRECTOR 按入参
+            }
+            raw = orderRepository.findMonthlyTrend(effectiveRegionId, start, end);
+        }
+
         return raw.stream().map(row -> new MonthlyTrendDTO(
                 row[0].toString(),
                 new BigDecimal(row[1].toString()),
@@ -323,27 +360,41 @@ public class SalesQueryService {
     // ============================================================
 
     /**
-     * 查询产品最后出单日期——已加角色过滤。
-     * SALES_REP/MANAGER 只能查本大区内的产品。
+     * 查询产品最后出单日期——按角色过滤：
+     * SALES_REP 仅本人；SALES_MANAGER 本大区；SALES_DIRECTOR 全公司。
      */
     public LocalDate queryLastOrderDate(Long productId) {
+        Long restrictedRepId = getRestrictedRepId();
+        if (restrictedRepId != null) {
+            if (restrictedRepId < 0) return null; // 拒绝
+            return orderRepository.findLastOrderDateByProductAndRep(productId, restrictedRepId);
+        }
         Long restrictedRegionId = getRestrictedRegionId();
-        if (restrictedRegionId != null && restrictedRegionId < 0) return null; // 拒绝
-        // 注意：当前 Repository 不支持按 regionId 过滤 lastOrderDate，
-        // SALES_REP/MANAGER 可查到任意产品的最后出单日期，
-        // 但异常检测 Tool 层已做区域过滤，此处暂保留简单实现。
+        if (restrictedRegionId != null) {
+            if (restrictedRegionId < 0) return null; // 拒绝
+            return orderRepository.findLastOrderDateByProductAndRegion(productId, restrictedRegionId);
+        }
         return orderRepository.findLastOrderDateByProduct(productId);
     }
 
     /**
-     * 查询大区已完成订单数——已加角色过滤。
-     * SALES_REP/MANAGER 只能查本大区。
+     * 查询已完成订单数——按角色过滤：
+     * SALES_REP 仅本人；SALES_MANAGER 本大区；SALES_DIRECTOR 全公司。
      */
     public Long queryOrderCount(Long regionId, LocalDate start, LocalDate end) {
+        Long restrictedRepId = getRestrictedRepId();
+        if (restrictedRepId != null) {
+            if (restrictedRepId < 0) return 0L; // 拒绝
+            return orderRepository.countCompletedByRep(restrictedRepId, start, end);
+        }
+
         Long restrictedRegionId = getRestrictedRegionId();
         if (restrictedRegionId != null) {
             if (restrictedRegionId < 0) return 0L; // 拒绝
             regionId = restrictedRegionId; // 强制限定本大区
+        }
+        if (regionId == null) {
+            return orderRepository.countCompleted(start, end);
         }
         return orderRepository.countCompletedByRegion(regionId, start, end);
     }
@@ -375,9 +426,30 @@ public class SalesQueryService {
     // ============================================================
 
     public String getRepName(Long repId) {
+        if (repId == null || !canAccessRep(repId)) {
+            return "未知销售员";
+        }
         return repRepository.findById(repId)
                 .map(SalesRep::getName)
                 .orElse("未知销售员");
+    }
+
+    /**
+     * 判断当前用户是否有权查看指定销售员的信息，防止通过 repId 探测他人姓名。
+     */
+    private boolean canAccessRep(Long repId) {
+        Long restrictedRepId = getRestrictedRepId();
+        if (restrictedRepId != null) {
+            return restrictedRepId > 0 && restrictedRepId.equals(repId);
+        }
+        Long restrictedRegionId = getRestrictedRegionId();
+        if (restrictedRegionId != null) {
+            if (restrictedRegionId < 0) return false;
+            return repRepository.findById(repId)
+                    .map(rep -> restrictedRegionId.equals(rep.getRegionId()))
+                    .orElse(false);
+        }
+        return UserContext.isDirector();
     }
 
     public String getRegionName(Long regionId) {
@@ -409,16 +481,16 @@ public class SalesQueryService {
     /**
      * 用于 SpEL 缓存 key 的用户标识——避免缓存污染。
      * 格式：{role}:{userId}:{repId}:{regionId}
-     * 未登录场景使用固定 "anon"。
+     * 缺少上下文时直接拒绝，避免匿名/丢上下文请求读写他人缓存。
      */
     public String userCacheKey() {
         UserContext.UserInfo u = UserContext.get();
-        if (u == null) {
-            return "anon";
+        if (u == null || u.userId() == null || u.role() == null) {
+            throw new SecurityException("缺少用户上下文，拒绝访问缓存");
         }
         return String.format("%s:%s:%s:%s",
-                u.role() == null ? "GUEST" : u.role(),
-                u.userId() == null ? "0" : u.userId(),
+                u.role(),
+                u.userId(),
                 u.repId() == null ? "0" : u.repId(),
                 u.regionId() == null ? "0" : u.regionId());
     }

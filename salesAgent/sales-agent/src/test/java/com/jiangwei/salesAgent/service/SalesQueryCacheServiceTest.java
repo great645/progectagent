@@ -1,5 +1,7 @@
 package com.jiangwei.salesAgent.service;
 
+import com.jiangwei.salesAgent.security.UserContext;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -53,17 +55,25 @@ class SalesQueryCacheServiceTest {
 
     @BeforeEach
     void setUp() {
+        UserContext.set(new UserContext.UserInfo(
+                2L, "zhangwei", "SALES_REP", 1L, 2L));
         // 直接通过构造器注入依赖（不依赖 Spring）
         cacheService = new SalesQueryCacheService(queryService, redisTemplate);
         // 设置默认 TTL
         ReflectionTestUtils.setField(cacheService, "cacheTtlSeconds", 300L);
         when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(queryService.userCacheKey()).thenReturn("SALES_REP:2:2:1");
+    }
+
+    @AfterEach
+    void tearDown() {
+        UserContext.clear();
     }
 
     @Test
     @DisplayName("缓存命中：直接从 Redis 返回，不调用 queryService")
     void testQueryTotalAmountCached_Hit() {
-        String expectedKey = "total_amount:1:2026-01-01:2026-03-31";
+        String expectedKey = "total_amount:SALES_REP:2:2:1:1:2026-01-01:2026-03-31";
         when(valueOps.get(expectedKey)).thenReturn("12345.67");
 
         BigDecimal result = cacheService.queryTotalAmountCached(1L, start, end);
@@ -76,7 +86,7 @@ class SalesQueryCacheServiceTest {
     @Test
     @DisplayName("缓存未命中：调用 queryService 并写入 Redis")
     void testQueryTotalAmountCached_Miss() {
-        String expectedKey = "total_amount:1:2026-01-01:2026-03-31";
+        String expectedKey = "total_amount:SALES_REP:2:2:1:1:2026-01-01:2026-03-31";
         when(valueOps.get(expectedKey)).thenReturn(null);
         when(queryService.queryTotalAmount(1L, start, end))
                 .thenReturn(new BigDecimal("9999.99"));
@@ -92,7 +102,7 @@ class SalesQueryCacheServiceTest {
     @Test
     @DisplayName("regionId 为 null 时 cacheKey 使用 'all'")
     void testQueryTotalAmountCached_AllRegion() {
-        String expectedKey = "total_amount:all:2026-01-01:2026-03-31";
+        String expectedKey = "total_amount:SALES_REP:2:2:1:all:2026-01-01:2026-03-31";
         when(valueOps.get(expectedKey)).thenReturn(null);
         when(queryService.queryTotalAmount(null, start, end))
                 .thenReturn(new BigDecimal("50000"));
@@ -106,7 +116,7 @@ class SalesQueryCacheServiceTest {
     @Test
     @DisplayName("缓存命中返回的字符串能正确转为 BigDecimal")
     void testQueryTotalAmountCached_HitStringFormat() {
-        String key = "total_amount:2:2026-01-01:2026-03-31";
+        String key = "total_amount:SALES_REP:2:2:1:2:2026-01-01:2026-03-31";
         when(valueOps.get(key)).thenReturn("3.14159");
 
         BigDecimal result = cacheService.queryTotalAmountCached(2L, start, end);
@@ -119,7 +129,7 @@ class SalesQueryCacheServiceTest {
     void testQueryTotalAmountCached_CustomTtl() {
         ReflectionTestUtils.setField(cacheService, "cacheTtlSeconds", 60L);
 
-        String key = "total_amount:1:2026-01-01:2026-03-31";
+        String key = "total_amount:SALES_REP:2:2:1:1:2026-01-01:2026-03-31";
         when(valueOps.get(key)).thenReturn(null);
         when(queryService.queryTotalAmount(1L, start, end))
                 .thenReturn(BigDecimal.ZERO);

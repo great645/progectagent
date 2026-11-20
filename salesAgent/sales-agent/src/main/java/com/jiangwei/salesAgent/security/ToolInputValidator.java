@@ -43,7 +43,7 @@ public class ToolInputValidator {
     }
 
     public String validateChartType(String chartType) {
-        if (!VALID_CHART_TYPES.contains(chartType)) {
+        if (chartType == null || !VALID_CHART_TYPES.contains(chartType)) {
             throw new IllegalArgumentException("无效的图表类型：" + chartType +
                     "，有效值为：line/bar/pie");
         }
@@ -51,7 +51,7 @@ public class ToolInputValidator {
     }
 
     public String validateDimension(String dimension) {
-        if (!VALID_DIMENSIONS.contains(dimension)) {
+        if (dimension == null || !VALID_DIMENSIONS.contains(dimension)) {
             throw new IllegalArgumentException("无效的维度：" + dimension +
                     "，有效值为：region/rep/category");
         }
@@ -59,6 +59,7 @@ public class ToolInputValidator {
     }
 
     public int validateTopN(int topN) {
-        return Math.min(Math.max(Math.abs(topN), 1), 20);
+        if (topN < 1) return 1;
+        return Math.min(topN, 20);
     }
 }

@@ -140,4 +140,52 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     Long countCompletedByRegion(@Param("regionId") Long regionId,
                                  @Param("start") LocalDate start,
                                  @Param("end") LocalDate end);
+
+    /** SALES_REP 专用：仅统计本人已完成订单数 */
+    @Query("SELECT COUNT(o) FROM SalesOrder o " +
+           "WHERE o.repId = :repId AND o.status = 'COMPLETED' " +
+           "AND o.orderDate BETWEEN :start AND :end")
+    Long countCompletedByRep(@Param("repId") Long repId,
+                             @Param("start") LocalDate start,
+                             @Param("end") LocalDate end);
+
+    /** SALES_DIRECTOR 专用：全公司已完成订单数 */
+    @Query("SELECT COUNT(o) FROM SalesOrder o " +
+           "WHERE o.status = 'COMPLETED' AND o.orderDate BETWEEN :start AND :end")
+    Long countCompleted(@Param("start") LocalDate start,
+                        @Param("end") LocalDate end);
+
+    /** SALES_REP 专用：仅统计本人的产品排名 */
+    @Query("SELECT o.productId, SUM(o.amount) AS total, SUM(o.quantity) AS qty " +
+           "FROM SalesOrder o WHERE o.status = 'COMPLETED' " +
+           "AND o.orderDate BETWEEN :start AND :end " +
+           "AND o.repId = :repId " +
+           "GROUP BY o.productId ORDER BY total DESC")
+    List<Object[]> findProductRankingByRep(@Param("repId") Long repId,
+                                           @Param("start") LocalDate start,
+                                           @Param("end") LocalDate end);
+
+    /** SALES_REP 专用：仅统计本人的月度趋势 */
+    @Query(value = "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, " +
+                   "SUM(amount) AS total, COUNT(*) AS order_count " +
+                   "FROM sa_sales_order WHERE status = 'COMPLETED' " +
+                   "AND rep_id = :repId " +
+                   "AND order_date BETWEEN :start AND :end " +
+                   "GROUP BY month ORDER BY month",
+           nativeQuery = true)
+    List<Object[]> findMonthlyTrendByRep(@Param("repId") Long repId,
+                                         @Param("start") LocalDate start,
+                                         @Param("end") LocalDate end);
+
+    /** SALES_REP 专用：本人对某产品的最后出单日期 */
+    @Query("SELECT MAX(o.orderDate) FROM SalesOrder o " +
+           "WHERE o.productId = :productId AND o.repId = :repId AND o.status = 'COMPLETED'")
+    LocalDate findLastOrderDateByProductAndRep(@Param("productId") Long productId,
+                                                @Param("repId") Long repId);
+
+    /** SALES_MANAGER 专用：本大区对某产品的最后出单日期 */
+    @Query("SELECT MAX(o.orderDate) FROM SalesOrder o " +
+           "WHERE o.productId = :productId AND o.regionId = :regionId AND o.status = 'COMPLETED'")
+    LocalDate findLastOrderDateByProductAndRegion(@Param("productId") Long productId,
+                                                   @Param("regionId") Long regionId);
 }

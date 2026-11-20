@@ -191,26 +191,22 @@ class PermissionVerificationTest {
         }
 
         @Test
-        @DisplayName("P0 E2E-REP-05: queryRegionRanking - 只返回本人所在大区")
+        @DisplayName("P0 E2E-REP-05: queryRegionRanking - 专员无大区汇总权限")
         void testQueryRegionRanking_RepOnlyOwnRegion() {
             UserContext.set(REP_HUADONG);
 
-            when(orderRepository.findRegionRankingByRegion(1L, start, end))
-                    .thenReturn(List.<Object[]>of(new Object[]{1L, new BigDecimal("200000")}));
-
             List<RegionSalesDTO> result = queryService.queryRegionRanking(start, end);
 
-            assertEquals(1, result.size());
-            assertEquals(1L, result.get(0).regionId());
-            assertEquals("华东区", result.get(0).regionName());
+            assertTrue(result.isEmpty());
+            verify(orderRepository, never()).findRegionRankingByRegion(any(), any(), any());
         }
 
         @Test
-        @DisplayName("P0 E2E-REP-06: queryProductRanking - 限定本大区产品排名")
+        @DisplayName("P0 E2E-REP-06: queryProductRanking - 仅本人产品排名")
         void testQueryProductRanking_RepLimitedToRegion() {
             UserContext.set(REP_HUADONG);
 
-            when(orderRepository.findProductRankingByRegion(1L, start, end))
+            when(orderRepository.findProductRankingByRep(2L, start, end))
                     .thenReturn(List.<Object[]>of(
                             new Object[]{1L, new BigDecimal("30000"), 10},
                             new Object[]{2L, new BigDecimal("20000"), 8}));
@@ -218,22 +214,22 @@ class PermissionVerificationTest {
             List<ProductSalesDTO> result = queryService.queryProductRanking(start, end, 10);
 
             assertEquals(2, result.size());
+            verify(orderRepository).findProductRankingByRep(2L, start, end);
         }
 
         @Test
-        @DisplayName("P0 E2E-REP-07: queryMonthlyTrend - 强制限定本大区趋势")
+        @DisplayName("P0 E2E-REP-07: queryMonthlyTrend - 仅本人趋势")
         void testQueryMonthlyTrend_RepForcedOwnRegion() {
             UserContext.set(REP_HUADONG);
 
-            when(orderRepository.findMonthlyTrend(eq(1L), any(), any()))
+            when(orderRepository.findMonthlyTrendByRep(eq(2L), any(), any()))
                     .thenReturn(List.<Object[]>of(
                             new Object[]{"2026-01", new BigDecimal("50000"), 10}));
 
-            // 传入 regionId=999（越权），应被覆盖为 1
             List<MonthlyTrendDTO> result = queryService.queryMonthlyTrend(999L, 6);
 
             assertEquals(1, result.size());
-            verify(orderRepository).findMonthlyTrend(eq(1L), any(), any());
+            verify(orderRepository).findMonthlyTrendByRep(eq(2L), any(), any());
         }
 
         @Test
@@ -649,44 +645,36 @@ class PermissionVerificationTest {
     class BoundaryAndEdgeCases {
 
         @Test
-        @DisplayName("P0 E2E-EDGE-01: UserContext为null - queryOrders不应用角色限制")
+        @DisplayName("P0 E2E-EDGE-01: UserContext为null - queryOrders默认拒绝")
         void testNullUserContext_QueryOrders() {
             UserContext.clear();
 
-            when(orderRepository.findByRepIdAndOrderDateBetween(5L, start, end))
-                    .thenReturn(List.of());
+            List<SalesOrder> result = queryService.queryOrders(5L, null, start, end);
 
-            // 无 UserContext 时，repId 参数原样透传
-            queryService.queryOrders(5L, null, start, end);
-
-            verify(orderRepository).findByRepIdAndOrderDateBetween(5L, start, end);
+            assertTrue(result.isEmpty());
+            verify(orderRepository, never()).findByRepIdAndOrderDateBetween(any(), any(), any());
         }
 
         @Test
-        @DisplayName("P0 E2E-EDGE-02: UserContext为null - queryTotalAmount不应用角色限制")
+        @DisplayName("P0 E2E-EDGE-02: UserContext为null - queryTotalAmount返回0")
         void testNullUserContext_QueryTotalAmount() {
             UserContext.clear();
 
-            when(orderRepository.sumAmountByRegion(3L, start, end))
-                    .thenReturn(new BigDecimal("100000"));
-
             BigDecimal total = queryService.queryTotalAmount(3L, start, end);
 
-            assertEquals(0, total.compareTo(new BigDecimal("100000")));
+            assertEquals(0, total.compareTo(BigDecimal.ZERO));
+            verify(orderRepository, never()).sumAmountByRegion(any(), any(), any());
         }
 
         @Test
-        @DisplayName("P0 E2E-EDGE-03: UserContext为null - queryRepRanking走全公司路径")
+        @DisplayName("P0 E2E-EDGE-03: UserContext为null - queryRepRanking返回空")
         void testNullUserContext_QueryRepRanking() {
             UserContext.clear();
 
-            when(orderRepository.findRepRanking(start, end))
-                    .thenReturn(List.<Object[]>of(new Object[]{1L, new BigDecimal("100000")}));
-
             List<RepSalesDTO> result = queryService.queryRepRanking(start, end, 10);
 
-            assertEquals(1, result.size());
-            verify(orderRepository).findRepRanking(start, end);
+            assertTrue(result.isEmpty());
+            verify(orderRepository, never()).findRepRanking(any(), any());
         }
 
         @Test
@@ -844,7 +832,7 @@ class PermissionVerificationTest {
         }
 
         @Test
-        @DisplayName("P0 E2E-TRANS-04: UserContext.clear()后 - 退化为无过滤")
+        @DisplayName("P0 E2E-TRANS-04: UserContext.clear()后 - fail-closed 返回空")
         void testClearContext_DegradedToNoFilter() {
             // 先作为 SALES_REP
             UserContext.set(REP_HUADONG);
@@ -854,15 +842,11 @@ class PermissionVerificationTest {
             List<RepSalesDTO> repResult = queryService.queryRepRanking(start, end, 10);
             assertEquals(1, repResult.size());
 
-            // 清除上下文
+            // 清除上下文后不能再退化为全公司视图
             UserContext.clear();
-            when(orderRepository.findRepRanking(start, end))
-                    .thenReturn(List.<Object[]>of(
-                            new Object[]{1L, new BigDecimal("100000")},
-                            new Object[]{2L, new BigDecimal("50000")}));
 
             List<RepSalesDTO> noContextResult = queryService.queryRepRanking(start, end, 10);
-            assertEquals(2, noContextResult.size());
+            assertTrue(noContextResult.isEmpty());
         }
     }
 
@@ -875,20 +859,19 @@ class PermissionVerificationTest {
     class PermissionBugRegression {
 
         @Test
-        @DisplayName("FIX-PERM-01: queryOrderCount 已加角色过滤 - SALES_REP传入其他大区被覆盖")
+        @DisplayName("FIX-PERM-01: queryOrderCount - SALES_REP仅统计本人")
         void testFix_QueryOrderCountRoleFilter() {
             UserContext.set(REP_HUADONG);
 
-            // SALES_REP 传入 regionId=3（华北区），应被覆盖为本大区 regionId=1
-            when(orderRepository.countCompletedByRegion(1L, start, end))
+            when(orderRepository.countCompletedByRep(2L, start, end))
                     .thenReturn(10L);
 
             Long count = queryService.queryOrderCount(3L, start, end);
 
-            // 修复后：SALES_REP 只能查本大区的订单量
+            // 修复后：SALES_REP 只能查本人订单量，传入的 regionId 被忽略
             assertEquals(10L, count);
-            verify(orderRepository).countCompletedByRegion(1L, start, end);
-            verify(orderRepository, never()).countCompletedByRegion(3L, start, end);
+            verify(orderRepository).countCompletedByRep(2L, start, end);
+            verify(orderRepository, never()).countCompletedByRegion(any(), any(), any());
         }
 
         @Test

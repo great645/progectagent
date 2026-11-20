@@ -32,6 +32,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -122,6 +127,21 @@ class SalesQueryServiceTest {
     }
 
     @Test
+    @DisplayName("queryOrders: SALES_MANAGER 传入非本大区 repId 被拒绝")
+    void testQueryOrders_AsManager_OtherRegionRepDenied() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "mgr01", "SALES_MANAGER", 1L, null));
+        when(repRepository.findById(5L))
+                .thenReturn(Optional.of(makeRep(5L, "刘洋", 2L)));
+
+        List<SalesOrder> result = salesQueryService.queryOrders(5L, null, start, end);
+
+        assertTrue(result.isEmpty());
+        verify(orderRepository, never())
+                .findByRepIdAndOrderDateBetween(any(), any(), any());
+    }
+
+    @Test
     @DisplayName("queryOrders: SALES_DIRECTOR 不限制查询范围")
     void testQueryOrders_AsDirector() {
         UserContext.set(new UserContext.UserInfo(
@@ -137,56 +157,36 @@ class SalesQueryServiceTest {
     }
 
     @Test
-    @DisplayName("queryOrders: 无用户上下文时不应用角色限制")
+    @DisplayName("queryOrders: 无用户上下文时默认拒绝（fail-closed）")
     void testQueryOrders_NoUserContext() {
-        when(orderRepository.findByRepIdAndOrderDateBetween(1L, start, end))
-                .thenReturn(List.of());
-
-        salesQueryService.queryOrders(1L, null, start, end);
+        List<SalesOrder> result = salesQueryService.queryOrders(1L, null, start, end);
+        assertTrue(result.isEmpty());
     }
 
-    // ==================== queryOrders（无 UserContext 时的分支覆盖） ====================
+    // ==================== queryOrders（无 UserContext 时的 fail-closed 分支） ====================
 
     @Test
-    @DisplayName("queryOrders: 无UserContext传repId走rep路径")
+    @DisplayName("queryOrders: 无UserContext传repId也被拒绝")
     void testQueryOrders_ByRep_NoContext() {
         UserContext.clear();
-        SalesOrder order = makeOrder(1L, 5L, 1L, 1L, "COMPLETED",
-                new BigDecimal("100"), start);
-        when(orderRepository.findByRepIdAndOrderDateBetween(5L, start, end))
-                .thenReturn(List.of(order));
-
         List<SalesOrder> result = salesQueryService.queryOrders(5L, null, start, end);
-        assertEquals(1, result.size());
+        assertTrue(result.isEmpty());
     }
 
     @Test
-    @DisplayName("queryOrders: 无UserContext传regionId走region路径")
+    @DisplayName("queryOrders: 无UserContext传regionId也被拒绝")
     void testQueryOrders_ByRegion_NoContext() {
         UserContext.clear();
-        SalesOrder order = makeOrder(1L, 5L, 1L, 1L, "COMPLETED",
-                new BigDecimal("100"), start);
-        when(orderRepository.findByRegionIdAndOrderDateBetween(1L, start, end))
-                .thenReturn(List.of(order));
-
         List<SalesOrder> result = salesQueryService.queryOrders(null, 1L, start, end);
-        assertEquals(1, result.size());
+        assertTrue(result.isEmpty());
     }
 
     @Test
-    @DisplayName("queryOrders: 无UserContext不传repId/regionId走全表过滤路径")
+    @DisplayName("queryOrders: 无UserContext不传repId/regionId也被拒绝")
     void testQueryOrders_FullTable_NoContext() {
         UserContext.clear();
-        SalesOrder order1 = makeOrder(1L, 5L, 1L, 1L, "COMPLETED",
-                new BigDecimal("100"), LocalDate.of(2026, 2, 1));
-        SalesOrder order2 = makeOrder(2L, 6L, 2L, 2L, "COMPLETED",
-                new BigDecimal("200"), LocalDate.of(2025, 12, 1)); // 区间外
-        when(orderRepository.findAll()).thenReturn(List.of(order1, order2));
-
         List<SalesOrder> result = salesQueryService.queryOrders(null, null, start, end);
-        // 仅返回区间内的 order1
-        assertEquals(1, result.size());
-        assertEquals(1L, result.get(0).getId());
+        assertTrue(result.isEmpty());
     }
 
     // ==================== queryTotalAmount ====================
@@ -194,6 +194,8 @@ class SalesQueryServiceTest {
     @Test
     @DisplayName("queryTotalAmount: 传 regionId 调用 repository")
     void testQueryTotalAmount_ByRegion() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "dir", "SALES_DIRECTOR", null, null));
         when(orderRepository.sumAmountByRegion(1L, start, end))
                 .thenReturn(new BigDecimal("12345.67"));
 
@@ -204,6 +206,8 @@ class SalesQueryServiceTest {
     @Test
     @DisplayName("queryTotalAmount: 不传 regionId 走全表过滤（仅 COMPLETED）")
     void testQueryTotalAmount_AllCompleted() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "dir", "SALES_DIRECTOR", null, null));
         SalesOrder c1 = makeOrder(1L, 5L, 1L, 1L, "COMPLETED",
                 new BigDecimal("100.00"), start);
         SalesOrder c2 = makeOrder(2L, 6L, 2L, 2L, "COMPLETED",
@@ -259,6 +263,8 @@ class SalesQueryServiceTest {
     @Test
     @DisplayName("queryRepRanking: 正常返回排名列表（受 topN 限制）")
     void testQueryRepRanking() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "dir", "SALES_DIRECTOR", null, null));
         List<Object[]> raw = List.<Object[]>of(
                 new Object[]{1L, new BigDecimal("1000.00")},
                 new Object[]{2L, new BigDecimal("800.00")},
@@ -284,6 +290,8 @@ class SalesQueryServiceTest {
     @Test
     @DisplayName("queryRepRanking: 销售员实体不存在时跳过")
     void testQueryRepRanking_RepMissing() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "dir", "SALES_DIRECTOR", null, null));
         when(orderRepository.findRepRanking(start, end)).thenReturn(List.<Object[]>of(
                 new Object[]{1L, new BigDecimal("1000.00")},
                 new Object[]{999L, new BigDecimal("500.00")}
@@ -357,6 +365,8 @@ class SalesQueryServiceTest {
     @Test
     @DisplayName("queryRegionRanking: 正常返回大区排名")
     void testQueryRegionRanking() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "dir", "SALES_DIRECTOR", null, null));
         when(orderRepository.findRegionRanking(start, end)).thenReturn(List.<Object[]>of(
                 new Object[]{1L, new BigDecimal("1000.00")},
                 new Object[]{2L, new BigDecimal("800.00")}
@@ -374,6 +384,8 @@ class SalesQueryServiceTest {
     @Test
     @DisplayName("queryRegionRanking: 未知 regionId 显示'未知'")
     void testQueryRegionRanking_UnknownRegion() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "dir", "SALES_DIRECTOR", null, null));
         when(orderRepository.findRegionRanking(start, end)).thenReturn(List.<Object[]>of(
                 new Object[]{999L, new BigDecimal("100.00")}
         ));
@@ -385,19 +397,13 @@ class SalesQueryServiceTest {
     }
 
     @Test
-    @DisplayName("P0 queryRegionRanking: SALES_REP 走 findRegionRankingByRegion（仅本人大区）")
+    @DisplayName("queryRegionRanking: SALES_REP 无大区汇总权限，返回空")
     void testQueryRegionRanking_AsRep() {
         UserContext.set(new UserContext.UserInfo(
                 30L, "rep30", "SALES_REP", 1L, 100L));
-        when(orderRepository.findRegionRankingByRegion(1L, start, end))
-                .thenReturn(List.<Object[]>of(
-                        new Object[]{1L, new BigDecimal("500.00")}));
-        when(regionRepository.findAll()).thenReturn(List.of(makeRegion(1L, "华东区")));
 
         List<RegionSalesDTO> result = salesQueryService.queryRegionRanking(start, end);
-        assertEquals(1, result.size());
-        assertEquals(1L, result.get(0).regionId());
-        assertEquals("华东区", result.get(0).regionName());
+        assertTrue(result.isEmpty());
     }
 
     @Test
@@ -439,6 +445,8 @@ class SalesQueryServiceTest {
     @Test
     @DisplayName("queryProductRanking: 正常返回产品排名（受 topN 限制）")
     void testQueryProductRanking() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "dir", "SALES_DIRECTOR", null, null));
         when(orderRepository.findProductRanking(start, end)).thenReturn(List.<Object[]>of(
                 new Object[]{1L, new BigDecimal("5000.00"), 100},
                 new Object[]{2L, new BigDecimal("3000.00"), 50}
@@ -454,11 +462,11 @@ class SalesQueryServiceTest {
     }
 
     @Test
-    @DisplayName("P0 queryProductRanking: SALES_REP 走 findProductRankingByRegion（限定大区）")
+    @DisplayName("P0 queryProductRanking: SALES_REP 走 findProductRankingByRep（仅本人）")
     void testQueryProductRanking_AsRep() {
         UserContext.set(new UserContext.UserInfo(
                 40L, "rep40", "SALES_REP", 1L, 100L));
-        when(orderRepository.findProductRankingByRegion(1L, start, end))
+        when(orderRepository.findProductRankingByRep(100L, start, end))
                 .thenReturn(List.<Object[]>of(
                         new Object[]{1L, new BigDecimal("200.00"), 20}));
         when(productRepository.findAll()).thenReturn(List.of(
@@ -508,6 +516,8 @@ class SalesQueryServiceTest {
     @Test
     @DisplayName("queryMonthlyTrend: 正常返回月度趋势")
     void testQueryMonthlyTrend() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "dir", "SALES_DIRECTOR", null, null));
         when(orderRepository.findMonthlyTrend(null,
                 LocalDate.now().minusMonths(6).withDayOfMonth(1),
                 LocalDate.now())).thenReturn(List.<Object[]>of(
@@ -521,12 +531,11 @@ class SalesQueryServiceTest {
     }
 
     @Test
-    @DisplayName("P0 queryMonthlyTrend: SALES_REP 强制限定本大区（忽略入参 regionId）")
+    @DisplayName("P0 queryMonthlyTrend: SALES_REP 强制走本人趋势（忽略入参 regionId）")
     void testQueryMonthlyTrend_AsRep() {
         UserContext.set(new UserContext.UserInfo(
                 50L, "rep50", "SALES_REP", 1L, 100L));
-        // 入参 regionId=999，但 service 必须覆盖为 1
-        when(orderRepository.findMonthlyTrend(1L,
+        when(orderRepository.findMonthlyTrendByRep(100L,
                 LocalDate.now().minusMonths(3).withDayOfMonth(1),
                 LocalDate.now())).thenReturn(List.<Object[]>of(
                 new Object[]{"2026-03", new BigDecimal("200.00"), 5}
@@ -627,6 +636,8 @@ class SalesQueryServiceTest {
     @Test
     @DisplayName("getRepName: 找到返回名字")
     void testGetRepName_Found() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "dir", "SALES_DIRECTOR", null, null));
         when(repRepository.findById(1L)).thenReturn(Optional.of(makeRep(1L, "张三", 1L)));
         assertEquals("张三", salesQueryService.getRepName(1L));
     }
@@ -655,6 +666,8 @@ class SalesQueryServiceTest {
     @Test
     @DisplayName("queryLastOrderDate: 透传 repository")
     void testQueryLastOrderDate() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "dir", "SALES_DIRECTOR", null, null));
         LocalDate d = LocalDate.of(2026, 1, 15);
         when(orderRepository.findLastOrderDateByProduct(1L)).thenReturn(d);
         assertEquals(d, salesQueryService.queryLastOrderDate(1L));
@@ -663,6 +676,8 @@ class SalesQueryServiceTest {
     @Test
     @DisplayName("queryOrderCount: 透传 repository")
     void testQueryOrderCount() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "dir", "SALES_DIRECTOR", null, null));
         when(orderRepository.countCompletedByRegion(1L, start, end)).thenReturn(99L);
         assertEquals(99L, salesQueryService.queryOrderCount(1L, start, end));
     }
@@ -670,6 +685,8 @@ class SalesQueryServiceTest {
     @Test
     @DisplayName("queryRefundRates: 透传 repository")
     void testQueryRefundRates() {
+        UserContext.set(new UserContext.UserInfo(
+                1L, "dir", "SALES_DIRECTOR", null, null));
         List<Object[]> raw = List.<Object[]>of(new Object[]{1L, 2L, 100L});
         when(orderRepository.findRefundRateByRep(start, end)).thenReturn(raw);
         assertEquals(raw, salesQueryService.queryRefundRates(start, end));
@@ -720,10 +737,10 @@ class SalesQueryServiceTest {
     // ==================== userCacheKey ====================
 
     @Test
-    @DisplayName("P0 userCacheKey: 未登录时返回固定 'anon'")
+    @DisplayName("P0 userCacheKey: 未登录时 fail-closed，拒绝访问缓存")
     void testUserCacheKey_Anonymous() {
         UserContext.clear();
-        assertEquals("anon", salesQueryService.userCacheKey());
+        assertThrows(SecurityException.class, () -> salesQueryService.userCacheKey());
     }
 
     @Test
@@ -785,12 +802,11 @@ class SalesQueryServiceTest {
     }
 
     @Test
-    @DisplayName("P0 userCacheKey: role 为 null 时退化为 'GUEST'")
+    @DisplayName("P0 userCacheKey: role 为 null 时 fail-closed，拒绝访问缓存")
     void testUserCacheKey_NullRole() {
         UserContext.set(new UserContext.UserInfo(
                 99L, "ghost", null, null, null));
-        String key = salesQueryService.userCacheKey();
-        assertEquals("GUEST:99:0:0", key);
+        assertThrows(SecurityException.class, () -> salesQueryService.userCacheKey());
     }
 
     // ==================== 工厂方法 ====================

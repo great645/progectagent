@@ -1,7 +1,7 @@
 package com.jiangwei.salesAgent.agent;
 
 import com.jiangwei.salesAgent.memory.MysqlChatMemoryStore;
-import com.jiangwei.salesAgent.tool.*;
+import com.jiangwei.salesAgent.security.PermissionContextService;
 import com.jiangwei.salesAgent.tool.*;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
@@ -11,6 +11,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+
+import java.util.List;
 
 @Configuration
 @RequiredArgsConstructor
@@ -25,17 +27,21 @@ public class SalesAgentConfig {
     private final ChartGeneratorTool chartGeneratorTool;
     private final AnomalyDetectionTool anomalyDetectionTool;
     private final MysqlChatMemoryStore chatMemoryStore;
+    private final PermissionContextService permissionContextService;
 
     @Bean
     public SalesAgent salesAgent() {
+        List<Object> tools = List.of(
+                salesQueryTool,
+                salesSummaryTool,
+                salesTrendTool,
+                chartGeneratorTool,
+                anomalyDetectionTool);
         return AiServices.builder(SalesAgent.class)
                 .chatModel(chatLanguageModel)
                 .streamingChatModel(streamingChatLanguageModel)
-                .tools(salesQueryTool,
-                        salesSummaryTool,
-                        salesTrendTool,
-                        chartGeneratorTool,
-                        anomalyDetectionTool)
+                // 工具可能在非 Servlet 线程执行，必须在这里恢复 UserContext
+                .toolProvider(new PermissionAwareToolProvider(tools, permissionContextService))
                 .beforeToolExecution(exec ->
                         log.info("▶ 工具调用开始 | 工具：{} | 参数：{}",
                                 exec.request().name(),

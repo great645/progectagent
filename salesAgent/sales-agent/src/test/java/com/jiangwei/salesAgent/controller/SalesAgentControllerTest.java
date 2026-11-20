@@ -2,6 +2,8 @@ package com.jiangwei.salesAgent.controller;
 
 import com.jiangwei.salesAgent.agent.SalesAgent;
 import com.jiangwei.salesAgent.memory.MysqlChatMemoryStore;
+import com.jiangwei.salesAgent.security.PermissionContextService;
+import com.jiangwei.salesAgent.security.UserContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,6 +17,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
@@ -34,11 +37,23 @@ class SalesAgentControllerTest {
     @Mock
     private MysqlChatMemoryStore chatMemoryStore;
 
+    @Mock
+    private PermissionContextService permissionContextService;
+
     private SalesAgentController controller;
 
     @org.junit.jupiter.api.BeforeEach
     void setUp() {
-        controller = new SalesAgentController(salesAgent, chatMemoryStore);
+        UserContext.set(new UserContext.UserInfo(
+                2L, "zhangwei", "SALES_REP", 1L, 2L));
+        when(permissionContextService.scopedMemoryId(any(), anyString()))
+                .thenAnswer(inv -> "u2:" + inv.getArgument(1));
+        controller = new SalesAgentController(salesAgent, chatMemoryStore, permissionContextService);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        UserContext.clear();
     }
 
     @Test
@@ -47,7 +62,7 @@ class SalesAgentControllerTest {
         ChatRequest request = new ChatRequest("session-001", "近6个月趋势");
         // chat 签名: (String sessionId, String message, String today)
         // 三个参数要么全部用 matcher，要么全部用具体值
-        when(salesAgent.chat(eq("session-001"), eq("近6个月趋势"), anyString()))
+        when(salesAgent.chat(eq("u2:session-001"), eq("近6个月趋势"), anyString()))
                 .thenReturn("回复内容");
 
         ResponseEntity<ChatResponse> response = controller.chat(request);
@@ -58,7 +73,7 @@ class SalesAgentControllerTest {
         assertEquals("回复内容", response.getBody().reply());
         assertTrue(response.getBody().durationMs() >= 0);
         verify(salesAgent, times(1)).chat(
-                eq("session-001"),
+                eq("u2:session-001"),
                 eq("近6个月趋势"),
                 anyString());
     }
@@ -72,7 +87,7 @@ class SalesAgentControllerTest {
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("会话记忆已清除", response.getBody().get("message"));
         assertEquals("session-002", response.getBody().get("sessionId"));
-        verify(chatMemoryStore, times(1)).deleteMessages("session-002");
+        verify(chatMemoryStore, times(1)).deleteMessages("u2:session-002");
     }
 
     @Test
@@ -82,8 +97,8 @@ class SalesAgentControllerTest {
         controller.clearSession("b");
         controller.clearSession("c");
 
-        verify(chatMemoryStore, times(1)).deleteMessages("a");
-        verify(chatMemoryStore, times(1)).deleteMessages("b");
-        verify(chatMemoryStore, times(1)).deleteMessages("c");
+        verify(chatMemoryStore, times(1)).deleteMessages("u2:a");
+        verify(chatMemoryStore, times(1)).deleteMessages("u2:b");
+        verify(chatMemoryStore, times(1)).deleteMessages("u2:c");
     }
 }
