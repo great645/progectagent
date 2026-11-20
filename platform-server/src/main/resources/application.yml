@@ -20,12 +20,17 @@ spring:
 
   jpa:
     hibernate:
-      ddl-auto: update            # P2 过渡：先让合并版建表；P3 后切 Flyway + validate
+      ddl-auto: validate          # 表结构由 Flyway 管理
     show-sql: false
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
         format_sql: true
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
 
   data:
     redis:
@@ -75,7 +80,7 @@ spring:
       memory:
         repository:
           jdbc:
-            initialize-schema: always
+            initialize-schema: never   # 表由 Flyway V1 创建
 
 # 销售域：Spring AI ChatClient + 工具 + 记忆（见 SalesChatClientConfig）
 sa-token:
