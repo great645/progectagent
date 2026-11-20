@@ -7,12 +7,11 @@ import { authApi } from '@/api';
 import { salesAuthApi } from '@/api/salesApi';
 import MainLayout from '@/layout/MainLayout';
 import LoginPage from '@/pages/Login';
-import ChatPage from '@/pages/Chat';
+import UnifiedChatPage from '@/pages/UnifiedChatPage';
 import KnowledgeBasePage from '@/pages/KnowledgeBase';
 import KbDocumentsPage from '@/pages/KbDocuments';
 import EvalPage from '@/pages/Evaluation';
 import DashboardPage from '@/pages/Dashboard';
-import SalesChatPage from '@/pages/SalesChat';
 
 function FullPageLoading() {
   return (
@@ -123,9 +122,9 @@ export default function App() {
         <Route
           path="chat"
           element={
-            <RagRoute>
-              <ChatPage />
-            </RagRoute>
+            <PrivateRoute>
+              <UnifiedChatPage />
+            </PrivateRoute>
           }
         />
         <Route
@@ -164,7 +163,7 @@ export default function App() {
           path="sales"
           element={
             <SalesRoute>
-              <SalesChatPage />
+              <Navigate to="/chat?mode=DATA" replace />
             </SalesRoute>
           }
         />
