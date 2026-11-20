@@ -3,8 +3,8 @@ package com.jiangwei.salesAgent.tool;
 import com.jiangwei.salesAgent.entity.SalesOrder;
 import com.jiangwei.salesAgent.security.UserContext;
 import com.jiangwei.salesAgent.service.SalesQueryService;
-import dev.langchain4j.agent.tool.P;
-import dev.langchain4j.agent.tool.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.ai.tool.annotation.Tool;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -20,14 +20,14 @@ public class SalesQueryTool {
 
     private final SalesQueryService queryService;
 
-    @Tool("查询原始销售订单数据。适用于：查具体订单、看某时段订单列表、统计某时段订单总数。" +
+    @Tool(description = "查询原始销售订单数据。适用于：查具体订单、看某时段订单列表、统计某时段订单总数。" +
          "【不适合】排名、增长率、图表生成、异常检测等场景，那些请使用对应的专用工具。")
     public String queryOrders(
-            @P("查询开始日期，格式 yyyy-MM-dd，如 2024-11-01") String startDate,
-            @P("查询结束日期，格式 yyyy-MM-dd，如 2024-11-30") String endDate,
-            @P("大区名称，如：华东区、华南区、华北区、西南区。不传则查全公司") String regionName,
-            @P(value = "销售员ID，如需按特定销售员筛选则传入，不传则不按销售员筛选", required = false) Long repId,
-            @P("最多返回条数，默认 20，最大 50，避免返回数据过多") int limit) {
+            @ToolParam(description = "查询开始日期，格式 yyyy-MM-dd，如 2024-11-01") String startDate,
+            @ToolParam(description = "查询结束日期，格式 yyyy-MM-dd，如 2024-11-30") String endDate,
+            @ToolParam(description = "大区名称，如：华东区、华南区、华北区、西南区。不传则查全公司") String regionName,
+            @ToolParam(description = "销售员ID，如需按特定销售员筛选则传入，不传则不按销售员筛选", required = false) Long repId,
+            @ToolParam(description = "最多返回条数，默认 20，最大 50，避免返回数据过多") int limit) {
 
         log.info("工具调用-queryOrders: start={}, end={}, region={}, repId={}, limit={}",
                 startDate, endDate, regionName, repId, limit);

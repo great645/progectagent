@@ -6,8 +6,8 @@ import com.jiangwei.salesAgent.dto.RepSalesDTO;
 import com.jiangwei.salesAgent.security.ToolInputValidator;
 import com.jiangwei.salesAgent.security.UserContext;
 import com.jiangwei.salesAgent.service.SalesQueryService;
-import dev.langchain4j.agent.tool.P;
-import dev.langchain4j.agent.tool.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.ai.tool.annotation.Tool;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -26,13 +26,13 @@ public class SalesSummaryTool {
 
     private final ToolInputValidator validator;
 
-    @Tool("计算销售员业绩排名。适用于：谁卖得最多、Top N 销售员、业绩第一名、销售冠军、" +
+    @Tool(description = "计算销售员业绩排名。适用于：谁卖得最多、Top N 销售员、业绩第一名、销售冠军、" +
             "各销售员的销售额对比。可按大区筛选或查全公司。")
     public String getTopReps(
-            @P("查询开始日期，格式 yyyy-MM-dd") String startDate,
-            @P("查询结束日期，格式 yyyy-MM-dd") String endDate,
-            @P("大区名称，如：华东区。不传则查全公司") String regionName,
-            @P("返回前 N 名，默认 5，最大 20") int topN) {
+            @ToolParam(description = "查询开始日期，格式 yyyy-MM-dd") String startDate,
+            @ToolParam(description = "查询结束日期，格式 yyyy-MM-dd") String endDate,
+            @ToolParam(description = "大区名称，如：华东区。不传则查全公司") String regionName,
+            @ToolParam(description = "返回前 N 名，默认 5，最大 20") int topN) {
 
         log.info("工具调用-getTopReps: start={}, end={}, region={}, topN={}",
                 startDate, endDate, regionName, topN);
@@ -73,11 +73,11 @@ public class SalesSummaryTool {
         }
     }
 
-    @Tool("计算各大区的销售业绩排名。适用于：哪个大区最好、大区业绩对比、各区销售额、" +
+    @Tool(description = "计算各大区的销售业绩排名。适用于：哪个大区最好、大区业绩对比、各区销售额、" +
             "大区排行榜等场景。")
     public String getRegionRanking(
-            @P("查询开始日期，格式 yyyy-MM-dd") String startDate,
-            @P("查询结束日期，格式 yyyy-MM-dd") String endDate) {
+            @ToolParam(description = "查询开始日期，格式 yyyy-MM-dd") String startDate,
+            @ToolParam(description = "查询结束日期，格式 yyyy-MM-dd") String endDate) {
 
         log.info("工具调用-getRegionRanking: start={}, end={}", startDate, endDate);
 
@@ -115,12 +115,12 @@ public class SalesSummaryTool {
         }
     }
 
-    @Tool("计算产品销售排名，找出畅销品或滞销品。适用于：最畅销产品、Top N SKU、" +
+    @Tool(description = "计算产品销售排名，找出畅销品或滞销品。适用于：最畅销产品、Top N SKU、" +
             "哪个产品卖得最好/最差、各品类销售情况等场景。")
     public String getTopProducts(
-            @P("查询开始日期，格式 yyyy-MM-dd") String startDate,
-            @P("查询结束日期，格式 yyyy-MM-dd") String endDate,
-            @P("返回前 N 名，默认 10，最大 20。负数表示查最差的 N 名") int topN) {
+            @ToolParam(description = "查询开始日期，格式 yyyy-MM-dd") String startDate,
+            @ToolParam(description = "查询结束日期，格式 yyyy-MM-dd") String endDate,
+            @ToolParam(description = "返回前 N 名，默认 10，最大 20。负数表示查最差的 N 名") int topN) {
 
         log.info("工具调用-getTopProducts: start={}, end={}, topN={}", startDate, endDate, topN);
 
@@ -163,12 +163,12 @@ public class SalesSummaryTool {
         }
     }
 
-    @Tool("计算指定时段的总销售额、订单数等汇总数据。适用于：总销售额是多少、" +
+    @Tool(description = "计算指定时段的总销售额、订单数等汇总数据。适用于：总销售额是多少、" +
             "本月/本季/本年收入、某大区的整体业绩等场景。")
     public String getSalesSummary(
-            @P("查询开始日期，格式 yyyy-MM-dd") String startDate,
-            @P("查询结束日期，格式 yyyy-MM-dd") String endDate,
-            @P("大区名称，如：华东区。不传则查全公司") String regionName) {
+            @ToolParam(description = "查询开始日期，格式 yyyy-MM-dd") String startDate,
+            @ToolParam(description = "查询结束日期，格式 yyyy-MM-dd") String endDate,
+            @ToolParam(description = "大区名称，如：华东区。不传则查全公司") String regionName) {
 
         log.info("工具调用-getSalesSummary: start={}, end={}, region={}", startDate, endDate, regionName);
 

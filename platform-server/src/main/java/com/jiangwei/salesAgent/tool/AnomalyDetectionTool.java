@@ -7,7 +7,7 @@ import com.jiangwei.salesAgent.repository.ProductRepository;
 import com.jiangwei.salesAgent.repository.SalesRegionRepository;
 import com.jiangwei.salesAgent.security.UserContext;
 import com.jiangwei.salesAgent.service.SalesQueryService;
-import dev.langchain4j.agent.tool.Tool;
+import org.springframework.ai.tool.annotation.Tool;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,7 +34,7 @@ public class AnomalyDetectionTool {
     @Value("${sales-agent.tool.trend-drop-threshold:0.3}")
     private double trendDropThreshold;
 
-    @Tool("自动检测销售数据中的所有异常，包括：大区订单量骤降、产品连续零销售、" +
+    @Tool(description = "自动检测销售数据中的所有异常，包括：大区订单量骤降、产品连续零销售、" +
             "销售员退单率异常、销售员业绩骤降。适用于：有没有异常、风险排查、预警检测等场景。" +
             "无需传入参数，系统自动全面扫描。")
     public String detectAllAnomalies() {

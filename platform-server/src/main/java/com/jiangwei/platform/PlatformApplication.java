@@ -12,10 +12,7 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
  * {@code com.jiangwei.salesAgent}，先把两个域并入同一进程；
  * 后续阶段再逐步收敛到 {@code com.jiangwei.platform.*}。</p>
  */
-@SpringBootApplication(
-        scanBasePackages = "com.jiangwei",
-        exclude = dev.langchain4j.openai.spring.AutoConfig.class
-)
+@SpringBootApplication(scanBasePackages = "com.jiangwei")
 @EntityScan(basePackages = "com.jiangwei")
 @EnableJpaRepositories(basePackages = "com.jiangwei")
 public class PlatformApplication {

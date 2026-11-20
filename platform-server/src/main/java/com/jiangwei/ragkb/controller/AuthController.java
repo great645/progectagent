@@ -6,6 +6,8 @@ import com.jiangwei.ragkb.entity.SysUser;
 import com.jiangwei.ragkb.repository.SysUserRepository;
 import com.jiangwei.ragkb.security.PasswordEncoder;
 import com.jiangwei.ragkb.security.RegisterRateLimiter;
+import com.jiangwei.salesAgent.entity.SalesRep;
+import com.jiangwei.salesAgent.repository.SalesRepRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
@@ -32,17 +34,21 @@ import java.util.regex.Pattern;
 public class AuthController {
 
     private final SysUserRepository sysUserRepository;
+    private final SalesRepRepository salesRepRepository;
     private final RegisterRateLimiter rateLimiter;
 
-    public AuthController(SysUserRepository sysUserRepository, RegisterRateLimiter rateLimiter) {
+    public AuthController(SysUserRepository sysUserRepository,
+                          SalesRepRepository salesRepRepository,
+                          RegisterRateLimiter rateLimiter) {
         this.sysUserRepository = sysUserRepository;
+        this.salesRepRepository = salesRepRepository;
         this.rateLimiter = rateLimiter;
     }
 
     private static final Map<String, UserProfile> DEMO_USERS = Map.of(
-            "hr001",   new UserProfile(1L, "HR",   "MEMBER"),
-            "tech001", new UserProfile(2L, "TECH", "MEMBER"),
-            "admin",   new UserProfile(3L, "ALL",  "ADMIN")
+            "hr001",   new UserProfile(1001L, "HR",   "MEMBER"),
+            "tech001", new UserProfile(1002L, "TECH", "MEMBER"),
+            "admin",   new UserProfile(1003L, "ALL",  "ADMIN")
     );
 
     private static final Pattern USERNAME_PATTERN = Pattern.compile("^[a-zA-Z][a-zA-Z0-9_]{3,19}$");
@@ -50,6 +56,7 @@ public class AuthController {
 
     @PostMapping("/login")
     public ApiResponse<Map<String, Object>> login(@RequestBody LoginRequest req) {
+        // 1) 平台用户（知识库 / 管理员）
         Optional<SysUser> sysOpt = sysUserRepository.findByUsername(req.getUsername());
         if (sysOpt.isPresent()) {
             SysUser u = sysOpt.get();
@@ -59,6 +66,18 @@ public class AuthController {
             return buildLoginResponse(u.getId(), u.getUsername(), u.getDepartmentId(), u.getRole());
         }
 
+        // 2) 销售用户（过渡期仍存于 sa_sales_rep；P3b 再合并到 sys_user）
+        Optional<SalesRep> repOpt = salesRepRepository.findByUsername(req.getUsername());
+        if (repOpt.isPresent()) {
+            SalesRep rep = repOpt.get();
+            if (rep.getPasswordHash() == null
+                    || !PasswordEncoder.matches(req.getPassword(), rep.getPasswordHash())) {
+                return ApiResponse.error(401, "用户名或密码错误");
+            }
+            return buildSalesLoginResponse(rep);
+        }
+
+        // 3) 演示账号
         UserProfile profile = DEMO_USERS.get(req.getUsername());
         if (profile == null || !"demo123".equals(req.getPassword())) {
             return ApiResponse.error(401, "用户名或密码错误");
@@ -111,8 +130,11 @@ public class AuthController {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("userId", StpUtil.getLoginId());
         data.put("username", StpUtil.getSession().get("username"));
+        data.put("displayName", StpUtil.getSession().get("displayName"));
         data.put("departmentId", StpUtil.getSession().get("departmentId"));
         data.put("role", StpUtil.getSession().get("role"));
+        data.put("regionId", StpUtil.getSession().get("regionId"));
+        data.put("repId", StpUtil.getSession().get("repId"));
         return ApiResponse.ok(data);
     }
 
@@ -125,9 +147,12 @@ public class AuthController {
     private ApiResponse<Map<String, Object>> buildLoginResponse(Long userId, String username,
                                                                 String departmentId, String role) {
         StpUtil.login(userId);
-        StpUtil.getSession().set("departmentId", departmentId);
-        StpUtil.getSession().set("role", role);
-        StpUtil.getSession().set("username", username);
+        StpUtil.getSession()
+                .set("userId", userId)
+                .set("departmentId", departmentId)
+                .set("role", role)
+                .set("username", username)
+                .set("displayName", username);
 
         String token = StpUtil.getTokenValue();
         log.info("[Auth] 登录成功：username={}，userId={}，dept={}",
@@ -137,8 +162,36 @@ public class AuthController {
         data.put("token", token);
         data.put("userId", userId);
         data.put("username", username);
+        data.put("displayName", username);
         data.put("departmentId", departmentId);
         data.put("role", role);
+        return ApiResponse.ok(data);
+    }
+
+    private ApiResponse<Map<String, Object>> buildSalesLoginResponse(SalesRep rep) {
+        StpUtil.login(rep.getId());
+        String username = rep.getUsername() != null ? rep.getUsername() : rep.getName();
+        StpUtil.getSession()
+                .set("userId", rep.getId())
+                .set("username", username)
+                .set("displayName", rep.getName())
+                .set("role", rep.getRole())
+                .set("regionId", rep.getRegionId())
+                .set("repId", rep.getId())
+                .set("pendingPromotion", rep.getPendingPromotion());
+
+        String token = StpUtil.getTokenValue();
+        log.info("[Auth] 销售登录成功：username={}，repId={}，role={}",
+                username, rep.getId(), rep.getRole());
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("token", token);
+        data.put("userId", rep.getId());
+        data.put("username", username);
+        data.put("displayName", rep.getName());
+        data.put("role", rep.getRole());
+        data.put("regionId", rep.getRegionId());
+        data.put("repId", rep.getId());
         return ApiResponse.ok(data);
     }
 

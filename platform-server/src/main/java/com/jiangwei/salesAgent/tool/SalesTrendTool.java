@@ -2,8 +2,8 @@ package com.jiangwei.salesAgent.tool;
 
 import com.jiangwei.salesAgent.dto.MonthlyTrendDTO;
 import com.jiangwei.salesAgent.service.SalesQueryService;
-import dev.langchain4j.agent.tool.P;
-import dev.langchain4j.agent.tool.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.ai.tool.annotation.Tool;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -20,14 +20,14 @@ public class SalesTrendTool {
 
     private final SalesQueryService queryService;
 
-    @Tool("计算销售环比增长率（当期与上一期对比）。适用于：本月比上月、本季比上季、" +
+    @Tool(description = "计算销售环比增长率（当期与上一期对比）。适用于：本月比上月、本季比上季、" +
          "环比增长/下降多少、最近两期对比等场景。")
     public String calcMonthOverMonth(
-            @P("当前周期开始日期，格式 yyyy-MM-dd") String currentStart,
-            @P("当前周期结束日期，格式 yyyy-MM-dd") String currentEnd,
-            @P("对比周期开始日期，格式 yyyy-MM-dd。不传则自动计算上一个等长周期") String prevStart,
-            @P("对比周期结束日期，格式 yyyy-MM-dd。不传则自动计算上一个等长周期") String prevEnd,
-            @P("大区名称，如：华东区。不传则查全公司") String regionName) {
+            @ToolParam(description = "当前周期开始日期，格式 yyyy-MM-dd") String currentStart,
+            @ToolParam(description = "当前周期结束日期，格式 yyyy-MM-dd") String currentEnd,
+            @ToolParam(description = "对比周期开始日期，格式 yyyy-MM-dd。不传则自动计算上一个等长周期") String prevStart,
+            @ToolParam(description = "对比周期结束日期，格式 yyyy-MM-dd。不传则自动计算上一个等长周期") String prevEnd,
+            @ToolParam(description = "大区名称，如：华东区。不传则查全公司") String regionName) {
 
         log.info("工具调用-calcMonthOverMonth: current={}/{}, prev={}/{}, region={}",
                 currentStart, currentEnd, prevStart, prevEnd, regionName);
@@ -81,12 +81,12 @@ public class SalesTrendTool {
         }
     }
 
-    @Tool("计算销售同比增长率（与去年同期对比）。适用于：今年和去年同期比、" +
+    @Tool(description = "计算销售同比增长率（与去年同期对比）。适用于：今年和去年同期比、" +
          "同比增长率、年度对比、YoY 等场景。")
     public String calcYearOverYear(
-            @P("查询开始日期，格式 yyyy-MM-dd（今年的日期）") String startDate,
-            @P("查询结束日期，格式 yyyy-MM-dd（今年的日期）") String endDate,
-            @P("大区名称，如：华东区。不传则查全公司") String regionName) {
+            @ToolParam(description = "查询开始日期，格式 yyyy-MM-dd（今年的日期）") String startDate,
+            @ToolParam(description = "查询结束日期，格式 yyyy-MM-dd（今年的日期）") String endDate,
+            @ToolParam(description = "大区名称，如：华东区。不传则查全公司") String regionName) {
 
         log.info("工具调用-calcYearOverYear: start={}, end={}, region={}", startDate, endDate, regionName);
 
@@ -127,11 +127,11 @@ public class SalesTrendTool {
         }
     }
 
-    @Tool("获取近 N 个月的月度销售趋势数据。适用于：近几个月的趋势、月度变化情况、" +
+    @Tool(description = "获取近 N 个月的月度销售趋势数据。适用于：近几个月的趋势、月度变化情况、" +
          "销售走势、趋势是上升还是下降等场景。如果用户要画折线图，先调用此工具获取数据。")
     public String getMonthlyTrend(
-            @P("查看近多少个月，如 6 表示近 6 个月，最大 24") int months,
-            @P("大区名称，如：华东区。不传则查全公司") String regionName) {
+            @ToolParam(description = "查看近多少个月，如 6 表示近 6 个月，最大 24") int months,
+            @ToolParam(description = "大区名称，如：华东区。不传则查全公司") String regionName) {
 
         log.info("工具调用-getMonthlyTrend: months={}, region={}", months, regionName);
 

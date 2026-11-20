@@ -6,8 +6,8 @@ import com.jiangwei.salesAgent.dto.ProductSalesDTO;
 import com.jiangwei.salesAgent.dto.RegionSalesDTO;
 import com.jiangwei.salesAgent.dto.RepSalesDTO;
 import com.jiangwei.salesAgent.service.SalesQueryService;
-import dev.langchain4j.agent.tool.P;
-import dev.langchain4j.agent.tool.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.ai.tool.annotation.Tool;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -26,12 +26,12 @@ public class ChartGeneratorTool {
     private final SalesQueryService queryService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    @Tool("生成销售趋势折线图的 ECharts JSON 数据。适用于：画折线图、趋势图、" +
+    @Tool(description = "生成销售趋势折线图的 ECharts JSON 数据。适用于：画折线图、趋势图、" +
          "月度变化图等可视化需求。返回的 JSON 可直接用于前端 ECharts 渲染。")
     public String generateLineChart(
-            @P("近多少个月的数据，如 6 表示近 6 个月") int months,
-            @P("大区名称，如：华东区。不传则查全公司") String regionName,
-            @P("图表标题，如：华东区近6个月销售趋势") String title) {
+            @ToolParam(description = "近多少个月的数据，如 6 表示近 6 个月") int months,
+            @ToolParam(description = "大区名称，如：华东区。不传则查全公司") String regionName,
+            @ToolParam(description = "图表标题，如：华东区近6个月销售趋势") String title) {
 
         log.info("工具调用-generateLineChart: months={}, region={}", months, regionName);
 
@@ -70,13 +70,13 @@ public class ChartGeneratorTool {
         }
     }
 
-    @Tool("生成大区或销售员销售额对比的柱状图 ECharts JSON。适用于：画柱状图、" +
+    @Tool(description = "生成大区或销售员销售额对比的柱状图 ECharts JSON。适用于：画柱状图、" +
          "对比图、排行榜图等可视化需求。")
     public String generateBarChart(
-            @P("对比维度：region（按大区对比）或 rep（按销售员对比）") String dimension,
-            @P("查询开始日期，格式 yyyy-MM-dd") String startDate,
-            @P("查询结束日期，格式 yyyy-MM-dd") String endDate,
-            @P("图表标题") String title) {
+            @ToolParam(description = "对比维度：region（按大区对比）或 rep（按销售员对比）") String dimension,
+            @ToolParam(description = "查询开始日期，格式 yyyy-MM-dd") String startDate,
+            @ToolParam(description = "查询结束日期，格式 yyyy-MM-dd") String endDate,
+            @ToolParam(description = "图表标题") String title) {
 
         log.info("工具调用-generateBarChart: dim={}, start={}, end={}", dimension, startDate, endDate);
 
@@ -124,13 +124,13 @@ public class ChartGeneratorTool {
         }
     }
 
-    @Tool("生成销售占比饼图的 ECharts JSON。适用于：画饼图、各部分占比、" +
+    @Tool(description = "生成销售占比饼图的 ECharts JSON。适用于：画饼图、各部分占比、" +
          "份额分布等可视化需求。")
     public String generatePieChart(
-            @P("饼图维度：region（大区占比）、category（品类占比）") String dimension,
-            @P("查询开始日期，格式 yyyy-MM-dd") String startDate,
-            @P("查询结束日期，格式 yyyy-MM-dd") String endDate,
-            @P("图表标题") String title) {
+            @ToolParam(description = "饼图维度：region（大区占比）、category（品类占比）") String dimension,
+            @ToolParam(description = "查询开始日期，格式 yyyy-MM-dd") String startDate,
+            @ToolParam(description = "查询结束日期，格式 yyyy-MM-dd") String endDate,
+            @ToolParam(description = "图表标题") String title) {
 
         log.info("工具调用-generatePieChart: dim={}, start={}, end={}", dimension, startDate, endDate);
 
