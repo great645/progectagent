@@ -5,18 +5,157 @@ spring:
   application:
     name: platform-server
   main:
-    web-application-type: servlet
+    web-application-type: servlet   # 同时引入 webflux 时强制 servlet，避免 actuator 映射异常
+    allow-bean-definition-overriding: false
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/platform
+    username: postgres
+    password: ${DB_PASSWORD:230831}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 30000
+
+  jpa:
+    hibernate:
+      ddl-auto: update            # P2 过渡：先让合并版建表；P3 后切 Flyway + validate
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      database: 0
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 2
+
+  cache:
+    type: redis
+    redis:
+      time-to-live: 600000
+      cache-null-values: false
+
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 100MB
+
+  task:
+    execution:
+      pool:
+        core-size: 4
+        max-size: 8
+        queue-capacity: 100
+      thread-name-prefix: "platform-task-"
+
+  ai:
+    openai:
+      base-url: https://dashscope.aliyuncs.com/compatible-mode
+      api-key: ${QIANWEN_API_KEY:demo-key}
+      chat:
+        options:
+          model: qwen3.7-max
+          temperature: 0.1
+          max-tokens: 2048
+      embedding:
+        base-url: https://dashscope.aliyuncs.com/compatible-mode
+        api-key: ${QIANWEN_API_KEY:demo-key}
+        options:
+          model: text-embedding-v4
+    chat:
+      memory:
+        repository:
+          jdbc:
+            initialize-schema: always
+
+# 销售域：LangChain4j 过渡配置（P5 移除）
+langchain4j:
+  open-ai:
+    chat-model:
+      base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+      api-key: ${QIANWEN_API_KEY:demo-key}
+      model-name: qwen3.7-max
+      temperature: 0.1
+      max-tokens: 2048
+    streaming-chat-model:
+      base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+      api-key: ${QIANWEN_API_KEY:demo-key}
+      model-name: qwen3.7-max
+      temperature: 0.1
+      max-tokens: 2048
+
+sa-token:
+  token-name: Authorization
+  token-prefix: Bearer
+  timeout: 86400
+  is-concurrent: true
+  is-share: false
+  is-read-header: true
+
+minio:
+  endpoint: http://localhost:9000
+  access-key: minioadmin
+  secret-key: minioadmin123
+  bucket: rag-documents
+
+reranker:
+  endpoint: https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank
+  api-key: ${QIANWEN_API_KEY:demo-key}
+  model: gte-rerank-v2
+  timeout-ms: 800
+  top-n: 5
+
+rag:
+  chunk:
+    size: 512
+    overlap: 64
+  retrieval:
+    vector-top-k: 20
+    fulltext-top-k: 20
+    return-top-n: 5
+    min-score: 0.5
+  context:
+    max-tokens: 3000
+  cache:
+    embedding-ttl: 7d
+    query-ttl: 10m
+
+sales-agent:
+  tool:
+    anomaly-threshold-days: 5
+    trend-drop-threshold: 0.3
+
+app:
+  auth:
+    enabled: true
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       show-details: always
+  metrics:
+    tags:
+      application: ${spring.application.name}
 
 logging:
   level:
     com.jiangwei.platform: INFO
-    org.springframework: WARN
+    com.jiangwei.ragkb: INFO
+    com.jiangwei.salesAgent: INFO
+    org.springframework.ai: WARN
+    dev.langchain4j: INFO
+  pattern:
+    console: "%d{HH:mm:ss} [%thread] [%X{traceId}] %-5level %logger{36} - %msg%n"

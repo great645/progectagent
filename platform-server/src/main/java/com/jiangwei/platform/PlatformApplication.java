@@ -2,14 +2,22 @@ package com.jiangwei.platform;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.domain.EntityScan;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 
 /**
  * 统一后端入口。
  *
- * <p>P1 阶段只保留 Web + Actuator，用于验证单进程、单端口、单配置可启动。
- * 后续阶段按域迁入 auth / knowledge / analysis / conversation。</p>
+ * <p>P2 过渡阶段：同时扫描 {@code com.jiangwei.ragkb} 与
+ * {@code com.jiangwei.salesAgent}，先把两个域并入同一进程；
+ * 后续阶段再逐步收敛到 {@code com.jiangwei.platform.*}。</p>
  */
-@SpringBootApplication
+@SpringBootApplication(
+        scanBasePackages = "com.jiangwei",
+        exclude = dev.langchain4j.openai.spring.AutoConfig.class
+)
+@EntityScan(basePackages = "com.jiangwei")
+@EnableJpaRepositories(basePackages = "com.jiangwei")
 public class PlatformApplication {
 
     public static void main(String[] args) {
