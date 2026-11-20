@@ -74,10 +74,17 @@ public class SalesAgentService {
     }
 
     public Flux<String> stream(String conversationId, String message, UserContext.UserInfo principal) {
+        return stream(conversationId, message, principal, new ChartCollector());
+    }
+
+    public Flux<String> stream(String conversationId, String message,
+                               UserContext.UserInfo principal, ChartCollector chartCollector) {
         return dataChatClient.prompt()
                 .system(systemPrompt())
                 .user(message)
-                .toolContext(Map.of("principal", principal))
+                .toolContext(Map.of(
+                        "principal", principal,
+                        "chartCollector", chartCollector))
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
                 .stream()
                 .content();

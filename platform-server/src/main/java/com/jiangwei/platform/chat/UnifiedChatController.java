@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jiangwei.platform.conversation.entity.ChatConversation;
 import com.jiangwei.platform.conversation.entity.ConversationMessage;
 import com.jiangwei.platform.conversation.service.ConversationService;
+import com.jiangwei.platform.sales.ChartCollector;
 import com.jiangwei.platform.sales.SalesAgentService;
 import com.jiangwei.ragkb.dto.RagResponse;
 import com.jiangwei.ragkb.service.HybridRetrieverService;
@@ -75,6 +76,7 @@ public class UnifiedChatController {
 
         Flux<String> tokenFlux;
         List<HybridRetrieverService.ScoredChunk> chunks = List.of();
+        ChartCollector chartCollector = new ChartCollector();
         try {
             if ("DOC".equals(mode)) {
                 DocChatService.Prepared prepared = docChatService.prepare(request.question(), request.kbIds());
@@ -86,7 +88,7 @@ public class UnifiedChatController {
                     return Flux.just(error(403, "缺少销售身份，拒绝访问"));
                 }
                 tokenFlux = salesAgentService.stream("conv:" + conversation.getId(),
-                        request.question(), principal);
+                        request.question(), principal, chartCollector);
             }
         } catch (Exception e) {
             log.error("统一问答准备失败", e);
@@ -102,6 +104,15 @@ public class UnifiedChatController {
         Flux<ServerSentEvent<String>> tokens = tokenFlux
                 .doOnNext(answer::append)
                 .map(token -> sse("token", token));
+        Flux<ServerSentEvent<String>> chart = Flux.defer(() -> {
+            if (!"DATA".equals(mode)) {
+                return Flux.<ServerSentEvent<String>>empty();
+            }
+            String chartJson = chartCollector.get();
+            return chartJson == null
+                    ? Flux.<ServerSentEvent<String>>empty()
+                    : Flux.just(sse("chart", chartJson));
+        });
         Flux<ServerSentEvent<String>> sources = Flux.defer(() -> {
             if (!"DOC".equals(mode) || finalChunks.isEmpty()) {
                 return Flux.<ServerSentEvent<String>>empty();
@@ -122,13 +133,14 @@ public class UnifiedChatController {
                 }
             }
             ConversationMessage message = conversationService.append(conversation.getId(), userId,
-                    "ASSISTANT", answer.toString(), sourcesJson, null, latency);
+                    "ASSISTANT", answer.toString(), sourcesJson,
+                    "DATA".equals(mode) ? chartCollector.get() : null, latency);
             return Flux.just(sse("done", json(Map.of(
                     "latencyMs", latency,
                     "messageId", message.getId()))));
         });
 
-        return Flux.<ServerSentEvent<String>>concat(meta, status, tokens, sources, done)
+        return Flux.<ServerSentEvent<String>>concat(meta, status, tokens, chart, sources, done)
                 .onErrorResume(ex -> {
                     log.error("统一问答失败: conversationId={}", conversation.getId(), ex);
                     return Flux.just(error(500, "生成失败，请稍后重试"));

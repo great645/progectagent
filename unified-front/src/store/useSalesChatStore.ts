@@ -311,6 +311,16 @@ export const useSalesChatStore = create<SalesChatState>((set, get) => ({
           get().patchLastAssistant(sessionId, { content: errorMessage, status: 'error' });
           return;
         }
+        if (event === 'chart') {
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              chartResolved = true;
+              get().patchLastAssistant(sessionId, { chartOption: parsed });
+            }
+          } catch {}
+          return;
+        }
 
         const token = data;
         if (token.trimEnd() === '[DONE]') return;

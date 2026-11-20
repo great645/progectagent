@@ -36,7 +36,15 @@ public class SalesToolCallback implements ToolCallback {
         UserContext.UserInfo previous = UserContext.get();
         try {
             UserContext.set(principal);
-            return delegate.call(toolInput, toolContext);
+            String result = delegate.call(toolInput, toolContext);
+            Object collector = toolContext.getContext().get("chartCollector");
+            if (collector instanceof ChartCollector chartCollector
+                    && result != null && result.startsWith("CHART_JSON:")) {
+                chartCollector.set(result.substring("CHART_JSON:".length()));
+                // 不再让模型复述整段 JSON，图表由结构化 chart 事件下发
+                return "已生成图表，请在最终回答中用一句话说明图表内容，不要输出 JSON。";
+            }
+            return result;
         } finally {
             if (previous == null) {
                 UserContext.clear();
