@@ -17,11 +17,11 @@ export default defineConfig({
         changeOrigin: true,
       },
       '/auth': {
-        target: 'http://localhost:8087',
+        target: 'http://localhost:8080',
         changeOrigin: true,
       },
       '/agent': {
-        target: 'http://localhost:8087',
+        target: 'http://localhost:8080',
         changeOrigin: true,
       },
     },
