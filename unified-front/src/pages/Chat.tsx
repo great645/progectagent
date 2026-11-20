@@ -22,7 +22,8 @@ import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism';
-import { kbApi, chatApi } from '@/api';
+import { kbApi, conversationApi } from '@/api';
+import { consumeSse } from '@/api/sse';
 import { useChatStore } from '@/store/useChatStore';
 import type { KnowledgeBase, ChatMessage, RagSource, ChatSessionItem } from '@/types';
 
@@ -46,7 +47,7 @@ export default function ChatPage() {
   const fetchSessions = useCallback(async () => {
     setSessionsLoading(true);
     try {
-      const res = await chatApi.listSessions();
+      const res = await conversationApi.list();
       if (res.data.code === 200) setSessions(res.data.data);
     } catch {}
     setSessionsLoading(false);
@@ -67,9 +68,9 @@ export default function ChatPage() {
     if (isStreaming) return;
     setHistoryLoading(true);
     try {
-      const res = await chatApi.getMessages(session.id);
+      const res = await conversationApi.messages(session.id);
       if (res.data.code === 200) {
-        const converted: ChatMessage[] = res.data.data.map((m) => {
+        const converted: ChatMessage[] = res.data.data.map((m: any) => {
           let sources: RagSource[] | undefined;
           if (m.sources) {
             try { sources = JSON.parse(m.sources); } catch {}
@@ -124,20 +125,25 @@ export default function ChatPage() {
     addMessage(assistantMsg);
     setStreaming(true);
 
-    const params = new URLSearchParams();
-    params.set('question', question);
-    selectedKbIds.forEach((id) => params.append('kbIds', String(id)));
-    if (sessionId) params.set('sessionId', sessionId);
-
     const token = localStorage.getItem('token');
-    const url = `/api/v1/chat/stream?${params.toString()}`;
     const abortController = new AbortController();
     eventSourceRef.current = { close: () => abortController.abort() } as any;
     let fullContent = '';
+    let latestSources: RagSource[] = [];
 
     try {
-      const response = await fetch(url, {
-        headers: { Authorization: `Bearer ${token}` },
+      const response = await fetch('/api/v1/chat/stream', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          mode: 'DOC',
+          conversationId: sessionId || undefined,
+          question,
+          kbIds: selectedKbIds,
+        }),
         signal: abortController.signal,
       });
 
@@ -147,20 +153,18 @@ export default function ChatPage() {
         return;
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-
-      let sseEventType = '';
-      let sseDataLines: string[] = [];
-
-      const dispatchSseEvent = () => {
-        if (sseDataLines.length === 0) return;
-        const data = sseDataLines.join('\n');
-        const event = sseEventType || 'message';
-        sseEventType = '';
-        sseDataLines = [];
-
-        if (event === 'status') {
+      await consumeSse(response, ({ event, data }) => {
+        if (event === 'meta') {
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed.conversationId) setSessionId(parsed.conversationId);
+          } catch {}
+        } else if (event === 'sources') {
+          try {
+            const parsed = JSON.parse(data);
+            if (Array.isArray(parsed)) latestSources = parsed;
+          } catch {}
+        } else if (event === 'status') {
           try {
             const parsed = JSON.parse(data);
             if (parsed.type === 'RETRIEVING') {
@@ -175,7 +179,9 @@ export default function ChatPage() {
         } else if (event === 'done') {
           try {
             const parsed = JSON.parse(data);
-            const sources: RagSource[] = parsed.sources || [];
+            const sources: RagSource[] = latestSources.length > 0
+              ? latestSources
+              : (parsed.sources || []);
 
             let displayContent = fullContent;
             sources.forEach((s, i) => {
@@ -198,31 +204,15 @@ export default function ChatPage() {
           }
           setStreaming(false);
         } else if (event === 'error') {
-          if (!fullContent) updateLastAssistantMessage('生成过程中出现异常，请稍后重试。');
+          try {
+            const parsed = JSON.parse(data);
+            if (!fullContent) updateLastAssistantMessage(parsed.message || '生成过程中出现异常，请稍后重试。');
+          } catch {
+            if (!fullContent) updateLastAssistantMessage('生成过程中出现异常，请稍后重试。');
+          }
           setStreaming(false);
         }
-      };
-
-      let pending = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const text = decoder.decode(value, { stream: true });
-        pending += text;
-        const lines = pending.split('\n');
-        pending = lines.pop() || '';
-        for (const line of lines) {
-          const stripped = line.replace(/\r$/, '');
-          if (stripped === '') {
-            dispatchSseEvent();
-          } else if (stripped.startsWith('event:')) {
-            sseEventType = stripped.slice(6).trim();
-          } else if (stripped.startsWith('data:')) {
-            sseDataLines.push(stripped.slice(5));
-          }
-        }
-      }
-      if (sseDataLines.length > 0) dispatchSseEvent();
+      });
     } catch (err: any) {
       if (err.name !== 'AbortError') {
         if (!fullContent) updateLastAssistantMessage('连接异常，请稍后重试。');
@@ -241,7 +231,7 @@ export default function ChatPage() {
     }
 
     fetchSessions();
-  }, [inputValue, isStreaming, selectedKbIds, sessionId, addMessage, updateLastAssistantMessage, setStreaming, antMsg, fetchSessions]);
+  }, [inputValue, isStreaming, selectedKbIds, sessionId, setSessionId, addMessage, updateLastAssistantMessage, setStreaming, antMsg, fetchSessions]);
 
   const handleFeedback = async (msgId: string, feedback: number) => {
     setMessageFeedback(msgId, feedback);

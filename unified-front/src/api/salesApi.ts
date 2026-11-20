@@ -97,14 +97,14 @@ export const salesAgentApi = {
     ),
   clearSession: (sessionId: string) =>
     salesRequest.delete(`/agent/session/${sessionId}`),
-  chatStream: (sessionId: string, msg: string) =>
-    fetch('/agent/chat/stream', {
+  chatStream: (conversationId: string | undefined, msg: string) =>
+    fetch('/api/v1/chat/stream', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${localStorage.getItem('token') || ''}`,
       },
-      body: JSON.stringify({ sessionId, message: msg }),
+      body: JSON.stringify({ mode: 'DATA', conversationId, question: msg }),
     }),
   quickQuestions: () =>
     salesRequest.get<{ sidebar: QuickQuestion[]; welcome: QuickQuestion[] }>(

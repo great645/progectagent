@@ -58,6 +58,13 @@ export const kbApi = {
     }),
 };
 
+export const conversationApi = {
+  list: () =>
+    request.get<ApiResponse<ChatSessionItem[]>>('/chat/conversations'),
+  messages: (conversationId: string) =>
+    request.get<ApiResponse<any[]>>(`/chat/conversations/${conversationId}/messages`),
+};
+
 export const chatApi = {
   syncQuery: (question: string, kbIds: number[], sessionId?: string) =>
     request.post<RagResponse>('/chat', { question, kbIds, sessionId }),

@@ -26,6 +26,7 @@ export interface SalesChatMessage {
 
 export interface SalesChatSession {
   id: string;
+  conversationId?: string;
   title: string;
   createdAt: string;
   messages: SalesChatMessage[];

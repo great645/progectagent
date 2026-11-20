@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { SalesUserInfo, SalesChatMessage, SalesChatSession } from '@/types/sales';
 import { salesAgentApi, salesAuthApi } from '@/api/salesApi';
+import { consumeSse } from '@/api/sse';
 import { useAuthStore } from '@/store/useAuthStore';
 
 const SESSION_KEY_PREFIX = 'sales-chat-sessions';
@@ -276,7 +277,8 @@ export const useSalesChatStore = create<SalesChatState>((set, get) => ({
     const CHART_MARKER = 'CHART_JSON:';
 
     try {
-      const response = await salesAgentApi.chatStream(sessionId, trimmed);
+      const activeSession = get().sessions.find((s) => s.id === sessionId);
+      const response = await salesAgentApi.chatStream(activeSession?.conversationId, trimmed);
 
       if (response.status === 401) {
         get().clearSalesAuth();
@@ -286,50 +288,59 @@ export const useSalesChatStore = create<SalesChatState>((set, get) => ({
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       if (!response.body) throw new Error('No response body');
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-
-        for (const line of lines) {
-          if (!line.startsWith('data:')) continue;
-          const token = line.slice(5);
-          if (token.trimEnd() === '[DONE]') continue;
-
-          fullContent += token;
-
-          if (chartResolved) continue;
-
-          if (chartMarkerIdx === -1) {
-            chartMarkerIdx = fullContent.indexOf(CHART_MARKER);
-          }
-
-          if (chartMarkerIdx !== -1) {
-            const jsonStr = fullContent.slice(chartMarkerIdx + CHART_MARKER.length).trim();
-            try {
-              const parsed = JSON.parse(jsonStr);
-              // 防御性校验：parsed 必须是非空对象，防止 ECharts 'in' 操作符报错
-              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                chartResolved = true;
-                const textPart = fullContent.slice(0, chartMarkerIdx).trim() || '已为您生成图表，请查看下方：';
-                get().patchLastAssistant(sessionId, { content: textPart, chartOption: parsed });
-              }
-            } catch {
-              const textPart = fullContent.slice(0, chartMarkerIdx).trim() || '正在生成图表数据...';
-              get().patchLastAssistant(sessionId, { content: textPart });
+      await consumeSse(response, ({ event, data }) => {
+        if (event === 'meta') {
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed.conversationId) {
+              set((s) => ({
+                sessions: s.sessions.map((ss) =>
+                  ss.id === sessionId ? { ...ss, conversationId: parsed.conversationId } : ss),
+              }));
             }
-          } else {
-            get().patchLastAssistant(sessionId, { content: fullContent });
-          }
+          } catch {}
+          return;
         }
-      }
+        if (event === 'done' || event === 'status' || event === 'sources') return;
+        if (event === 'error') {
+          let errorMessage = '生成失败，请稍后重试。';
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed.message) errorMessage = parsed.message;
+          } catch {}
+          get().patchLastAssistant(sessionId, { content: errorMessage, status: 'error' });
+          return;
+        }
+
+        const token = data;
+        if (token.trimEnd() === '[DONE]') return;
+
+        fullContent += token;
+
+        if (chartResolved) return;
+
+        if (chartMarkerIdx === -1) {
+          chartMarkerIdx = fullContent.indexOf(CHART_MARKER);
+        }
+
+        if (chartMarkerIdx !== -1) {
+          const jsonStr = fullContent.slice(chartMarkerIdx + CHART_MARKER.length).trim();
+          try {
+            const parsed = JSON.parse(jsonStr);
+            // 防御性校验：parsed 必须是非空对象，防止 ECharts 'in' 操作符报错
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              chartResolved = true;
+              const textPart = fullContent.slice(0, chartMarkerIdx).trim() || '已为您生成图表，请查看下方：';
+              get().patchLastAssistant(sessionId, { content: textPart, chartOption: parsed });
+            }
+          } catch {
+            const textPart = fullContent.slice(0, chartMarkerIdx).trim() || '正在生成图表数据...';
+            get().patchLastAssistant(sessionId, { content: textPart });
+          }
+        } else {
+          get().patchLastAssistant(sessionId, { content: fullContent });
+        }
+      });
 
       if (!chartResolved && chartMarkerIdx !== -1) {
         const jsonStr = fullContent.slice(chartMarkerIdx + CHART_MARKER.length).trim();
