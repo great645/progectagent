@@ -8,6 +8,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -15,6 +16,14 @@ import java.util.Map;
 @RestControllerAdvice
 @Slf4j
 public class SalesGlobalExceptionHandler {
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>> handleResponseStatus(ResponseStatusException e) {
+        int status = e.getStatusCode().value();
+        return ResponseEntity.status(status)
+                .body(Map.of("error", e.getReason() == null ? "请求失败" : e.getReason(),
+                        "code", String.valueOf(status)));
+    }
 
     @ExceptionHandler(NotLoginException.class)
     public ResponseEntity<Map<String, String>> handleNotLogin(NotLoginException e) {
