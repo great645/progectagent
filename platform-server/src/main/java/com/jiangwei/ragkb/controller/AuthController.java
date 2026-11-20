@@ -63,10 +63,16 @@ public class AuthController {
             if (!PasswordEncoder.matches(req.getPassword(), u.getPasswordHash())) {
                 return ApiResponse.error(401, "用户名或密码错误");
             }
+            // 销售角色统一走销售登录响应（需要 repId / regionId / displayName）
+            if (u.getRole() != null && u.getRole().startsWith("SALES_")) {
+                SalesRep rep = salesRepRepository.findById(u.getId())
+                        .orElseThrow(() -> new IllegalStateException("销售用户档案缺失"));
+                return buildSalesLoginResponse(rep);
+            }
             return buildLoginResponse(u.getId(), u.getUsername(), u.getDepartmentId(), u.getRole());
         }
 
-        // 2) 销售用户（过渡期仍存于 sa_sales_rep；P3b 再合并到 sys_user）
+        // 2) 销售用户（与 sys_user 同一张表；保留兼容查询）
         Optional<SalesRep> repOpt = salesRepRepository.findByUsername(req.getUsername());
         if (repOpt.isPresent()) {
             SalesRep rep = repOpt.get();

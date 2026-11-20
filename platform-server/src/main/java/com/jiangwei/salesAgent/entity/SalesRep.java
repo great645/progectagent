@@ -8,7 +8,7 @@ import lombok.Setter;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "sa_sales_rep")
+@Table(name = "sys_user")
 @Getter
 @Setter
 @NoArgsConstructor
@@ -18,10 +18,10 @@ public class SalesRep {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, length = 50)
+    @Column(name = "display_name", nullable = false, length = 50)
     private String name;
 
-    @Column(name = "region_id", nullable = false)
+    @Column(name = "region_id")
     private Long regionId;
 
     @Column(nullable = false, length = 20)
@@ -30,23 +30,36 @@ public class SalesRep {
     @Column(length = 100)
     private String email;
 
-    /** 注册用户名（唯一）。演示用户此字段为 null */
+    /** 登录用户名 */
     @Column(length = 50, unique = true)
     private String username;
 
-    /** BCrypt 加密后的密码。演示用户此字段为 null */
+    /** BCrypt 加密后的密码 */
     @Column(name = "password_hash", length = 100)
     private String passwordHash;
 
-    /** 是否待提权：用户尝试注册 SALES_DIRECTOR/SALES_MANAGER 时降级为 SALES_REP 并置 true */
+    /** 是否待提权 */
     @Column(name = "pending_promotion", nullable = false)
     private Boolean pendingPromotion = false;
 
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 
+    @Column(name = "updated_at", nullable = false)
+    private LocalDateTime updatedAt;
+
     @PrePersist
     protected void onCreate() {
-        createdAt = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now();
+        createdAt = now;
+        updatedAt = now;
+        if (pendingPromotion == null) {
+            pendingPromotion = false;
+        }
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        updatedAt = LocalDateTime.now();
     }
 }

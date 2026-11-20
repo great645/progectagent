@@ -9,7 +9,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "sa_product")
+@Table(name = "product", schema = "sales")
 @Getter
 @Setter
 @NoArgsConstructor

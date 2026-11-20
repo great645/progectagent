@@ -12,7 +12,6 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   ThunderboltOutlined,
-  LineChartOutlined,
   LockOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -84,60 +83,51 @@ export default function MainLayout() {
     navigate(key);
   };
 
+  const isSalesUser = !!salesUser?.role?.startsWith('SALES_');
+
   const menuItems = [
-    { type: 'group' as const, label: '知识库', key: 'group-kb' },
+    { type: 'group' as const, label: '智能助手', key: 'group-chat' },
     {
       key: '/chat',
       icon: <MessageOutlined />,
       label: (
         <span className="flex items-center gap-2">
-          智能问答
-          {!isRagAuth && <LockOutlined className="text-[10px] text-gray-400" />}
-        </span>
-      ),
-      disabled: false,
-    },
-    {
-      key: '/kb',
-      icon: <DatabaseOutlined />,
-      label: (
-        <span className="flex items-center gap-2">
-          知识库管理
-          {!isRagAuth && <LockOutlined className="text-[10px] text-gray-400" />}
+          {isSalesUser ? '数据问数' : '智能对话'}
         </span>
       ),
     },
-    {
-      key: '/eval',
-      icon: <BarChartOutlined />,
-      label: (
-        <span className="flex items-center gap-2">
-          效果评估
-          {!isRagAuth && <LockOutlined className="text-[10px] text-gray-400" />}
-        </span>
-      ),
-    },
-    {
-      key: '/dashboard',
-      icon: <DashboardOutlined />,
-      label: (
-        <span className="flex items-center gap-2">
-          监控面板
-          {!isRagAuth && <LockOutlined className="text-[10px] text-gray-400" />}
-        </span>
-      ),
-    },
-    { type: 'group' as const, label: '销售分析', key: 'group-sales' },
-    {
-      key: '/sales',
-      icon: <LineChartOutlined />,
-      label: (
-        <span className="flex items-center gap-2">
-          销售数据助手
-          {!isSalesAuth && <LockOutlined className="text-[10px] text-gray-400" />}
-        </span>
-      ),
-    },
+    ...(isSalesUser ? [] : [
+      {
+        key: '/kb',
+        icon: <DatabaseOutlined />,
+        label: (
+          <span className="flex items-center gap-2">
+            知识库管理
+            {!isRagAuth && <LockOutlined className="text-[10px] text-gray-400" />}
+          </span>
+        ),
+      },
+      {
+        key: '/eval',
+        icon: <BarChartOutlined />,
+        label: (
+          <span className="flex items-center gap-2">
+            效果评估
+            {!isRagAuth && <LockOutlined className="text-[10px] text-gray-400" />}
+          </span>
+        ),
+      },
+      {
+        key: '/dashboard',
+        icon: <DashboardOutlined />,
+        label: (
+          <span className="flex items-center gap-2">
+            监控面板
+            {!isRagAuth && <LockOutlined className="text-[10px] text-gray-400" />}
+          </span>
+        ),
+      },
+    ]),
   ];
 
   const displayName = user?.username || salesUser?.username || '用户';

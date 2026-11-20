@@ -10,7 +10,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "sa_sales_order")
+@Table(name = "sales_order", schema = "sales")
 @Getter
 @Setter
 @NoArgsConstructor

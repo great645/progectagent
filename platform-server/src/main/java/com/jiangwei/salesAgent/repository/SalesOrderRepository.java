@@ -91,7 +91,7 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
 
     @Query(value = "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, " +
                    "SUM(amount) AS total, COUNT(*) AS order_count " +
-                   "FROM sa_sales_order WHERE status = 'COMPLETED' " +
+                   "FROM sales.sales_order WHERE status = 'COMPLETED' " +
                    "AND (:regionId IS NULL OR region_id = :regionId) " +
                    "AND order_date BETWEEN :start AND :end " +
                    "GROUP BY month ORDER BY month",
@@ -168,7 +168,7 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     /** SALES_REP 专用：仅统计本人的月度趋势 */
     @Query(value = "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, " +
                    "SUM(amount) AS total, COUNT(*) AS order_count " +
-                   "FROM sa_sales_order WHERE status = 'COMPLETED' " +
+                   "FROM sales.sales_order WHERE status = 'COMPLETED' " +
                    "AND rep_id = :repId " +
                    "AND order_date BETWEEN :start AND :end " +
                    "GROUP BY month ORDER BY month",

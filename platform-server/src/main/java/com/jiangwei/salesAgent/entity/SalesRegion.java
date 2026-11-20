@@ -8,7 +8,7 @@ import lombok.Setter;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "sa_sales_region")
+@Table(name = "sales_region", schema = "sales")
 @Getter
 @Setter
 @NoArgsConstructor
