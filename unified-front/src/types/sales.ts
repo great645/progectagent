@@ -1,6 +1,10 @@
 export interface SalesUserInfo {
+  userId?: number;
   username: string;
+  displayName?: string;
   role: string;
+  regionId?: number | null;
+  repId?: number | null;
 }
 
 export interface SalesRegisterRequest {

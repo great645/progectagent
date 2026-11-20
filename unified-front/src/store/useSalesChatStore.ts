@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { SalesUserInfo, SalesChatMessage, SalesChatSession } from '@/types/sales';
 import { salesAgentApi, salesAuthApi } from '@/api/salesApi';
+import { useAuthStore } from '@/store/useAuthStore';
 
 const SESSION_KEY_PREFIX = 'sales-chat-sessions';
 
@@ -114,7 +115,7 @@ export const useSalesChatStore = create<SalesChatState>((set, get) => ({
       return null;
     }
   })(),
-  saToken: localStorage.getItem('sa-token') || null,
+  saToken: localStorage.getItem('token') || null,
 
   setActiveSessionId: (id) => set({ activeSessionId: id }),
 
@@ -126,7 +127,18 @@ export const useSalesChatStore = create<SalesChatState>((set, get) => ({
       set({ sessions: [], activeSessionId: null });
     }
     localStorage.setItem('sales-user', JSON.stringify(user));
-    localStorage.setItem('sa-token', token);
+    localStorage.setItem('token', token);
+    localStorage.removeItem('sa-token');
+    // 统一鉴权：同步到全局 auth store，路由守卫共用同一个 token
+    useAuthStore.getState().setAuth({
+      userId: user.userId ?? 0,
+      username: user.username,
+      displayName: user.displayName ?? user.username,
+      role: user.role,
+      departmentId: null,
+      regionId: user.regionId ?? null,
+      repId: user.repId ?? null,
+    } as any, token);
     // 加载新用户的聊天历史
     const newSessions = loadSessions();
     set({
@@ -143,6 +155,7 @@ export const useSalesChatStore = create<SalesChatState>((set, get) => ({
     clearChatSessions(username);
     localStorage.removeItem('sales-user');
     localStorage.removeItem('sa-token');
+    useAuthStore.getState().logout();
     set({ salesUser: null, saToken: null, sessions: [], activeSessionId: null });
   },
 
@@ -158,6 +171,7 @@ export const useSalesChatStore = create<SalesChatState>((set, get) => ({
     clearChatSessions(username);
     localStorage.removeItem('sales-user');
     localStorage.removeItem('sa-token');
+    useAuthStore.getState().logout();
     set({ salesUser: null, saToken: null, sessions: [], activeSessionId: null });
   },
 

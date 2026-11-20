@@ -319,13 +319,20 @@ function SalesLoginForm({ onSwitchToRegister }: { onSwitchToRegister: () => void
     setLoading(true);
     try {
       const res = await salesAuthApi.loginByUsername({ username, password });
-      const data: any = res?.data;
+      const data: any = res?.data?.data;
       if (!data?.token) {
         message.error('登录响应缺少 token');
         return;
       }
       setSalesAuth(
-        { username: data.username, role: data.role },
+        {
+          userId: data.userId,
+          username: data.username,
+          displayName: data.displayName,
+          role: data.role,
+          regionId: data.regionId ?? null,
+          repId: data.repId ?? null,
+        },
         data.token,
       );
       // setSalesAuth 内部已处理用户切换时的聊天数据隔离

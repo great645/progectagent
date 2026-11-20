@@ -44,10 +44,19 @@ function RagRoute({ children }: { children: React.ReactNode }) {
     verifiedRef.current = true;
     authApi
       .me()
-      .then(() => setStatus('ok'))
+      .then((res) => {
+        const role = res.data?.data?.role;
+        // 统一 token 后，销售角色不能进入知识库页面
+        if (role && role.startsWith('SALES_')) {
+          window.location.replace('/sales');
+          return;
+        }
+        setStatus('ok');
+      })
       .catch(() => {
         // 401 已由拦截器处理；这里再清一遍本地状态
         useAuthStore.getState().logout();
+        useSalesChatStore.getState().clearSalesAuth();
         setStatus('fail');
       });
   }, [ragAuth]);
@@ -71,7 +80,14 @@ function SalesRoute({ children }: { children: React.ReactNode }) {
     verifiedRef.current = true;
     salesAuthApi
       .me()
-      .then(() => setStatus('ok'))
+      .then((res) => {
+        const role = res.data?.data?.role;
+        if (!role || !role.startsWith('SALES_')) {
+          window.location.replace('/chat');
+          return;
+        }
+        setStatus('ok');
+      })
       .catch(() => {
         useSalesChatStore.getState().logout();
         setStatus('fail');

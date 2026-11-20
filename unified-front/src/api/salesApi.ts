@@ -9,9 +9,10 @@ const salesRequest = axios.create({
 });
 
 salesRequest.interceptors.request.use((config) => {
-  const token = localStorage.getItem('sa-token');
+  // 统一后端：与知识库共用同一个 token
+  const token = localStorage.getItem('token');
   if (token) {
-    config.headers['sa-token'] = token;
+    config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
@@ -33,10 +34,12 @@ salesRequest.interceptors.response.use(
           const user = raw && raw !== 'undefined' ? JSON.parse(raw) : null;
           if (user?.username) chatKeyToRemove = `sales-chat-sessions:${user.username}`;
         } catch {}
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
         localStorage.removeItem('sa-token');
         localStorage.removeItem('sales-user');
         if (chatKeyToRemove) localStorage.removeItem(chatKeyToRemove);
-        window.location.href = '/login?tab=sales&reason=sales-required';
+        window.location.href = '/login';
         setTimeout(() => { isSalesRedirecting = false; }, 3000);
       }
     } else if (error.response?.data) {
@@ -52,14 +55,14 @@ salesRequest.interceptors.response.use(
 );
 
 export const salesAuthApi = {
-  login: (repId: number) =>
-    salesRequest.post<{ token: string; username: string; role: string; repId: number }>(
-      '/auth/login',
-      { repId },
+  login: (data: { username: string; password: string }) =>
+    salesRequest.post<{ code: number; message: string; data: UnifiedLoginData }>(
+      '/api/v1/auth/login',
+      data,
     ),
   loginByUsername: (data: { username: string; password: string }) =>
-    salesRequest.post<{ token: string; username: string; role: string; repId: number }>(
-      '/auth/login-by-username',
+    salesRequest.post<{ code: number; message: string; data: UnifiedLoginData }>(
+      '/api/v1/auth/login',
       data,
     ),
   register: (data: SalesRegisterRequest) =>
@@ -68,12 +71,23 @@ export const salesAuthApi = {
       data,
     ),
   me: () =>
-    salesRequest.get<{ repId: number; username: string; role: string; regionId: number }>(
-      '/auth/me',
+    salesRequest.get<{ code: number; message: string; data: UnifiedLoginData }>(
+      '/api/v1/auth/me',
     ),
   logout: () =>
-    salesRequest.post('/auth/logout'),
+    salesRequest.post('/api/v1/auth/logout'),
 };
+
+export interface UnifiedLoginData {
+  token: string;
+  userId: number;
+  username: string;
+  displayName?: string;
+  role: string;
+  departmentId?: string | null;
+  regionId?: number | null;
+  repId?: number | null;
+}
 
 export const salesAgentApi = {
   chat: (sessionId: string, msg: string) =>
@@ -88,7 +102,7 @@ export const salesAgentApi = {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'sa-token': localStorage.getItem('sa-token') || '',
+        Authorization: `Bearer ${localStorage.getItem('token') || ''}`,
       },
       body: JSON.stringify({ sessionId, message: msg }),
     }),
