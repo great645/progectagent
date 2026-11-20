@@ -5,6 +5,7 @@ import com.jiangwei.ragkb.dto.ChatRequest;
 import com.jiangwei.ragkb.dto.RagResponse;
 import com.jiangwei.ragkb.entity.ChatMessage;
 import com.jiangwei.ragkb.entity.ChatSession;
+import com.jiangwei.ragkb.exception.BizException;
 import com.jiangwei.ragkb.repository.ChatMessageRepository;
 import com.jiangwei.ragkb.repository.ChatSessionRepository;
 import com.jiangwei.ragkb.security.UserContext;
@@ -17,6 +18,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -107,6 +109,11 @@ public class ChatController {
     /** 获取指定会话的消息列表 */
     @GetMapping("/sessions/{sessionId}/messages")
     public ApiResponse<List<ChatMessage>> getMessages(@PathVariable String sessionId) {
+        ChatSession session = sessionRepository.findById(sessionId)
+                .orElseThrow(() -> BizException.notFound("会话不存在"));
+        if (!Objects.equals(session.getUserId(), UserContext.getUserId())) {
+            throw BizException.forbidden("无权访问该会话");
+        }
         return ApiResponse.ok(
                 messageRepository.findBySessionIdOrderByCreatedAtAsc(sessionId));
     }

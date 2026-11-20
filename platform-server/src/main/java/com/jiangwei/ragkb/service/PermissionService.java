@@ -17,6 +17,9 @@ public class PermissionService {
 
     /** 检查当前用户对知识库是否有读权限 */
     public void requireRead(Long kbId) {
+        if (isSalesRole()) {
+            throw BizException.forbidden("销售角色无权访问知识库");
+        }
         if (UserContext.isAdmin()) return;  // 管理员直接放行
 
         // 知识库是公开的——注意不能用 ifPresent + return，lambda 里的 return 只退出 lambda 本身
@@ -41,6 +44,9 @@ public class PermissionService {
 
     /** 检查当前用户对知识库是否有写权限 */
     public void requireWrite(Long kbId) {
+        if (isSalesRole()) {
+            throw BizException.forbidden("销售角色无权访问知识库");
+        }
         if (UserContext.isAdmin()) return;
 
         String userId = String.valueOf(UserContext.getUserId());
@@ -56,6 +62,14 @@ public class PermissionService {
         if (!hasWritePermission) {
             throw BizException.forbidden("无文档管理权限");
         }
+    }
+
+    /**
+     * 是否销售角色。销售用户与知识库权限体系隔离。
+     */
+    private boolean isSalesRole() {
+        String role = UserContext.getRole();
+        return role != null && role.startsWith("SALES_");
     }
 
     /**

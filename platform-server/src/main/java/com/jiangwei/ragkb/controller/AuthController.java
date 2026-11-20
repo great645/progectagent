@@ -115,6 +115,7 @@ public class AuthController {
         // 3) 创建用户
         SysUser user = new SysUser();
         user.setUsername(req.getUsername());
+        user.setDisplayName(req.getUsername());
         user.setPasswordHash(PasswordEncoder.encode(req.getPassword()));
         user.setDepartmentId(req.getDepartmentId());
         // 🔒 RAG 端注册仅授予 MEMBER 角色，ADMIN 角色必须由预置或管理员 SQL 提权

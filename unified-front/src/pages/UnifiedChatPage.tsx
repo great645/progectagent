@@ -58,7 +58,13 @@ export default function UnifiedChatPage() {
 
   const modeOptions = useMemo(() => {
     if (salesOnly) return [{ label: '数据问数', value: 'DATA' }];
-    if (role === 'ADMIN' || role === 'MEMBER') return [{ label: '文档问答', value: 'DOC' }];
+    if (role === 'ADMIN') {
+      return [
+        { label: '文档问答', value: 'DOC' },
+        { label: '数据问数', value: 'DATA' },
+      ];
+    }
+    if (role === 'MEMBER') return [{ label: '文档问答', value: 'DOC' }];
     return [
       { label: '文档问答', value: 'DOC' },
       { label: '数据问数', value: 'DATA' },

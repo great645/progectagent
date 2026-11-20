@@ -26,6 +26,9 @@ public class SysUser {
     @Column(nullable = false, unique = true, length = 50)
     private String username;
 
+    @Column(name = "display_name", nullable = false, length = 50)
+    private String displayName;
+
     @Column(name = "password_hash", nullable = false, length = 100)
     private String passwordHash;
 
@@ -47,6 +50,7 @@ public class SysUser {
         this.createdAt = now;
         this.updatedAt = now;
         if (this.role == null) this.role = "MEMBER";
+        if (this.displayName == null) this.displayName = this.username;
     }
 
     @PreUpdate

@@ -35,6 +35,7 @@ public class KnowledgeBaseController {
     /** 创建知识库 */
     @PostMapping
     public ApiResponse<KnowledgeBase> create(@RequestBody KnowledgeBaseCreateRequest req) {
+        permissionService.requireAdmin();
         return ApiResponse.ok(kbService.create(req));
     }
 

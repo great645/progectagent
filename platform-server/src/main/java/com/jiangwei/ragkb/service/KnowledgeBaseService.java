@@ -57,6 +57,11 @@ public class KnowledgeBaseService {
         String role = UserContext.getRole();
         String userId = String.valueOf(UserContext.getUserId());
 
+        // 销售用户与知识库权限体系隔离
+        if (role != null && role.startsWith("SALES_")) {
+            return List.of();
+        }
+
         List<KnowledgeBase> kbList;
         if ("ADMIN".equalsIgnoreCase(role)) {
             kbList = kbRepository.findByIsDeletedFalse();

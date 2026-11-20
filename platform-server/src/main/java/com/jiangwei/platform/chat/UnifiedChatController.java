@@ -55,7 +55,7 @@ public class UnifiedChatController {
         if ("DOC".equals(mode) && role.startsWith("SALES_")) {
             return Flux.just(error(403, "当前角色无权使用文档问答"));
         }
-        if ("DATA".equals(mode) && !role.startsWith("SALES_")) {
+        if ("DATA".equals(mode) && !role.startsWith("SALES_") && !"ADMIN".equals(role)) {
             return Flux.just(error(403, "当前角色无权使用数据问数"));
         }
         if (request.question() == null || request.question().isBlank()) {
@@ -86,6 +86,11 @@ public class UnifiedChatController {
                 UserContext.UserInfo principal = UserContext.get();
                 if (principal == null || principal.userId() == null) {
                     return Flux.just(error(403, "缺少销售身份，拒绝访问"));
+                }
+                // ADMIN 映射为总监范围（spec 7.2：ADMIN 可看销售全量）
+                if ("ADMIN".equals(role)) {
+                    principal = new UserContext.UserInfo(principal.userId(), principal.username(),
+                            "SALES_DIRECTOR", null, null);
                 }
                 tokenFlux = salesAgentService.stream("conv:" + conversation.getId(),
                         request.question(), principal, chartCollector);

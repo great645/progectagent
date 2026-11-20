@@ -4,6 +4,7 @@ import com.jiangwei.ragkb.dto.ApiResponse;
 import com.jiangwei.ragkb.dto.RagQueryRequest;
 import com.jiangwei.ragkb.dto.RagResponse;
 import com.jiangwei.ragkb.service.FullRagPipeline;
+import com.jiangwei.ragkb.service.PermissionService;
 import com.jiangwei.ragkb.service.RagQueryService;
 import com.jiangwei.ragkb.service.RagQueryServiceV2;
 import com.jiangwei.ragkb.service.RagQueryServiceV3;
@@ -23,6 +24,8 @@ public class RagQueryController {
 
     private final FullRagPipeline fullRagPipeline;
 
+    private final PermissionService permissionService;
+
 //    @PostMapping("/query")
 //    public ApiResponse<String> query(@RequestBody RagQueryRequest req) {
 //        return ApiResponse.ok(ragQueryService.query(req.getQuestion(), req.getKbIds()));
@@ -40,6 +43,9 @@ public class RagQueryController {
 
     @PostMapping("/query")
     public ApiResponse<RagResponse> query(@RequestBody RagQueryRequest req) {
+        if (req.getKbIds() != null) {
+            req.getKbIds().forEach(permissionService::requireRead);
+        }
         return ApiResponse.ok(fullRagPipeline.query(req.getQuestion(), req.getKbIds()));
     }
 
