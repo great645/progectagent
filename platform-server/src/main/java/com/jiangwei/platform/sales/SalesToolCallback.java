@@ -1,5 +1,6 @@
 package com.jiangwei.platform.sales;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jiangwei.salesAgent.security.UserContext;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
@@ -12,6 +13,8 @@ import org.springframework.ai.tool.definition.ToolDefinition;
  * 由本装饰器在工具线程上 set/clear，避免一次性改 12 个工具和 249 个测试。</p>
  */
 public class SalesToolCallback implements ToolCallback {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final ToolCallback delegate;
 
@@ -36,7 +39,9 @@ public class SalesToolCallback implements ToolCallback {
         UserContext.UserInfo previous = UserContext.get();
         try {
             UserContext.set(principal);
-            String result = delegate.call(toolInput, toolContext);
+            // Spring AI 的 MethodToolCallback 会把 String 返回值再 JSON 编码一次，
+            // 结果形如 "\"CHART_JSON:{...}\""；这里先还原成原始文本。
+            String result = normalize(delegate.call(toolInput, toolContext));
             Object collector = toolContext.getContext().get("chartCollector");
             if (collector instanceof ChartCollector chartCollector
                     && result != null && result.startsWith("CHART_JSON:")) {
@@ -52,6 +57,18 @@ public class SalesToolCallback implements ToolCallback {
                 UserContext.set(previous);
             }
         }
+    }
+
+    private String normalize(String result) {
+        if (result == null) return null;
+        if (result.length() >= 2 && result.startsWith("\"") && result.endsWith("\"")) {
+            try {
+                return JSON.readValue(result, String.class);
+            } catch (Exception ignored) {
+                // 不是合法 JSON 字符串则保持原样
+            }
+        }
+        return result;
     }
 
     private UserContext.UserInfo resolve(ToolContext toolContext) {

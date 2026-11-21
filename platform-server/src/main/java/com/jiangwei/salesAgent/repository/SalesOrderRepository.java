@@ -89,10 +89,10 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
                                               @Param("start") LocalDate start,
                                               @Param("end") LocalDate end);
 
-    @Query(value = "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, " +
+    @Query(value = "SELECT to_char(order_date, 'YYYY-MM') AS month, " +
                    "SUM(amount) AS total, COUNT(*) AS order_count " +
                    "FROM sales.sales_order WHERE status = 'COMPLETED' " +
-                   "AND (:regionId IS NULL OR region_id = :regionId) " +
+                   "AND (CAST(:regionId AS BIGINT) IS NULL OR region_id = :regionId) " +
                    "AND order_date BETWEEN :start AND :end " +
                    "GROUP BY month ORDER BY month",
            nativeQuery = true)
@@ -166,7 +166,7 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
                                            @Param("end") LocalDate end);
 
     /** SALES_REP 专用：仅统计本人的月度趋势 */
-    @Query(value = "SELECT DATE_FORMAT(order_date, '%Y-%m') AS month, " +
+    @Query(value = "SELECT to_char(order_date, 'YYYY-MM') AS month, " +
                    "SUM(amount) AS total, COUNT(*) AS order_count " +
                    "FROM sales.sales_order WHERE status = 'COMPLETED' " +
                    "AND rep_id = :repId " +
