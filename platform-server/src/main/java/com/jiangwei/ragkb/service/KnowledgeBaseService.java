@@ -57,9 +57,11 @@ public class KnowledgeBaseService {
         String role = UserContext.getRole();
         String userId = String.valueOf(UserContext.getUserId());
 
-        // 销售用户与知识库权限体系隔离
+        // 销售用户不参与部门 ACL，但可以访问公开知识库
         if (role != null && role.startsWith("SALES_")) {
-            return List.of();
+            return kbRepository.findByIsPublicTrueAndIsDeletedFalse().stream()
+                    .map(kb -> toVO(kb, "READ"))
+                    .toList();
         }
 
         List<KnowledgeBase> kbList;

@@ -8,8 +8,12 @@ import com.jiangwei.platform.conversation.entity.ConversationMessage;
 import com.jiangwei.platform.conversation.service.ConversationService;
 import com.jiangwei.platform.sales.ChartCollector;
 import com.jiangwei.platform.sales.SalesAgentService;
+import com.jiangwei.ragkb.dto.KnowledgeBaseVO;
 import com.jiangwei.ragkb.dto.RagResponse;
+import com.jiangwei.ragkb.exception.BizException;
 import com.jiangwei.ragkb.service.HybridRetrieverService;
+import com.jiangwei.ragkb.service.KnowledgeBaseService;
+import com.jiangwei.ragkb.service.PermissionService;
 import com.jiangwei.salesAgent.security.UserContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,28 +42,43 @@ public class UnifiedChatController {
 
     private static final Set<String> MODES = Set.of("DOC", "DATA");
 
+    /** 自动路由用：出现这些词优先走销售数据工具。 */
+    private static final Set<String> SALES_KEYWORDS = Set.of(
+            "销售", "订单", "客户", "产品", "大区", "业绩", "排名", "趋势",
+            "销售额", "利润", "毛利率", "客单价", "退货", "退款", "预警",
+            "同比", "环比", "top", "TOP", "本月", "上月", "上个月", "季度",
+            "今年", "华东", "华南", "华北", "西南", "目标", "完成率");
+
     private final ConversationService conversationService;
     private final DocChatService docChatService;
     private final SalesAgentService salesAgentService;
+    private final KnowledgeBaseService knowledgeBaseService;
+    private final PermissionService permissionService;
     private final ObjectMapper objectMapper;
 
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> stream(@RequestBody UnifiedChatRequest request) {
         Long userId = currentUserId();
         String role = currentRole();
-        String mode = request.mode() == null ? "" : request.mode().trim().toUpperCase(Locale.ROOT);
 
-        if (!MODES.contains(mode)) {
-            return Flux.just(error(400, "mode 必须是 DOC 或 DATA"));
-        }
-        if ("DOC".equals(mode) && role.startsWith("SALES_")) {
-            return Flux.just(error(403, "当前角色无权使用文档问答"));
-        }
-        if ("DATA".equals(mode) && !role.startsWith("SALES_") && !"ADMIN".equals(role)) {
-            return Flux.just(error(403, "当前角色无权使用数据问数"));
-        }
         if (request.question() == null || request.question().isBlank()) {
             return Flux.just(error(400, "question 不能为空"));
+        }
+
+        String mode;
+        try {
+            mode = resolveMode(request.mode(), role, request.question());
+        } catch (ResponseStatusException e) {
+            return Flux.just(error(e.getStatusCode().value(), e.getReason()));
+        }
+
+        List<Long> kbIds;
+        try {
+            kbIds = resolveKbIds(mode, request.kbIds());
+        } catch (BizException e) {
+            return Flux.just(error(e.getCode(), e.getMessage()));
+        } catch (ResponseStatusException e) {
+            return Flux.just(error(e.getStatusCode().value(), e.getReason()));
         }
 
         ChatConversation conversation;
@@ -79,7 +98,7 @@ public class UnifiedChatController {
         ChartCollector chartCollector = new ChartCollector();
         try {
             if ("DOC".equals(mode)) {
-                DocChatService.Prepared prepared = docChatService.prepare(request.question(), request.kbIds());
+                DocChatService.Prepared prepared = docChatService.prepare(request.question(), kbIds);
                 tokenFlux = prepared.tokens();
                 chunks = prepared.chunks();
             } else {
@@ -150,6 +169,65 @@ public class UnifiedChatController {
                     log.error("统一问答失败: conversationId={}", conversation.getId(), ex);
                     return Flux.just(error(500, "生成失败，请稍后重试"));
                 });
+    }
+
+    /**
+     * 不传 mode 时自动路由：
+     * - 明确销售意图 -> DATA（仅销售角色/ADMIN）
+     * - 其余 -> DOC（ADMIN/MEMBER/销售角色可查公开库）
+     */
+    private String resolveMode(String requested, String role, String question) {
+        String normalized = requested == null ? "" : requested.trim().toUpperCase(Locale.ROOT);
+        boolean salesRole = role.startsWith("SALES_");
+        boolean admin = "ADMIN".equals(role);
+        boolean member = "MEMBER".equals(role);
+
+        if (!normalized.isEmpty() && !"AUTO".equals(normalized)) {
+            if (!MODES.contains(normalized)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mode 必须是 DOC / DATA / AUTO");
+            }
+            if ("DATA".equals(normalized)) {
+                if (salesRole || admin) return "DATA";
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权使用数据问数");
+            }
+            if (salesRole || admin || member) return "DOC";
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权使用文档问答");
+        }
+
+        boolean salesIntent = SALES_KEYWORDS.stream().anyMatch(question::contains);
+        boolean canSales = salesRole || admin;
+        boolean canDoc = salesRole || admin || member;
+
+        if (salesIntent) {
+            if (!canSales) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权查询销售数据");
+            }
+            return "DATA";
+        }
+        if (canDoc) return "DOC";
+        if (canSales) return "DATA";
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色没有可用问答能力");
+    }
+
+    /**
+     * DOC 未指定知识库时，自动选择当前用户可访问的知识库；
+     * 销售角色只会拿到公开库（PermissionService 中限制）。
+     */
+    private List<Long> resolveKbIds(String mode, List<Long> requested) {
+        if (!"DOC".equals(mode)) {
+            return List.of();
+        }
+        List<Long> ids = requested == null ? List.of() : requested;
+        if (ids.isEmpty()) {
+            ids = knowledgeBaseService.listAccessible().stream()
+                    .map(KnowledgeBaseVO::getId)
+                    .toList();
+        }
+        if (ids.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "当前没有可访问的知识库");
+        }
+        ids.forEach(permissionService::requireRead);
+        return ids;
     }
 
     private ChatConversation resolveConversation(Long userId, String mode, UnifiedChatRequest request) {

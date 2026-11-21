@@ -18,7 +18,12 @@ public class PermissionService {
     /** 检查当前用户对知识库是否有读权限 */
     public void requireRead(Long kbId) {
         if (isSalesRole()) {
-            throw BizException.forbidden("销售角色无权访问知识库");
+            // 销售角色不再拥有知识库 ACL，但允许读公开库
+            boolean isPublic = kbRepository.findById(kbId)
+                    .map(KnowledgeBase::getIsPublic)
+                    .orElse(false);
+            if (isPublic) return;
+            throw BizException.forbidden("销售角色只能访问公开知识库");
         }
         if (UserContext.isAdmin()) return;  // 管理员直接放行
 

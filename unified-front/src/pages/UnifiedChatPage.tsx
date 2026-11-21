@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App, Button, Empty, Input, Segmented, Select, Spin, Tag } from 'antd';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { App, Button, Empty, Input, Select, Spin, Tag } from 'antd';
 import { PlusOutlined, SendOutlined, DatabaseOutlined, MessageOutlined } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { conversationApi, kbApi } from '@/api';
 import { consumeSse } from '@/api/sse';
 import EChartsRenderer from '@/components/EChartsRenderer';
-import { useAuthStore } from '@/store/useAuthStore';
 import type { KnowledgeBase } from '@/types';
 
 type Mode = 'DOC' | 'DATA';
@@ -29,20 +28,9 @@ interface UiMessage {
   status?: 'streaming' | 'done' | 'error';
 }
 
-const isSalesRole = (role?: string | null) => !!role && role.startsWith('SALES_');
-
 export default function UnifiedChatPage() {
   const { message: antMsg } = App.useApp();
-  const role = useAuthStore((s) => s.user?.role);
-  const salesOnly = isSalesRole(role);
-
-  const initialMode: Mode = (() => {
-    const q = new URLSearchParams(window.location.search).get('mode');
-    if (q === 'DOC' || q === 'DATA') return q;
-    return salesOnly ? 'DATA' : 'DOC';
-  })();
-
-  const [mode, setMode] = useState<Mode>(initialMode);
+  const [resolvedMode, setResolvedMode] = useState<Mode | null>(null);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<UiMessage[]>([]);
@@ -55,21 +43,6 @@ export default function UnifiedChatPage() {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-
-  const modeOptions = useMemo(() => {
-    if (salesOnly) return [{ label: '数据问数', value: 'DATA' }];
-    if (role === 'ADMIN') {
-      return [
-        { label: '文档问答', value: 'DOC' },
-        { label: '数据问数', value: 'DATA' },
-      ];
-    }
-    if (role === 'MEMBER') return [{ label: '文档问答', value: 'DOC' }];
-    return [
-      { label: '文档问答', value: 'DOC' },
-      { label: '数据问数', value: 'DATA' },
-    ];
-  }, [role, salesOnly]);
 
   const fetchConversations = useCallback(async () => {
     setLoadingConversations(true);
@@ -99,7 +72,7 @@ export default function UnifiedChatPage() {
   const openConversation = useCallback(async (conversation: ConversationItem) => {
     if (streaming) return;
     setActiveId(conversation.id);
-    setMode(conversation.mode);
+    setResolvedMode(conversation.mode);
     setLoadingMessages(true);
     try {
       const res = await conversationApi.messages(conversation.id);
@@ -132,6 +105,7 @@ export default function UnifiedChatPage() {
     setActiveId(null);
     setMessages([]);
     setStatusText('');
+    setResolvedMode(null);
   }, [streaming]);
 
   const patchLastAssistant = useCallback((patch: Partial<UiMessage>) => {
@@ -150,10 +124,6 @@ export default function UnifiedChatPage() {
   const send = useCallback(async () => {
     const question = input.trim();
     if (!question || streaming) return;
-    if (mode === 'DOC' && kbIds.length === 0) {
-      antMsg.warning('请先选择至少一个知识库');
-      return;
-    }
 
     const userMsg: UiMessage = {
       id: `user-${Date.now()}`,
@@ -170,7 +140,7 @@ export default function UnifiedChatPage() {
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
     setInput('');
     setStreaming(true);
-    setStatusText(mode === 'DOC' ? '正在检索知识库...' : '正在分析数据...');
+    setStatusText('正在理解问题并选择数据源...');
 
     const token = localStorage.getItem('token');
     const abort = new AbortController();
@@ -186,10 +156,9 @@ export default function UnifiedChatPage() {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          mode,
           conversationId: activeId || undefined,
           question,
-          kbIds: mode === 'DOC' ? kbIds : undefined,
+          kbIds: kbIds.length > 0 ? kbIds : undefined,
         }),
         signal: abort.signal,
       });
@@ -209,6 +178,7 @@ export default function UnifiedChatPage() {
           try {
             const parsed = JSON.parse(data);
             if (parsed.conversationId) setActiveId(parsed.conversationId);
+            if (parsed.mode === 'DOC' || parsed.mode === 'DATA') setResolvedMode(parsed.mode);
           } catch {}
           return;
         }
@@ -268,7 +238,7 @@ export default function UnifiedChatPage() {
       abortRef.current = null;
       fetchConversations();
     }
-  }, [input, streaming, mode, kbIds, activeId, antMsg, patchLastAssistant, fetchConversations]);
+  }, [input, streaming, kbIds, activeId, antMsg, patchLastAssistant, fetchConversations]);
 
   const renderSources = (sources?: Array<Record<string, unknown>>) => {
     if (!sources || sources.length === 0) return null;
@@ -322,27 +292,19 @@ export default function UnifiedChatPage() {
 
       <section className="flex-1 flex flex-col min-w-0">
         <header className="px-5 py-3 border-b border-gray-200 bg-white flex items-center gap-3">
-          <Segmented
-            value={mode}
-            options={modeOptions}
-            onChange={(v) => {
-              if (streaming) return;
-              setMode(v as Mode);
-              setActiveId(null);
-              setMessages([]);
-            }}
+          <Tag color={resolvedMode === 'DOC' ? 'blue' : resolvedMode === 'DATA' ? 'cyan' : 'default'}>
+            {resolvedMode === 'DOC' ? '文档问答' : resolvedMode === 'DATA' ? '数据问数' : '自动路由'}
+          </Tag>
+          <Select
+            mode="multiple"
+            className="min-w-[280px]"
+            placeholder="可选：限定知识库（不选自动选择可访问库）"
+            value={kbIds}
+            onChange={setKbIds}
+            options={kbList.map((kb) => ({ label: kb.name, value: kb.id }))}
+            maxTagCount={2}
+            allowClear
           />
-          {mode === 'DOC' && (
-            <Select
-              mode="multiple"
-              className="min-w-[280px]"
-              placeholder="选择知识库"
-              value={kbIds}
-              onChange={setKbIds}
-              options={kbList.map((kb) => ({ label: kb.name, value: kb.id }))}
-              maxTagCount={2}
-            />
-          )}
           <span className="ml-auto text-xs text-gray-400">{statusText}</span>
         </header>
 
@@ -353,7 +315,7 @@ export default function UnifiedChatPage() {
             <div className="h-full flex items-center justify-center text-gray-400">
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={mode === 'DOC' ? '选择知识库后开始提问' : '试试问：本月销售额 / 本大区 Top5'}
+                description="直接提问，系统会自动判断查文档还是查数据"
               />
             </div>
           ) : (
@@ -392,7 +354,7 @@ export default function UnifiedChatPage() {
           <Input.TextArea
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder={mode === 'DOC' ? '向知识库提问...' : '问销售数据，例如：本大区近 6 个月趋势'}
+            placeholder="问文档或销售数据，例如：这个系统的技术栈 / 本月销售额"
             autoSize={{ minRows: 1, maxRows: 5 }}
             onPressEnter={(e) => {
               if (!e.shiftKey) {
