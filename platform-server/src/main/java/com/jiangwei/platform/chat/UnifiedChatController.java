@@ -92,7 +92,7 @@ public class UnifiedChatController {
                     principal = new UserContext.UserInfo(principal.userId(), principal.username(),
                             "SALES_DIRECTOR", null, null);
                 }
-                tokenFlux = salesAgentService.stream("conv:" + conversation.getId(),
+                tokenFlux = salesAgentService.stream(conversation.getId().toString(),
                         request.question(), principal, chartCollector);
             }
         } catch (Exception e) {
