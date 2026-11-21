@@ -65,7 +65,7 @@ spring:
   ai:
     openai:
       # 顶层 api-key 供 OpenAI 自动配置的其它模型（audio/image 等）校验使用；
-      # 实际对话使用 chat.api-key，Embedding 使用 embedding.api-key。
+      # 实际对话使用 chat.api-key，Embedding 由 QwenEmbeddingConfig 接管。
       # 默认 test-key 仅用于本地启动/测试；真实调用请设置 OPENCODE_GO_API_KEY。
       api-key: ${OPENCODE_GO_API_KEY:test-key}
       # ===== 对话模型：OpenCode Go（OpenAI 兼容） =====
@@ -79,19 +79,23 @@ spring:
           temperature: 0.1
           max-tokens: 4096
 
-      # ===== Embedding / Reranker：仍使用 DashScope =====
-      # OpenCode Go 的模型列表只有 chat 模型，没有 embedding 接口；
-      # 知识库索引/检索需要继续使用 text-embedding-v4。
+      # ===== Embedding 不再走 OpenAI 兼容接口 =====
+      # qwen3.7-text-embedding-flash 只提供 DashScope 原生接口
       embedding:
-        base-url: https://dashscope.aliyuncs.com/compatible-mode
-        api-key: ${QIANWEN_API_KEY:demo-key}
-        options:
-          model: text-embedding-v4
+        enabled: false
     chat:
       memory:
         repository:
           jdbc:
             initialize-schema: never   # 表由 Flyway V1 创建
+
+# ===== Qwen3.7 Embedding（DashScope 原生接口） =====
+qwen:
+  embedding:
+    endpoint: https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/embeddings/text-embedding/text-embedding
+    api-key: ${QIANWEN_API_KEY:demo-key}
+    model: qwen3.7-text-embedding-flash
+    dimensions: 1024
 
 # 销售域：Spring AI ChatClient + 工具 + 记忆（见 SalesChatClientConfig）
 sa-token:
@@ -103,16 +107,16 @@ sa-token:
   is-read-header: true
 
 minio:
-  endpoint: http://localhost:9000
+  endpoint: http://127.0.0.1:9000
   access-key: minioadmin
   secret-key: minioadmin123
   bucket: rag-documents
 
 reranker:
-  endpoint: https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank
+  endpoint: https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/rerank/text-rerank/text-rerank
   api-key: ${QIANWEN_API_KEY:demo-key}
-  model: gte-rerank-v2
-  timeout-ms: 800
+  model: qwen3.7-text-rerank
+  timeout-ms: 5000
   top-n: 5
 
 rag:

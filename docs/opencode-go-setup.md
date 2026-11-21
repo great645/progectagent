@@ -3,7 +3,8 @@
 > 适用项目：`platform-server`
 > 对话模型：`deepseek-v4.1-flash`
 > 对话 endpoint：`https://opencode.ai/inference/go/openai/v1/chat/completions`
-> Embedding：仍使用 DashScope `text-embedding-v4`（OpenCode Go 没有 embedding 接口）
+> Embedding：`qwen3.7-text-embedding-flash`（DashScope 原生接口，1024 维）
+> Rerank：`qwen3.7-text-rerank`（DashScope 原生接口）
 
 ---
 
@@ -27,11 +28,24 @@ spring:
           temperature: 0.1
           max-tokens: 4096
 
+      # qwen3.7-text-embedding-flash 只有 DashScope 原生接口，
+      # 不兼容 OpenAI /v1/embeddings，所以关闭并改由 QwenEmbeddingConfig 接管
       embedding:
-        base-url: https://dashscope.aliyuncs.com/compatible-mode
-        api-key: ${QIANWEN_API_KEY:demo-key}
-        options:
-          model: text-embedding-v4
+        enabled: false
+
+qwen:
+  embedding:
+    endpoint: https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/embeddings/text-embedding/text-embedding
+    api-key: ${QIANWEN_API_KEY:demo-key}
+    model: qwen3.7-text-embedding-flash
+    dimensions: 1024
+
+reranker:
+  endpoint: https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/rerank/text-rerank/text-rerank
+  api-key: ${QIANWEN_API_KEY:demo-key}
+  model: qwen3.7-text-rerank
+  timeout-ms: 5000
+  top-n: 5
 ```
 
 新增了 [OpenCodeChatConfig.java](../platform-server/src/main/java/com/jiangwei/platform/config/OpenCodeChatConfig.java)：
@@ -39,6 +53,12 @@ spring:
 - 手动构建 `OpenAiApi` / `OpenAiChatModel`
 - 自动加 `x-opencode-session` 请求头（否则 OpenCode 返回 `400 MissingSessionID`）
 - 默认 `User-Agent: platform-server/1.0`
+
+新增 [QwenEmbeddingConfig.java](../platform-server/src/main/java/com/jiangwei/platform/rag/QwenEmbeddingConfig.java) 和 [QwenEmbeddingModel.java](../platform-server/src/main/java/com/jiangwei/platform/rag/QwenEmbeddingModel.java)：
+
+- 直接调用 DashScope 原生 embeddings 接口
+- 输出 1024 维向量，匹配现有 `vector(1024)`
+- Redis 缓存前缀切到 `emb:qwen37:v1:`，避免复用旧模型向量
 
 > `x-opencode-session` 当前是“每个进程一个稳定 UUID”。如果后续要做按会话隔离，可以把 conversationId 透传进去。
 
@@ -168,7 +188,7 @@ curl.exe https://opencode.ai/inference/go/openai/v1/chat/completions `
 3. 在“数据问数”里提问，例如：`本月销售额`
 4. 正常应返回文字 + 图表（需要真实 key）
 
-> 知识库文档问答还会用到 `QIANWEN_API_KEY` 做 embedding/rerank；只配 OpenCode key 时，销售问数可用，文档索引/检索会 401。
+> 知识库文档问答会用到 `QIANWEN_API_KEY`：`qwen3.7-text-embedding-flash` 做向量化，`qwen3.7-text-rerank` 做精排；只配 OpenCode key 时，销售问数可用，文档索引/检索会 401。
 
 ---
 
@@ -181,7 +201,7 @@ curl.exe https://opencode.ai/inference/go/openai/v1/chat/completions `
 | `401 Invalid credential` | key 错/过期 | 重新在 Console 创建 key，写入环境变量，重启进程 |
 | `403` | 免费模型不允许外部客户端；或区域限制 | 使用 Go 付费模型；Console 隐私设置允许 Global |
 | `404` / 路径重复 `/v1/v1` | `base-url` 写成了 `.../openai/v1` | 改为 `https://opencode.ai/inference/go/openai` |
-| Embedding 401 | 没配 `QIANWEN_API_KEY` | 配置 DashScope key；OpenCode Go 不提供 embedding |
+| Embedding 401 | 没配 `QIANWEN_API_KEY` | 配置 DashScope key；qwen3.7 embedding/rerank 走 DashScope 原生接口 |
 | 工具调用异常 | 模型/网关兼容性问题 | 先跑一次不带工具的 chat；再试 `ChatClient` 工具调用，查看 400 响应体 |
 | 思考内容丢失 | 模型返回 `reasoning_content`，Spring AI 只取正文 | 正文一般不受影响；需要 reasoning 时再扩展解析 |
 

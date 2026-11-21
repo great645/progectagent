@@ -26,7 +26,7 @@ public class EmbeddingService {
     private final StringRedisTemplate redisTemplate;
     private final TokenMetrics tokenMetrics;
 
-    private static final String CACHE_PREFIX = "emb:v1:";
+    private static final String CACHE_PREFIX = "emb:qwen37:v1:";
 
     @Value("${rag.cache.embedding-ttl:7d}")
     private Duration embeddingTtl;
