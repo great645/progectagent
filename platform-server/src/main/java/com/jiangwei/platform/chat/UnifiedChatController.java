@@ -49,6 +49,11 @@ public class UnifiedChatController {
             "同比", "环比", "top", "TOP", "本月", "上月", "上个月", "季度",
             "今年", "华东", "华南", "华北", "西南", "目标", "完成率");
 
+    /** 文档意图优先词：避免“销售手册/退货政策”被误判为纯数据问题。 */
+    private static final Set<String> DOC_KEYWORDS = Set.of(
+            "手册", "制度", "政策", "流程", "规定", "文档", "知识库", "条款",
+            "售后", "参数", "说明书", "资料", "依据", "怎么规定", "如何规定");
+
     private final ConversationService conversationService;
     private final DocChatService docChatService;
     private final SalesAgentService salesAgentService;
@@ -111,8 +116,11 @@ public class UnifiedChatController {
                     principal = new UserContext.UserInfo(principal.userId(), principal.username(),
                             "SALES_DIRECTOR", null, null);
                 }
+                List<Long> accessibleKbIds = knowledgeBaseService.listAccessible().stream()
+                        .map(KnowledgeBaseVO::getId)
+                        .toList();
                 tokenFlux = salesAgentService.stream(conversation.getId().toString(),
-                        request.question(), principal, chartCollector);
+                        request.question(), principal, chartCollector, accessibleKbIds);
             }
         } catch (Exception e) {
             log.error("统一问答准备失败", e);
@@ -195,15 +203,13 @@ public class UnifiedChatController {
         }
 
         boolean salesIntent = SALES_KEYWORDS.stream().anyMatch(question::contains);
+        boolean docIntent = DOC_KEYWORDS.stream().anyMatch(question::contains);
         boolean canSales = salesRole || admin;
         boolean canDoc = salesRole || admin || member;
 
-        if (salesIntent) {
-            if (!canSales) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权查询销售数据");
-            }
-            return "DATA";
-        }
+        // 数据 Agent 同时带知识库工具，混合问题优先走 DATA；纯文档问题走 DOC
+        if (salesIntent && canSales) return "DATA";
+        if (docIntent && canDoc) return "DOC";
         if (canDoc) return "DOC";
         if (canSales) return "DATA";
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色没有可用问答能力");

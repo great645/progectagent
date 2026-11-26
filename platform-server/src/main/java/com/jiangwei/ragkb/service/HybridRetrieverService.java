@@ -46,18 +46,20 @@ public class HybridRetrieverService {
         float[] queryEmbedding = embeddingService.embed(question);
         String embeddingStr = toVectorString(queryEmbedding);
 
-        List<DocChunk> vectorResults = kbIds.stream()
-                .flatMap(kbId -> chunkRepository.findByVectorSimilarity(kbId, embeddingStr, vectorTopK).stream())
-                .collect(Collectors.toList());
+        List<List<DocChunk>> perKbVector = kbIds.stream()
+                .map(kbId -> chunkRepository.findByVectorSimilarity(kbId, embeddingStr, vectorTopK))
+                .toList();
+        List<DocChunk> vectorResults = interleave(perKbVector);
 
         // Step 2：全文检索
         String tsQuery = tsQueryBuilder.build(question);
-        List<DocChunk> fulltextResults = new ArrayList<>();
+        List<List<DocChunk>> perKbFulltext = new ArrayList<>();
         if (tsQuery != null) {
-            fulltextResults = kbIds.stream()
-                    .flatMap(kbId -> chunkRepository.findByFullTextSearch(kbId, tsQuery, fulltextTopK).stream())
-                    .collect(Collectors.toList());
+            perKbFulltext = kbIds.stream()
+                    .map(kbId -> chunkRepository.findByFullTextSearch(kbId, tsQuery, fulltextTopK))
+                    .toList();
         }
+        List<DocChunk> fulltextResults = interleave(perKbFulltext);
 
         log.debug("[HybridRetriever] 向量检索召回={}，全文检索召回={}",
                 vectorResults.size(), fulltextResults.size());
@@ -117,6 +119,22 @@ public class HybridRetrieverService {
                             kbId, "DEPARTMENT", deptId);
                 })
                 .toList();
+    }
+
+    /**
+     * 多知识库结果不能直接 flatMap 后做 RRF：第一个库的所有 chunk 会占满前排。
+     * 这里按“每个库的第 1 名、每个库的第 2 名……”交错合并，保证各库都有公平的初始排名。
+     */
+    private List<DocChunk> interleave(List<List<DocChunk>> lists) {
+        if (lists == null || lists.isEmpty()) return List.of();
+        int maxSize = lists.stream().mapToInt(List::size).max().orElse(0);
+        List<DocChunk> merged = new ArrayList<>();
+        for (int rank = 0; rank < maxSize; rank++) {
+            for (List<DocChunk> list : lists) {
+                if (rank < list.size()) merged.add(list.get(rank));
+            }
+        }
+        return merged;
     }
 
     /**

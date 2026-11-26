@@ -1,11 +1,7 @@
 package com.jiangwei.platform.sales;
 
-import com.jiangwei.salesAgent.security.UserContext;
-import com.jiangwei.salesAgent.tool.AnomalyDetectionTool;
-import com.jiangwei.salesAgent.tool.ChartGeneratorTool;
-import com.jiangwei.salesAgent.tool.SalesQueryTool;
-import com.jiangwei.salesAgent.tool.SalesSummaryTool;
-import com.jiangwei.salesAgent.tool.SalesTrendTool;
+import com.jiangwei.salesAgent.tool.KnowledgeSearchTool;
+import com.jiangwei.salesAgent.tool.SalesInsightTool;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -38,13 +34,10 @@ public class SalesChatClientConfig {
     @Bean("dataChatClient")
     public ChatClient dataChatClient(ChatModel chatModel,
                                      @Qualifier("salesChatMemory") ChatMemory chatMemory,
-                                     SalesQueryTool queryTool,
-                                     SalesSummaryTool summaryTool,
-                                     SalesTrendTool trendTool,
-                                     ChartGeneratorTool chartTool,
-                                     AnomalyDetectionTool anomalyTool) {
+                                     SalesInsightTool insightTool,
+                                     KnowledgeSearchTool knowledgeSearchTool) {
         List<ToolCallback> callbacks = Arrays.stream(ToolCallbacks.from(
-                        queryTool, summaryTool, trendTool, chartTool, anomalyTool))
+                        insightTool, knowledgeSearchTool))
                 .<ToolCallback>map(SalesToolCallback::new)
                 .toList();
         return ChatClient.builder(chatModel)

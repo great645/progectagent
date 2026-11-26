@@ -28,6 +28,52 @@ interface UiMessage {
   status?: 'streaming' | 'done' | 'error';
 }
 
+const PRESET_GROUPS = [
+  {
+    title: '经营总览',
+    items: [
+      '查询2026年5月全公司六项指标：销售额、订单量、客单价、毛利率、退货率和目标达成率',
+      '2026年5月目标达成率低于90%的大区有哪些？',
+    ],
+  },
+  {
+    title: '区域、产品与排名',
+    items: [
+      '2026年5月各大区销售额排名，并生成柱状图',
+      '2026年5月销售额Top5产品及毛利率',
+      '2026年5月各大区客单价和退货率对比',
+    ],
+  },
+  {
+    title: '趋势与对比',
+    items: [
+      '分析2025年12月至2026年5月的月度销售趋势，并生成折线图',
+      '对比2026年5月和4月的销售额、客单价变化',
+    ],
+  },
+  {
+    title: '异常诊断',
+    items: [
+      '诊断2026年3月至5月的销售异常，分析华北区3月销售额下滑原因',
+      '华南区2026年4月家用电器断供对销售有什么影响？',
+    ],
+  },
+  {
+    title: '文档与制度',
+    items: [
+      '销售手册中关于退货和售后政策的条款是什么？',
+      '退货率超过10%时应该怎么处理？请给出制度依据',
+    ],
+  },
+  {
+    title: '数据 + 文档混合',
+    items: [
+      '结合销售手册和2026年5月数据，判断华东区退货率是否异常，并给出依据',
+      '根据销售目标和当前达成率，给华东区一点经营建议',
+    ],
+  },
+];
+
 export default function UnifiedChatPage() {
   const { message: antMsg } = App.useApp();
   const [resolvedMode, setResolvedMode] = useState<Mode | null>(null);
@@ -121,8 +167,8 @@ export default function UnifiedChatPage() {
     });
   }, []);
 
-  const send = useCallback(async () => {
-    const question = input.trim();
+  const send = useCallback(async (preset?: string) => {
+    const question = (preset ?? input).trim();
     if (!question || streaming) return;
 
     const userMsg: UiMessage = {
@@ -138,7 +184,7 @@ export default function UnifiedChatPage() {
       status: 'streaming',
     };
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
-    setInput('');
+    if (!preset) setInput('');
     setStreaming(true);
     setStatusText('正在理解问题并选择数据源...');
 
@@ -238,7 +284,7 @@ export default function UnifiedChatPage() {
       abortRef.current = null;
       fetchConversations();
     }
-  }, [input, streaming, kbIds, activeId, antMsg, patchLastAssistant, fetchConversations]);
+  }, [input, streaming, kbIds, activeId, antMsg, patchLastAssistant, fetchConversations, setInput]);
 
   const renderSources = (sources?: Array<Record<string, unknown>>) => {
     if (!sources || sources.length === 0) return null;
@@ -312,11 +358,32 @@ export default function UnifiedChatPage() {
           {loadingMessages ? (
             <div className="flex justify-center py-10"><Spin /></div>
           ) : messages.length === 0 ? (
-            <div className="h-full flex items-center justify-center text-gray-400">
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="直接提问，系统会自动判断查文档还是查数据"
-              />
+            <div className="max-w-4xl mx-auto py-6">
+              <div className="text-center mb-6">
+                <div className="text-xl font-semibold text-gray-700">今天想先看哪一块？</div>
+                <div className="text-sm text-gray-400 mt-1">
+                  直接提问，系统会自动选择文档或数据；也可以点下面的预设问题
+                </div>
+              </div>
+              {PRESET_GROUPS.map((group) => (
+                <div key={group.title} className="mb-4">
+                  <div className="text-xs font-medium text-gray-400 mb-2">{group.title}</div>
+                  <div className="flex flex-wrap gap-2">
+                    {group.items.map((question) => (
+                      <Button
+                        key={question}
+                        size="small"
+                        disabled={streaming}
+                        onClick={() => send(question)}
+                        className="!h-auto !py-2 !px-3 !text-left !whitespace-normal"
+                        style={{ maxWidth: '100%' }}
+                      >
+                        {question}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
           ) : (
             messages.map((m) => (
@@ -365,7 +432,7 @@ export default function UnifiedChatPage() {
             disabled={streaming}
           />
           <div className="flex justify-end mt-2">
-            <Button type="primary" icon={<SendOutlined />} loading={streaming} onClick={send}>
+            <Button type="primary" icon={<SendOutlined />} loading={streaming} onClick={() => send()}>
               发送
             </Button>
           </div>
