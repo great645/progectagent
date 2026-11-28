@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jiangwei.platform.conversation.entity.ChatConversation;
 import com.jiangwei.platform.conversation.entity.ConversationMessage;
 import com.jiangwei.platform.conversation.service.ConversationService;
+import com.jiangwei.platform.enterprise.EnterpriseAgentService;
 import com.jiangwei.platform.sales.ChartCollector;
 import com.jiangwei.platform.sales.SalesAgentService;
 import com.jiangwei.ragkb.dto.KnowledgeBaseVO;
@@ -40,7 +41,7 @@ import java.util.UUID;
 @Slf4j
 public class UnifiedChatController {
 
-    private static final Set<String> MODES = Set.of("DOC", "DATA");
+    private static final Set<String> MODES = Set.of("DOC", "DATA", "BIZ");
 
     /** 自动路由用：出现这些词优先走销售数据工具。 */
     private static final Set<String> SALES_KEYWORDS = Set.of(
@@ -54,9 +55,15 @@ public class UnifiedChatController {
             "手册", "制度", "政策", "流程", "规定", "文档", "知识库", "条款",
             "售后", "参数", "说明书", "资料", "依据", "怎么规定", "如何规定");
 
+    private static final Set<String> ENTERPRISE_KEYWORDS = Set.of(
+            "财务", "应收", "回款", "预算", "费用", "发票", "账龄", "逾期",
+            "供应链", "库存", "效期", "批次", "采购", "供应商", "仓库",
+            "管理", "经营", "风险", "审批", "决策", "主数据", "数据质量");
+
     private final ConversationService conversationService;
     private final DocChatService docChatService;
     private final SalesAgentService salesAgentService;
+    private final EnterpriseAgentService enterpriseAgentService;
     private final KnowledgeBaseService knowledgeBaseService;
     private final PermissionService permissionService;
     private final ObjectMapper objectMapper;
@@ -106,6 +113,8 @@ public class UnifiedChatController {
                 DocChatService.Prepared prepared = docChatService.prepare(request.question(), kbIds);
                 tokenFlux = prepared.tokens();
                 chunks = prepared.chunks();
+            } else if ("BIZ".equals(mode)) {
+                tokenFlux = enterpriseAgentService.stream(conversation.getId().toString(), request.question());
             } else {
                 UserContext.UserInfo principal = UserContext.get();
                 if (principal == null || principal.userId() == null) {
@@ -181,38 +190,46 @@ public class UnifiedChatController {
 
     /**
      * 不传 mode 时自动路由：
+     * - 财务/供应链/管理/主数据意图 -> BIZ（经管 Agent）
      * - 明确销售意图 -> DATA（仅销售角色/ADMIN）
-     * - 其余 -> DOC（ADMIN/MEMBER/销售角色可查公开库）
+     * - 其余 -> DOC
      */
     private String resolveMode(String requested, String role, String question) {
         String normalized = requested == null ? "" : requested.trim().toUpperCase(Locale.ROOT);
         boolean salesRole = role.startsWith("SALES_");
         boolean admin = "ADMIN".equals(role);
         boolean member = "MEMBER".equals(role);
+        boolean enterpriseRole = admin || "FINANCE".equals(role)
+                || "SUPPLY_CHAIN".equals(role) || "MANAGEMENT".equals(role);
+        boolean canDoc = true;
 
         if (!normalized.isEmpty() && !"AUTO".equals(normalized)) {
             if (!MODES.contains(normalized)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mode 必须是 DOC / DATA / AUTO");
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mode 必须是 DOC / DATA / BIZ / AUTO");
             }
             if ("DATA".equals(normalized)) {
                 if (salesRole || admin) return "DATA";
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权使用数据问数");
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权使用销售数据问数");
             }
-            if (salesRole || admin || member) return "DOC";
+            if ("BIZ".equals(normalized)) {
+                if (enterpriseRole) return "BIZ";
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权使用经营决策助手");
+            }
+            if (canDoc) return "DOC";
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权使用文档问答");
         }
 
         boolean salesIntent = SALES_KEYWORDS.stream().anyMatch(question::contains);
         boolean docIntent = DOC_KEYWORDS.stream().anyMatch(question::contains);
+        boolean enterpriseIntent = ENTERPRISE_KEYWORDS.stream().anyMatch(question::contains);
         boolean canSales = salesRole || admin;
-        boolean canDoc = salesRole || admin || member;
 
-        // 数据 Agent 同时带知识库工具，混合问题优先走 DATA；纯文档问题走 DOC
+        if (enterpriseIntent && enterpriseRole) return "BIZ";
         if (salesIntent && canSales) return "DATA";
         if (docIntent && canDoc) return "DOC";
-        if (canDoc) return "DOC";
+        if (enterpriseRole) return "BIZ";
         if (canSales) return "DATA";
-        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色没有可用问答能力");
+        return "DOC";
     }
 
     /**

@@ -12,6 +12,10 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   ThunderboltOutlined,
+  ShopOutlined,
+  DollarOutlined,
+  ClusterOutlined,
+  ApartmentOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api';
@@ -19,11 +23,17 @@ import ErrorBoundary from '@/components/ErrorBoundary';
 
 const { Sider, Content, Header } = Layout;
 
-const RAG_ROUTES = ['/kb', '/eval', '/dashboard'];
-
-function isRagRoute(path: string): boolean {
-  return RAG_ROUTES.some((r) => path.startsWith(r));
-}
+const ROUTE_TAGS: Record<string, string> = {
+  '/management': '管理驾驶舱',
+  '/finance': '财务中心',
+  '/sales': '销售中心',
+  '/supply-chain': '供应链中心',
+  '/master-data': '主数据',
+  '/chat': '智能体',
+  '/kb': '知识库',
+  '/eval': '效果评估',
+  '/dashboard': '监控',
+};
 
 export default function MainLayout() {
   const [collapsed, setCollapsed] = useState(false);
@@ -32,6 +42,12 @@ export default function MainLayout() {
   const { user, logout } = useAuthStore();
 
   const isSalesUser = !!user?.role?.startsWith('SALES_');
+  const role = user?.role || '';
+  const canManagement = role === 'MANAGEMENT' || role === 'ADMIN';
+  const canFinance = role === 'FINANCE' || canManagement;
+  const canSales = isSalesUser || canManagement;
+  const canSupply = role === 'SUPPLY_CHAIN' || canManagement;
+  const canKnowledge = role === 'ADMIN' || role === 'MEMBER';
   const selectedKey = '/' + location.pathname.split('/')[1];
 
   const handleLogout = async () => {
@@ -44,42 +60,45 @@ export default function MainLayout() {
     navigate('/login', { replace: true });
   };
 
-  const menuItems = [
+  const menuItems: MenuProps['items'] = [
+    ...(canManagement || canFinance || canSales || canSupply
+      ? [
+          { type: 'group' as const, label: '经营决策', key: 'group-business' },
+          ...(canManagement ? [{ key: '/management', icon: <DashboardOutlined />, label: '管理驾驶舱' }] : []),
+          ...(canFinance ? [{ key: '/finance', icon: <DollarOutlined />, label: '财务中心' }] : []),
+          ...(canSales ? [{ key: '/sales', icon: <ShopOutlined />, label: '销售中心' }] : []),
+          ...(canSupply ? [{ key: '/supply-chain', icon: <ClusterOutlined />, label: '供应链中心' }] : []),
+        ]
+      : []),
+    { type: 'group' as const, label: '数据资产', key: 'group-md' },
+    { key: '/master-data', icon: <ApartmentOutlined />, label: '主数据管理中心' },
     { type: 'group' as const, label: '智能助手', key: 'group-chat' },
-    {
-      key: '/chat',
-      icon: <MessageOutlined />,
-      label: '智能对话',
-    },
-    ...(isSalesUser
-      ? []
-      : [
+    { key: '/chat', icon: <MessageOutlined />, label: '智能对话' },
+    ...(canKnowledge
+      ? [
           {
-            key: '/kb',
-            icon: <DatabaseOutlined />,
-            label: '知识库管理',
+            type: 'group' as const,
+            label: '知识库与运维',
+            key: 'group-kb',
           },
-          {
-            key: '/eval',
-            icon: <BarChartOutlined />,
-            label: '效果评估',
-          },
-          {
-            key: '/dashboard',
-            icon: <DashboardOutlined />,
-            label: '监控面板',
-          },
-        ]),
+          { key: '/kb', icon: <DatabaseOutlined />, label: '知识库管理' },
+          { key: '/eval', icon: <BarChartOutlined />, label: '效果评估' },
+          { key: '/dashboard', icon: <DashboardOutlined />, label: '监控面板' },
+        ]
+      : []),
   ];
 
   const roleLabel = (() => {
-    const role = user?.role || '';
-    if (role === 'ADMIN') return '管理员';
-    if (role === 'MEMBER') return `${user?.departmentId || ''} 成员`;
-    if (role === 'SALES_DIRECTOR') return '销售总监';
-    if (role === 'SALES_MANAGER') return '大区经理';
-    if (role === 'SALES_REP') return '销售代表';
-    return role;
+    const r = user?.role || '';
+    if (r === 'ADMIN') return '平台管理员';
+    if (r === 'MEMBER') return `${user?.departmentId || ''} 知识库成员`;
+    if (r === 'FINANCE') return '财务中心';
+    if (r === 'SUPPLY_CHAIN') return '供应链中心';
+    if (r === 'MANAGEMENT') return '管理层';
+    if (r === 'SALES_DIRECTOR') return '销售总监';
+    if (r === 'SALES_MANAGER') return '大区经理';
+    if (r === 'SALES_REP') return '销售代表';
+    return r;
   })();
 
   const dropdownItems: MenuProps['items'] = [
@@ -160,8 +179,8 @@ export default function MainLayout() {
               onClick={() => setCollapsed(!collapsed)}
               className="!text-gray-500 hover:!text-gray-800"
             />
-            <Tag color={isRagRoute(location.pathname) ? 'purple' : 'blue'} className="!text-xs">
-              {isRagRoute(location.pathname) ? '知识库' : '统一问答'}
+            <Tag color="blue" className="!text-xs">
+              {ROUTE_TAGS[selectedKey] || '智能助手平台'}
             </Tag>
           </div>
 

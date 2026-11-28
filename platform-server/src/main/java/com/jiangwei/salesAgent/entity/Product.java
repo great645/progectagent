@@ -26,7 +26,34 @@ public class Product {
     private String name;
 
     @Column(nullable = false, length = 50)
-    private String category;   // 数码产品 / 家用电器 / 服装配饰 / 其他
+    private String category;   // 药品治疗领域
+
+    @Column(name = "generic_name", length = 120)
+    private String genericName;
+
+    @Column(name = "dosage_form", length = 50)
+    private String dosageForm;
+
+    @Column(length = 80)
+    private String specification;
+
+    @Column(length = 20)
+    private String unit;
+
+    @Column(length = 120)
+    private String manufacturer;
+
+    @Column(name = "shelf_life_months")
+    private Integer shelfLifeMonths;
+
+    @Column(name = "storage_condition", length = 80)
+    private String storageCondition;
+
+    @Column(name = "therapeutic_area", length = 50)
+    private String therapeuticArea;
+
+    @Column(name = "gmp_certified")
+    private Boolean gmpCertified;
 
     @Column(name = "unit_price", nullable = false, precision = 10, scale = 2)
     private BigDecimal unitPrice;

@@ -22,7 +22,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ConversationService {
 
-    private static final Set<String> MODES = Set.of("DOC", "DATA");
+    private static final Set<String> MODES = Set.of("DOC", "DATA", "BIZ");
     private static final Set<String> ROLES = Set.of("USER", "ASSISTANT");
 
     private final ChatConversationRepository conversationRepository;
@@ -33,7 +33,7 @@ public class ConversationService {
     public ChatConversation create(Long userId, String mode, String title, List<Long> kbIds) {
         String normalized = mode == null ? "" : mode.trim().toUpperCase(Locale.ROOT);
         if (!MODES.contains(normalized)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mode 必须是 DOC 或 DATA");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mode 必须是 DOC、DATA 或 BIZ");
         }
         ChatConversation conversation = new ChatConversation();
         conversation.setUserId(userId);
