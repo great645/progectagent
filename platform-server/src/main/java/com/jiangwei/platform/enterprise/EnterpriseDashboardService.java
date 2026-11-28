@@ -512,8 +512,10 @@ public class EnterpriseDashboardService {
 
     private List<Map<String, Object>> financeTrend(List<FinInvoice> invoices, List<FinExpense> expenses) {
         List<Map<String, Object>> result = new ArrayList<>();
-        for (int m = 1; m <= 11; m++) {
-            YearMonth ym = YearMonth.of(2026, m);
+        java.util.Set<YearMonth> months = new java.util.TreeSet<>();
+        invoices.forEach(i -> months.add(YearMonth.from(i.getIssueDate())));
+        expenses.forEach(e -> months.add(YearMonth.from(e.getExpenseDate())));
+        for (YearMonth ym : months) {
             BigDecimal revenue = invoices.stream()
                     .filter(i -> YearMonth.from(i.getIssueDate()).equals(ym))
                     .map(FinInvoice::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
