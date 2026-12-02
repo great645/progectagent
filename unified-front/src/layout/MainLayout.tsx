@@ -12,9 +12,6 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   ThunderboltOutlined,
-  ShopOutlined,
-  DollarOutlined,
-  ClusterOutlined,
   ApartmentOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -24,10 +21,6 @@ import ErrorBoundary from '@/components/ErrorBoundary';
 const { Sider, Content, Header } = Layout;
 
 const ROUTE_TAGS: Record<string, string> = {
-  '/management': '管理驾驶舱',
-  '/finance': '财务中心',
-  '/sales': '销售中心',
-  '/supply-chain': '供应链中心',
   '/master-data': '主数据',
   '/chat': '智能体',
   '/kb': '知识库',
@@ -43,10 +36,6 @@ export default function MainLayout() {
 
   const isSalesUser = !!user?.role?.startsWith('SALES_');
   const role = user?.role || '';
-  const canManagement = role === 'MANAGEMENT' || role === 'ADMIN';
-  const canFinance = role === 'FINANCE' || canManagement;
-  const canSales = isSalesUser || canManagement;
-  const canSupply = role === 'SUPPLY_CHAIN' || canManagement;
   const canKnowledge = role === 'ADMIN' || role === 'MEMBER';
   const selectedKey = '/' + location.pathname.split('/')[1];
 
@@ -61,15 +50,6 @@ export default function MainLayout() {
   };
 
   const menuItems: MenuProps['items'] = [
-    ...(canManagement || canFinance || canSales || canSupply
-      ? [
-          { type: 'group' as const, label: '经营决策', key: 'group-business' },
-          ...(canManagement ? [{ key: '/management', icon: <DashboardOutlined />, label: '管理驾驶舱' }] : []),
-          ...(canFinance ? [{ key: '/finance', icon: <DollarOutlined />, label: '财务中心' }] : []),
-          ...(canSales ? [{ key: '/sales', icon: <ShopOutlined />, label: '销售中心' }] : []),
-          ...(canSupply ? [{ key: '/supply-chain', icon: <ClusterOutlined />, label: '供应链中心' }] : []),
-        ]
-      : []),
     { type: 'group' as const, label: '数据资产', key: 'group-md' },
     { key: '/master-data', icon: <ApartmentOutlined />, label: '主数据管理中心' },
     { type: 'group' as const, label: '智能助手', key: 'group-chat' },

@@ -9,20 +9,13 @@ import type { RagRegisterRequest } from '@/types';
 type View = 'login' | 'register';
 
 const DEMO_ACCOUNTS = [
-  { username: 'manager01', role: '管理层', desc: '管理驾驶舱' },
-  { username: 'finance01', role: '财务', desc: '财务中心' },
-  { username: 'supply01', role: '供应链', desc: '供应链中心' },
-  { username: 'liming', role: '销售经理', desc: '销售中心' },
   { username: 'admin', role: '管理员', desc: '全部模块' },
+  { username: 'liming', role: '销售经理', desc: '销售数据 + 文档' },
   { username: 'hr001', role: '知识库成员', desc: '文档问答' },
 ];
 
-function homeForRole(role?: string): string {
-  if (role === 'FINANCE') return '/finance';
-  if (role === 'SUPPLY_CHAIN') return '/supply-chain';
-  if (role === 'MANAGEMENT' || role === 'ADMIN') return '/management';
-  if (role?.startsWith('SALES_')) return '/sales';
-  return '/chat';
+function homeForRole(_role?: string): string {
+  return '/master-data';
 }
 
 export default function LoginPage() {

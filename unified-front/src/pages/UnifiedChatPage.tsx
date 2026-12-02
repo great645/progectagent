@@ -6,10 +6,9 @@ import remarkGfm from 'remark-gfm';
 import { conversationApi, kbApi } from '@/api';
 import { consumeSse } from '@/api/sse';
 import EChartsRenderer from '@/components/EChartsRenderer';
-import { useAuthStore } from '@/store/useAuthStore';
 import type { KnowledgeBase } from '@/types';
 
-type Mode = 'DOC' | 'DATA' | 'BIZ';
+type Mode = 'DOC' | 'DATA';
 
 interface ConversationItem {
   id: string;
@@ -29,47 +28,16 @@ interface UiMessage {
   status?: 'streaming' | 'done' | 'error';
 }
 
-const PRESET_GROUPS: Array<{ title: string; roles?: string[]; items: string[] }> = [
+const PRESET_GROUPS: Array<{ title: string; items: string[] }> = [
   {
     title: '经营总览',
-    roles: ['ADMIN', 'MANAGEMENT', 'SALES_REP', 'SALES_MANAGER', 'SALES_DIRECTOR'],
     items: [
       '查询2026年5月全公司六项指标：销售额、订单量、客单价、毛利率、退货率和目标达成率',
       '2026年5月目标达成率低于90%的大区有哪些？',
     ],
   },
   {
-    title: '财务经营',
-    roles: ['ADMIN', 'FINANCE', 'MANAGEMENT'],
-    items: [
-      '财务中心现在收入、回款、应收账款和预算执行怎么样？',
-      '应收账款账龄和逾期情况如何？哪些客户需要重点催收？',
-    ],
-  },
-  {
-    title: '供应链经营',
-    roles: ['ADMIN', 'SUPPLY_CHAIN', 'MANAGEMENT'],
-    items: [
-      '库存、近效期、低库存和采购订单现在是什么情况？',
-      '哪些药品需要优先补货，哪些批次需要先处理？',
-    ],
-  },
-  {
-    title: '管理层决策',
-    roles: ['ADMIN', 'MANAGEMENT'],
-    items: [
-      '公司现在最大的经营风险是什么？待审批里有什么？',
-      '结合财务、销售和供应链，给公司下个月三条经营建议。',
-    ],
-  },
-  {
-    title: '主数据',
-    roles: ['ADMIN', 'MANAGEMENT', 'FINANCE', 'SUPPLY_CHAIN', 'SALES_REP', 'SALES_MANAGER', 'SALES_DIRECTOR'],
-    items: ['主数据有多少药品、客户、供应商和仓库？数据质量怎么样？'],
-  },
-  {
     title: '区域、产品与排名',
-    roles: ['ADMIN', 'MANAGEMENT', 'SALES_REP', 'SALES_MANAGER', 'SALES_DIRECTOR'],
     items: [
       '2026年5月各大区销售额排名，并生成柱状图',
       '2026年5月销售额Top5产品及毛利率',
@@ -78,7 +46,6 @@ const PRESET_GROUPS: Array<{ title: string; roles?: string[]; items: string[] }>
   },
   {
     title: '趋势与对比',
-    roles: ['ADMIN', 'MANAGEMENT', 'SALES_REP', 'SALES_MANAGER', 'SALES_DIRECTOR'],
     items: [
       '分析2025年12月至2026年5月的月度销售趋势，并生成折线图',
       '对比2026年5月和4月的销售额、客单价变化',
@@ -86,7 +53,6 @@ const PRESET_GROUPS: Array<{ title: string; roles?: string[]; items: string[] }>
   },
   {
     title: '异常诊断',
-    roles: ['ADMIN', 'MANAGEMENT', 'SALES_REP', 'SALES_MANAGER', 'SALES_DIRECTOR'],
     items: [
       '诊断2026年3月至5月的销售异常，分析华北区3月销售额下滑原因',
       '华南区2026年4月家用电器断供对销售有什么影响？',
@@ -101,7 +67,6 @@ const PRESET_GROUPS: Array<{ title: string; roles?: string[]; items: string[] }>
   },
   {
     title: '数据 + 文档混合',
-    roles: ['ADMIN', 'MANAGEMENT', 'SALES_REP', 'SALES_MANAGER', 'SALES_DIRECTOR'],
     items: [
       '结合销售手册和2026年5月数据，判断华东区退货率是否异常，并给出依据',
       '根据销售目标和当前达成率，给华东区一点经营建议',
@@ -111,10 +76,6 @@ const PRESET_GROUPS: Array<{ title: string; roles?: string[]; items: string[] }>
 
 export default function UnifiedChatPage() {
   const { message: antMsg } = App.useApp();
-  const role = useAuthStore((s) => s.user?.role);
-  const visiblePresets = PRESET_GROUPS.filter(
-    (group) => !group.roles || (role && (role === 'ADMIN' || group.roles.includes(role))),
-  );
   const [resolvedMode, setResolvedMode] = useState<Mode | null>(null);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -263,7 +224,7 @@ export default function UnifiedChatPage() {
           try {
             const parsed = JSON.parse(data);
             if (parsed.conversationId) setActiveId(parsed.conversationId);
-            if (parsed.mode === 'DOC' || parsed.mode === 'DATA' || parsed.mode === 'BIZ') setResolvedMode(parsed.mode);
+            if (parsed.mode === 'DOC' || parsed.mode === 'DATA') setResolvedMode(parsed.mode);
           } catch {}
           return;
         }
@@ -377,8 +338,8 @@ export default function UnifiedChatPage() {
 
       <section className="flex-1 flex flex-col min-w-0">
         <header className="px-5 py-3 border-b border-gray-200 bg-white flex items-center gap-3">
-          <Tag color={resolvedMode === 'DOC' ? 'blue' : resolvedMode === 'DATA' ? 'cyan' : resolvedMode === 'BIZ' ? 'violet' : 'default'}>
-            {resolvedMode === 'DOC' ? '文档问答' : resolvedMode === 'DATA' ? '数据问数' : resolvedMode === 'BIZ' ? '经营决策' : '自动路由'}
+          <Tag color={resolvedMode === 'DOC' ? 'blue' : resolvedMode === 'DATA' ? 'cyan' : 'default'}>
+            {resolvedMode === 'DOC' ? '文档问答' : resolvedMode === 'DATA' ? '数据问数' : '自动路由'}
           </Tag>
           <Select
             mode="multiple"
@@ -404,7 +365,7 @@ export default function UnifiedChatPage() {
                   直接提问，系统会自动选择文档或数据；也可以点下面的预设问题
                 </div>
               </div>
-              {visiblePresets.map((group) => (
+              {PRESET_GROUPS.map((group) => (
                 <div key={group.title} className="mb-4">
                   <div className="text-xs font-medium text-gray-400 mb-2">{group.title}</div>
                   <div className="flex flex-wrap gap-2">

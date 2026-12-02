@@ -10,25 +10,10 @@ import KnowledgeBasePage from '@/pages/KnowledgeBase';
 import KbDocumentsPage from '@/pages/KbDocuments';
 import EvalPage from '@/pages/Evaluation';
 import DashboardPage from '@/pages/Dashboard';
-import ManagementDashboardPage from '@/pages/ManagementDashboard';
-import FinanceDashboardPage from '@/pages/FinanceDashboard';
-import SalesDashboardPage from '@/pages/SalesDashboard';
-import SupplyChainDashboardPage from '@/pages/SupplyChainDashboard';
 import MasterDataPage from '@/pages/MasterData';
 
-export function homeForRole(role?: string | null): string {
-  if (role === 'FINANCE') return '/finance';
-  if (role === 'SUPPLY_CHAIN') return '/supply-chain';
-  if (role === 'MANAGEMENT' || role === 'ADMIN') return '/management';
-  if (role?.startsWith('SALES_')) return '/sales';
-  return '/chat';
-}
-
-function RoleRoute({ roles, children }: { roles: string[]; children: React.ReactNode }) {
-  const role = useAuthStore((s) => s.user?.role);
-  if (!role) return <Navigate to="/login" replace />;
-  if (role === 'ADMIN' || roles.includes(role)) return <>{children}</>;
-  return <Navigate to="/chat" replace />;
+export function homeForRole(_role?: string | null): string {
+  return '/master-data';
 }
 
 function FullPageLoading() {
@@ -134,46 +119,11 @@ export default function App() {
             </RagRoute>
           }
         />
-        <Route
-          path="sales"
-          element={
-            <RoleRoute roles={['SALES_REP', 'SALES_MANAGER', 'SALES_DIRECTOR', 'MANAGEMENT']}>
-              <SalesDashboardPage />
-            </RoleRoute>
-          }
-        />
-        <Route
-          path="management"
-          element={
-            <RoleRoute roles={['MANAGEMENT']}>
-              <ManagementDashboardPage />
-            </RoleRoute>
-          }
-        />
-        <Route
-          path="finance"
-          element={
-            <RoleRoute roles={['FINANCE', 'MANAGEMENT']}>
-              <FinanceDashboardPage />
-            </RoleRoute>
-          }
-        />
-        <Route
-          path="supply-chain"
-          element={
-            <RoleRoute roles={['SUPPLY_CHAIN', 'MANAGEMENT']}>
-              <SupplyChainDashboardPage />
-            </RoleRoute>
-          }
-        />
-        <Route
-          path="master-data"
-          element={
-            <PrivateRoute>
-              <MasterDataPage />
-            </PrivateRoute>
-          }
-        />
+        <Route path="master-data" element={<PrivateRoute><MasterDataPage /></PrivateRoute>} />
+        <Route path="management" element={<Navigate to="/master-data" replace />} />
+        <Route path="finance" element={<Navigate to="/master-data" replace />} />
+        <Route path="sales" element={<Navigate to="/master-data" replace />} />
+        <Route path="supply-chain" element={<Navigate to="/master-data" replace />} />
       </Route>
     </Routes>
   );
