@@ -11,9 +11,12 @@ import KbDocumentsPage from '@/pages/KbDocuments';
 import EvalPage from '@/pages/Evaluation';
 import DashboardPage from '@/pages/Dashboard';
 import MasterDataPage from '@/pages/MasterData';
+import TerminalWarningPage from '@/pages/TerminalWarningPage';
+import TerminalRankingPage from '@/pages/TerminalRankingPage';
+import TerminalEmailPage from '@/pages/TerminalEmailPage';
 
 export function homeForRole(_role?: string | null): string {
-  return '/master-data';
+  return '/terminal-warning';
 }
 
 function FullPageLoading() {
@@ -120,6 +123,9 @@ export default function App() {
           }
         />
         <Route path="master-data" element={<PrivateRoute><MasterDataPage /></PrivateRoute>} />
+        <Route path="terminal-warning" element={<PrivateRoute><TerminalWarningPage /></PrivateRoute>} />
+        <Route path="terminal-ranking" element={<PrivateRoute><TerminalRankingPage /></PrivateRoute>} />
+        <Route path="terminal-email" element={<PrivateRoute><TerminalEmailPage /></PrivateRoute>} />
         <Route path="management" element={<Navigate to="/master-data" replace />} />
         <Route path="finance" element={<Navigate to="/master-data" replace />} />
         <Route path="sales" element={<Navigate to="/master-data" replace />} />

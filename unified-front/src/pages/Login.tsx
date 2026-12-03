@@ -15,7 +15,7 @@ const DEMO_ACCOUNTS = [
 ];
 
 function homeForRole(_role?: string): string {
-  return '/master-data';
+  return '/terminal-warning';
 }
 
 export default function LoginPage() {

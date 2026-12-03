@@ -28,6 +28,10 @@ build/
 .settings/
 .project
 .classpath
+
+# 本地运行日志 / 预览产物
+.run/
+.screenshots/
 .factorypath
 
 # ========================
