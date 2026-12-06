@@ -16,7 +16,6 @@ import {
   AlertOutlined,
   FundOutlined,
   MailOutlined,
-  RobotOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api';
@@ -28,7 +27,6 @@ const ROUTE_TAGS: Record<string, string> = {
   '/terminal-warning': '异常预警',
   '/terminal-ranking': '终端排名',
   '/terminal-sku': 'SKU 排名',
-  '/terminal-diagnosis': 'AI 诊断',
   '/terminal-email': '邮件预览',
   '/master-data': '主数据',
   '/chat': '智能体',
@@ -63,7 +61,6 @@ export default function MainLayout() {
     { key: '/terminal-warning', icon: <AlertOutlined />, label: '异常预警' },
     { key: '/terminal-ranking', icon: <FundOutlined />, label: '终端排名' },
     { key: '/terminal-sku', icon: <FundOutlined />, label: 'SKU Top200' },
-    { key: '/terminal-diagnosis', icon: <RobotOutlined />, label: 'AI 诊断' },
     { key: '/terminal-email', icon: <MailOutlined />, label: '邮件预览' },
     { type: 'group' as const, label: '数据资产', key: 'group-md' },
     { key: '/master-data', icon: <ApartmentOutlined />, label: '主数据管理中心' },

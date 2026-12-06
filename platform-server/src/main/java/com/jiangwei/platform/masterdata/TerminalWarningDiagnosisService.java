@@ -93,14 +93,39 @@ public class TerminalWarningDiagnosisService {
 
     private String buildFixedTemplate(Map<String, Object> row) {
         String scanType = row.get("scan_type") == null ? "销售出库" : String.valueOf(row.get("scan_type"));
+        String highPoint = "";
+        try {
+            BigDecimal cur = new BigDecimal(String.valueOf(row.get("cur_qty")));
+            if (row.get("y26_max") != null && cur.compareTo(new BigDecimal(String.valueOf(row.get("y26_max")))) > 0) {
+                highPoint = "，并超过2026年历史单月最高点";
+            } else {
+                highPoint = "，未超过2026年历史单月最高点";
+            }
+        } catch (Exception ignored) {
+            highPoint = "，未超过2026年历史单月最高点";
+        }
         return "截至2026年11月9日，" + row.get("terminal") + "的" + row.get("product")
                 + "累计进货数量" + fmtInt(row.get("cur_qty")) + "盒，"
-                + "较2025年华康月均进货数量放大" + fmtNum(row.get("r25")) + "倍，"
-                + "较2026年华康月均进货数量放大" + fmtNum(row.get("r26")) + "倍，"
-                + "并超过2026年历史单月最高点。"
+                + ratioText("较2025年华康月均进货数量", row.get("r25")) + "，"
+                + ratioText("较2026年华康月均进货数量", row.get("r26"))
+                + highPoint + "。"
                 + "扫码数据采用" + scanType + "类订单进行匹配，"
-                + "较2026年扫码月均放大" + fmtNum(row.get("rs")) + "倍。"
+                + scanRatioText(row.get("rs")) + "。"
                 + "建议优先核查上游客户实际销售去向、终端收货真实性，以及是否存在流向集中补报或客户映射异常。";
+    }
+
+    private String ratioText(String label, Object ratio) {
+        if (ratio == null) return label + "无有效数据，无法计算对应倍数";
+        BigDecimal r = new BigDecimal(String.valueOf(ratio));
+        if (r.signum() < 0) return label + "倍数为负（历史基准净额为负），按≥20倍处理";
+        return label + "放大" + fmtNum(ratio) + "倍";
+    }
+
+    private String scanRatioText(Object ratio) {
+        if (ratio == null) return "扫码月均无法计算";
+        BigDecimal r = new BigDecimal(String.valueOf(ratio));
+        if (r.signum() < 0) return "较2026年扫码月均倍数为负";
+        return "较2026年扫码月均放大" + fmtNum(ratio) + "倍";
     }
 
     private String generateDescription(Map<String, Object> row, String fixedTemplate) {

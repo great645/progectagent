@@ -14,7 +14,6 @@ import MasterDataPage from '@/pages/MasterData';
 import TerminalWarningPage from '@/pages/TerminalWarningPage';
 import TerminalRankingPage from '@/pages/TerminalRankingPage';
 import TerminalSkuPage from '@/pages/TerminalSkuPage';
-import TerminalDiagnosisPage from '@/pages/TerminalDiagnosisPage';
 import TerminalEmailPage from '@/pages/TerminalEmailPage';
 
 export function homeForRole(_role?: string | null): string {
@@ -128,7 +127,7 @@ export default function App() {
         <Route path="terminal-warning" element={<PrivateRoute><TerminalWarningPage /></PrivateRoute>} />
         <Route path="terminal-ranking" element={<PrivateRoute><TerminalRankingPage /></PrivateRoute>} />
         <Route path="terminal-sku" element={<PrivateRoute><TerminalSkuPage /></PrivateRoute>} />
-        <Route path="terminal-diagnosis" element={<PrivateRoute><TerminalDiagnosisPage /></PrivateRoute>} />
+        <Route path="terminal-diagnosis" element={<Navigate to="/terminal-warning" replace />} />
         <Route path="terminal-email" element={<PrivateRoute><TerminalEmailPage /></PrivateRoute>} />
         <Route path="management" element={<Navigate to="/master-data" replace />} />
         <Route path="finance" element={<Navigate to="/master-data" replace />} />

@@ -490,6 +490,17 @@
 .cover .meta-item .v { font-size: 12px !important; }
 .cover .cover-note { margin-top: 10px !important; font-size: 11px !important; line-height: 1.6 !important; }
 </style>
+<style>
+.tbl-list tbody tr.detail-main { cursor: pointer; }
+.tbl-list tbody tr.detail-main:hover td { background: #f5f8ff; }
+.tbl-list tbody tr.detail-main.open td { background: #e9f0ff; }
+.tbl-list tbody tr.detail-main .caret { display: inline-block; width: 14px; color: var(--accent); font-size: 11px; }
+.detail-row td { padding: 0 !important; background: #f7faff; }
+.detail-wrap { padding: 16px; }
+.detail-wrap .alert-card { margin: 0; box-shadow: none; }
+.ai-note { font-size: 13px; line-height: 1.85; color: var(--ink); }
+.ai-note p { margin: 0; }
+</style>
 </head>
 <body>
 
@@ -554,18 +565,6 @@
 
 </section>
 
-<!-- ============ 11月批 · 高风险 ============ -->
-<section id="s8">
-  <h2><span class="sec-no">02</span>11月批 · 高风险（3条）</h2>
-  <p>以下每条均为一条完整的预警结果记录，字段按需求说明书第8节分类呈现；「预警说明」由固定模板按字段拼接生成，不接入任何外部模型（数据不出域），只陈述实际字段与倍数。按风险等级分组、组内当月累计降序。</p>
-  <div id="cards-nov-lv1"></div>
-</section>
-
-<!-- ============ 11月批 · 中风险 ============ -->
-<section id="s9">
-  <h2><span class="sec-no">03</span>11月批 · 中风险（3条）</h2>
-  <div id="cards-nov-lv2"></div>
-</section>
 </div><!-- /tab-nov -->
 
 <!-- ============ 8. 数据口径与计算规则（文末附表） ============ -->
@@ -745,7 +744,7 @@
       + '</div>'
       + '<div class="ac-facts"><b>异常来源</b>：' + source.join('；') + '。红色为触发最终风险等级的指标，其余为黑色。</div>'
       + '<div class="detail-grid">' + detailHtml + '</div>'
-      + '<div class="ai-block"><span class="ai-label">预警说明（固定模板）</span>' + buildNote(d) + '</div>';
+      + '<div class="ai-block"><span class="ai-label">预警说明</span><div class="ai-note" data-ai-key="' + esc(d[1]) + '|' + esc(d[3]) + '">' + buildNote(d) + '</div></div>';
     return '<div class="alert-card rec-visual">'
       + '<div class="ac-head"><span class="tag ' + finalLv + '">' + lvName + '</span>'
       + '<span class="ac-title">' + esc(d[1]) + '</span><span class="ac-product">' + d[3] + '</span>'
@@ -756,26 +755,7 @@
   function n26v(d) { return d[10] > 0; }
   function sNv(d) { return d[14] > 0; }
 
-  ['cards-nov-lv1', 'cards-nov-lv2'].forEach(function (id) {
-    var el = document.getElementById(id);
-    if (el) { el.innerHTML = ''; }
-  });
-  // 仅高/中风险出卡片，低风险客户只保留在全量清单
-  records.filter(function (d) { return d[22] === 'nov'; })
-    .sort(function (a, b) {
-      var la = levelRank(finalLevel(a)), lb = levelRank(finalLevel(b));
-      if (la !== lb) return lb - la;
-      return b[4] - a[4];
-    })
-    .forEach(function (d) {
-      var lv = finalLevel(d);
-      if (lv === 'lv0') { return; } // 低风险客户只在全量清单里呈现，不再出卡片
-      var id = lv === 'lv1' ? 'cards-nov-lv1' : 'cards-nov-lv2';
-      var el = document.getElementById(id);
-      if (el) { el.insertAdjacentHTML('beforeend', renderRec(d)); }
-    });
-
-  // --- 全量客户清单（高→中→低，组内当月降序） ---
+  // --- 全量客户清单：点击行展开完整详情（详情内含固定说明 + AI 每日说明） ---
   var novTbody = document.getElementById('detail-rows-nov');
   if (novTbody) {
     var novLvRank = { lv1: 3, lv2: 2, lv0: 1 };
@@ -790,7 +770,7 @@
       })
       .forEach(function (x, i) {
         var d = x.d, lv = x.lv;
-        novHtml += '<tr><td>' + (i + 1) + '</td>'
+        novHtml += '<tr class="detail-main" data-detail="' + i + '"><td><span class="caret">▸</span>' + (i + 1) + '</td>'
           + '<td><span class="tag ' + lv + '">' + novLabel[lv] + '</span></td>'
           + '<td>' + esc(d[1]) + '</td>'
           + '<td class="mono">' + d[3] + '</td>'
@@ -804,15 +784,49 @@
           + '<td class="num gscan gstart">' + (d[14] > 0 ? fmtN(d[13]) : '—') + '</td>'
           + '<td class="num gscan">' + fmtB(fmtM(d[18])) + '</td>'
           + '<td class="num gscan">' + fmtN(d[15]) + '</td>'
-          + '<td>' + nb(String(d[21] || '—')).replace(/；/g, '<br>') + '</td></tr>';
+          + '<td>' + nb(String(d[21] || '—')).replace(/；/g, '<br>') + '</td></tr>'
+          + '<tr class="detail-row" data-detail="' + i + '" hidden><td colspan="15"><div class="detail-wrap">'
+          + renderRec(d) + '</div></td></tr>';
       });
     novTbody.innerHTML = novHtml;
+    novTbody.addEventListener('click', function (e) {
+      var tr = e.target.closest('tr.detail-main');
+      if (!tr) return;
+      var next = tr.nextElementSibling;
+      if (!next || !next.classList.contains('detail-row')) return;
+      next.hidden = !next.hidden;
+      tr.classList.toggle('open', !next.hidden);
+      var caret = tr.querySelector('.caret');
+      if (caret) caret.textContent = next.hidden ? '▸' : '▾';
+    });
+    if (new URLSearchParams(location.search).get('expand') === '1') {
+      var firstRow = novTbody.querySelector('tr.detail-main');
+      if (firstRow) firstRow.click();
+    }
   }
+
+  // 读取每日任务写入的 AI 预警说明，替换展开详情里的固定说明
+  (function loadAiDescriptions() {
+    var token = localStorage.getItem('token');
+    if (!token) return;
+    fetch('/api/v1/terminal-warning/records', { headers: { Authorization: 'Bearer ' + token } })
+      .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+      .then(function (payload) {
+        var map = {};
+        (payload.data || []).forEach(function (r) {
+          if (r.ai_description) map[r.terminal + '|' + r.product] = r.ai_description;
+        });
+        document.querySelectorAll('.ai-note[data-ai-key]').forEach(function (el) {
+          var text = map[el.getAttribute('data-ai-key')];
+          if (text) el.textContent = text;
+        });
+      })
+      .catch(function () {});
+  })();
 
 })();
 
 </script>
 
-<a href="/terminal-diagnosis" target="_top" style="position:fixed;right:22px;top:22px;z-index:99;background:#fff;color:#002FA7;border:1px solid #002FA7;border-radius:8px;padding:8px 14px;font:600 13px 'Microsoft YaHei',sans-serif;text-decoration:none;box-shadow:0 4px 14px rgba(0,47,167,.16);">AI 异常诊断 →</a>
 </body>
 </html>
