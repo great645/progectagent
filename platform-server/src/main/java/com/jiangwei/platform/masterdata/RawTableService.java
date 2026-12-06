@@ -30,6 +30,12 @@ public class RawTableService {
         add("warehouses", "public", "md_warehouse", "仓库原始表 md_warehouse");
         add("departments", "public", "md_department", "组织原始表 md_department");
         add("users", "public", "sys_user", "用户原始表 sys_user");
+        add("warning_records", "public", "terminal_warning_record", "预警结果表 terminal_warning_record");
+        add("terminal_rank", "public", "terminal_rank", "终端排名表 terminal_rank");
+        add("sku_rank", "public", "sku_rank", "SKU 排名表 sku_rank");
+        add("raw_ddi", "public", "raw_ddi_daily_flow", "DDI 日流向原始表 raw_ddi_daily_flow");
+        add("raw_ogn", "public", "raw_ogn_monthly_flow", "OGN 月度原始表 raw_ogn_monthly_flow");
+        add("raw_scan", "public", "raw_scan_detail", "扫码明细原始表 raw_scan_detail");
     }
 
     private static void add(String key, String schema, String table, String label) {

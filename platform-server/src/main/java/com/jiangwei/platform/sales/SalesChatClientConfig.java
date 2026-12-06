@@ -1,5 +1,6 @@
 package com.jiangwei.platform.sales;
 
+import com.jiangwei.platform.masterdata.TerminalReportTool;
 import com.jiangwei.salesAgent.tool.KnowledgeSearchTool;
 import com.jiangwei.salesAgent.tool.SalesInsightTool;
 import org.springframework.ai.chat.client.ChatClient;
@@ -35,9 +36,10 @@ public class SalesChatClientConfig {
     public ChatClient dataChatClient(ChatModel chatModel,
                                      @Qualifier("salesChatMemory") ChatMemory chatMemory,
                                      SalesInsightTool insightTool,
-                                     KnowledgeSearchTool knowledgeSearchTool) {
+                                     KnowledgeSearchTool knowledgeSearchTool,
+                                     TerminalReportTool terminalReportTool) {
         List<ToolCallback> callbacks = Arrays.stream(ToolCallbacks.from(
-                        insightTool, knowledgeSearchTool))
+                        insightTool, knowledgeSearchTool, terminalReportTool))
                 .<ToolCallback>map(SalesToolCallback::new)
                 .toList();
         return ChatClient.builder(chatModel)

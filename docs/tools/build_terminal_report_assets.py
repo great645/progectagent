@@ -64,6 +64,18 @@ for idx, term in enumerate(ranking.get("terminals", []), start=1):
 for row in ranking.get("rows", []):
     row[1] = 0
     row[3] = party_map.get(row[2], "DEMO-90-000")
+# 排名页默认筛选“医院”；把 SKU 的全量聚合复制到该类型，避免演示页出现大量空值
+sku_metrics = {}
+for row in ranking.get("rows", []):
+    try:
+        sku_metrics[ranking["skus"][row[0]]] = row[5]
+    except Exception:
+        pass
+for i, sku in enumerate(ranking.get("skus", [])):
+    metrics = sku_metrics.get(sku)
+    if metrics:
+        bucket = ranking["skuAgg"][i]
+        ranking["skuAgg"][i] = [metrics] * len(bucket)
 
 meta = {
     "title": "终端客户异常预警日报",
@@ -71,8 +83,8 @@ meta = {
     "cutoff": b["cutoff"].isoformat(),
     "summary": b["summary"],
     "subject": "终端客户异常预警 · 演示批次",
+    "report_links": [("终端客户异常预警报告", "/reports/terminal-warning.html")],
     "batch_note": "演示批次：仅用于版式展示，数据为脱敏占位数据。",
-    "report_links": [],
 }
 
 template_path = PROJECT / "outputs" / "preview_two_months" / "20261112" / "终端客户异常预警_试跑数据_202611_20261112.html"
@@ -86,20 +98,71 @@ email_html = render.render_email(batches, meta)
 for name, html in (("terminal-warning.html", warning_html),
                    ("terminal-ranking.html", ranking_html),
                    ("terminal-email.html", email_html)):
+    # 数据已全部是合成数据；这里只处理品牌和主题色
     html = html.replace("OGN", "DEMO")
     import re
     html = re.sub(r"\bognLv\b", "demoLv", html)
     html = re.sub(r"\bognLevel\b", "demoLevel", html)
     html = re.sub(r"\bogn\b", "demoBase", html)
+
+    # 宝红 -> 蓝色主题
+    color_map = {
+        "#E20177": "#1D4ED8",
+        "#e20177": "#1d4ed8",
+        "#F8C9E1": "#BFDBFE",
+        "#FDE7F2": "#DBEAFE",
+        "#FBD9EA": "#BFDBFE",
+        "#fff5fa": "#EFF6FF",
+        "#fdf0f6": "#EFF6FF",
+        "#fbe4f0": "#E0EDFF",
+        "#fac9e0": "#BFDBFE",
+        "#FCE7F3": "#DBEAFE",
+        "#fce7f3": "#dbeafe",
+    }
+    for old, new in color_map.items():
+        html = html.replace(old, new)
+
+    # 原有报告头部偏大，压缩封面高度和字号
+    compact_css = """
+<style>
+.cover { padding: 24px 0 18px !important; margin-bottom: 20px !important; }
+.cover .eyebrow { font-size: 10px !important; margin-bottom: 6px !important; }
+.cover h1 { font-size: 22px !important; margin-bottom: 6px !important; line-height: 1.3 !important; }
+.cover .subtitle { font-size: 12px !important; margin-bottom: 12px !important; }
+.cover .meta-grid { gap: 8px !important; }
+.cover .meta-item { padding: 7px 10px !important; }
+.cover .meta-item .k { font-size: 10px !important; }
+.cover .meta-item .v { font-size: 12px !important; }
+.cover .cover-note { margin-top: 10px !important; font-size: 11px !important; line-height: 1.6 !important; }
+</style>
+"""
+    html = html.replace("</head>", compact_css + "</head>")
+
+    if name == "terminal-email.html":
+        # 邮件头部也压缩一档
+        html = html.replace("padding:38px 34px 30px", "padding:22px 26px 18px")
+        html = html.replace("font-size:28px;font-weight:700;line-height:1.35;",
+                            "font-size:20px;font-weight:700;line-height:1.35;")
+        html = html.replace("font-size:14px;color:#DBEAFE;margin-top:8px;line-height:1.7;",
+                            "font-size:12px;color:#DBEAFE;margin-top:6px;line-height:1.6;")
+        html = html.replace('href="/reports/terminal-warning.html"',
+                            'href="/reports/terminal-warning.html" target="_top"')
+
     if name == "terminal-ranking.html":
         html = html.replace("</body>", """
 <script>
 window.addEventListener('load', function () {
-  var p = new URLSearchParams(location.search).get('panel') || 'panel-rank';
-  var btn = document.querySelector('[data-panel="' + p + '"]');
+  var params = new URLSearchParams(location.search);
+  var panel = params.get('panel') || 'panel-rank';
+  var btn = document.querySelector('[data-panel="' + panel + '"]');
   if (btn) btn.click();
+  if (params.get('only') === '1') {
+    var bar = document.getElementById('rk-tabbar');
+    if (bar) bar.style.display = 'none';
+  }
 });
 </script>
 </body>""")
+
     (OUT / name).write_text(html, encoding="utf-8")
     print(name, len(html))

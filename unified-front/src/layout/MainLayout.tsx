@@ -26,6 +26,7 @@ const { Sider, Content, Header } = Layout;
 const ROUTE_TAGS: Record<string, string> = {
   '/terminal-warning': '异常预警',
   '/terminal-ranking': '终端排名',
+  '/terminal-sku': 'SKU 排名',
   '/terminal-email': '邮件预览',
   '/master-data': '主数据',
   '/chat': '智能体',
@@ -59,6 +60,7 @@ export default function MainLayout() {
     { type: 'group' as const, label: '终端预警', key: 'group-terminal' },
     { key: '/terminal-warning', icon: <AlertOutlined />, label: '异常预警' },
     { key: '/terminal-ranking', icon: <FundOutlined />, label: '终端排名' },
+    { key: '/terminal-sku', icon: <FundOutlined />, label: 'SKU Top200' },
     { key: '/terminal-email', icon: <MailOutlined />, label: '邮件预览' },
     { type: 'group' as const, label: '数据资产', key: 'group-md' },
     { key: '/master-data', icon: <ApartmentOutlined />, label: '主数据管理中心' },

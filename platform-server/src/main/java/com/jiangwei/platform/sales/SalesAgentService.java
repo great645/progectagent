@@ -46,6 +46,9 @@ public class SalesAgentService {
             4. diagnoseAnomaly：异常诊断、贡献度分解、事件知识库匹配
             5. generateSalesChart：生成 ECharts 图表
             6. searchKnowledge：检索企业知识库（销售手册、退货/售后政策、产品文档、渠道政策）
+            7. queryWarningSummary：终端客户异常预警摘要（异常/预警/高/中/低）
+            8. queryTerminalRanking：终端机构 YTD 排名
+            9. querySkuRanking：SKU Top200 YTD 排名
 
             【工作方式】
             - 先判断问题类型：经营指标/排名/趋势 → 销售工具；制度、手册、产品参数 → 知识库工具；
