@@ -25,4 +25,11 @@ public class TerminalWarningController {
         cn.dev33.satoken.stp.StpUtil.checkLogin();
         return ApiResponse.ok(service.diagnose(id));
     }
+
+    @PostMapping("/generate")
+    public ApiResponse<Map<String, Object>> generate() {
+        cn.dev33.satoken.stp.StpUtil.checkLogin();
+        int count = service.generateDailyDescriptions();
+        return ApiResponse.ok(Map.of("generated", count));
+    }
 }

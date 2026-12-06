@@ -15,31 +15,38 @@ export default function TerminalDiagnosisPage() {
   const { message } = App.useApp();
   const [rows, setRows] = useState<any[]>([]);
   const [selected, setSelected] = useState<any>(null);
-  const [result, setResult] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [diagnosing, setDiagnosing] = useState(false);
+  const [generating, setGenerating] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
     enterpriseApi.terminalRecords()
-      .then((res) => setRows(res.data.data || []))
+      .then((res) => {
+        const list = res.data.data || [];
+        setRows(list);
+        setSelected((prev: any) => list.find((r: any) => r.id === prev?.id) || list[0] || null);
+      })
       .catch(() => message.error('预警记录加载失败'))
       .finally(() => setLoading(false));
   }, [message]);
 
   useEffect(() => { load(); }, [load]);
 
-  const diagnose = async () => {
+  const generate = async () => {
     if (!selected) return;
-    setDiagnosing(true);
-    setResult(null);
+    setGenerating(true);
     try {
       const res = await enterpriseApi.diagnoseTerminal(selected.id);
-      setResult(res.data.data);
+      const data = res.data.data;
+      setSelected((prev: any) => ({ ...prev, ai_description: data.description, ai_generated_at: new Date().toISOString() }));
+      setRows((prev) => prev.map((r) => r.id === selected.id
+        ? { ...r, ai_description: data.description, ai_generated_at: new Date().toISOString() }
+        : r));
+      message.success('预警说明已重新生成');
     } catch {
-      message.error('AI 诊断失败，请检查模型服务');
+      message.error('生成失败，请检查模型服务');
     } finally {
-      setDiagnosing(false);
+      setGenerating(false);
     }
   };
 
@@ -48,37 +55,47 @@ export default function TerminalDiagnosisPage() {
   return (
     <div>
       <PageHeader
-        title="终端预警 AI 诊断"
-        subtitle="规则引擎负责发现异常，Agent 负责解释证据、判断性质并给出跨部门处置建议"
-        extra={<Tag color="blue">Agent 决策</Tag>}
+        title="终端预警 AI 说明"
+        subtitle="固定规则模板 + Agent 判断融合为一段预警说明，每天自动生成并写入预警记录"
+        extra={<Tag color="blue">每日 08:10 自动生成</Tag>}
       />
       <Alert
         type="info"
         showIcon
         className="!mb-4"
-        message="诊断结果由模型基于预警表字段生成，只能引用已有数据；数字仍以预警表和原报告为准。"
+        message="预警说明由规则事实和 AI 判断融合生成；数字以预警表为准，可手动重新生成。"
       />
 
       <Row gutter={[14, 14]}>
-        <Col xs={24} lg={9}>
+        <Col xs={24} lg={8}>
           <Card className="!rounded-2xl !border-slate-200" title="预警记录" styles={{ body: { padding: 12 } }}>
             <Table
               size="small"
               rowKey="id"
               dataSource={rows}
               pagination={{ pageSize: 8, showSizeChanger: false }}
-              onRow={(row) => ({ onClick: () => { setSelected(row); setResult(null); } })}
+              onRow={(row) => ({ onClick: () => setSelected(row) })}
               rowClassName={(row) => row.id === selected?.id ? 'bg-blue-50 cursor-pointer' : 'cursor-pointer'}
               columns={[
                 { title: '等级', dataIndex: 'level', width: 60, render: (v: string) => <Tag color={v === '高' ? 'red' : v === '中' ? 'orange' : 'default'}>{v}</Tag> },
                 { title: '终端', dataIndex: 'terminal', ellipsis: true },
                 { title: '产品', dataIndex: 'product', width: 80 },
+                {
+                  title: '说明', dataIndex: 'ai_description', width: 60,
+                  render: (v: string) => v ? <Tag color="blue">已生成</Tag> : <Tag>待生成</Tag>,
+                },
               ]}
             />
           </Card>
         </Col>
-        <Col xs={24} lg={15}>
-          <Card className="!rounded-2xl !border-slate-200" title="诊断与决策" styles={{ body: { padding: 16 } }}>
+
+        <Col xs={24} lg={16}>
+          <Card
+            className="!rounded-2xl !border-slate-200"
+            title="预警说明"
+            extra={selected?.ai_generated_at ? <span className="text-xs text-slate-400">生成于 {String(selected.ai_generated_at).slice(0, 19).replace('T', ' ')}</span> : null}
+            styles={{ body: { padding: 18 } }}
+          >
             {!selected ? (
               <div className="py-20 text-center text-slate-400">请选择左侧一条预警记录</div>
             ) : (
@@ -87,38 +104,32 @@ export default function TerminalDiagnosisPage() {
                   <Tag color={selected.level === '高' ? 'red' : selected.level === '中' ? 'orange' : 'default'}>{selected.level}风险</Tag>
                   <span className="font-semibold text-slate-800">{selected.terminal}</span>
                   <span className="text-slate-400">· {selected.product}</span>
-                  <Button
-                    type="primary"
-                    icon={<ThunderboltOutlined />}
-                    loading={diagnosing}
-                    onClick={diagnose}
-                    className="ml-auto"
-                  >
-                    AI 诊断
-                  </Button>
-                  <Button href="/terminal-warning" target="_blank">查看原始预警</Button>
+                  <div className="ml-auto flex gap-2">
+                    <Button href="/terminal-warning" target="_blank">查看原始预警</Button>
+                    <Button type="primary" icon={<ThunderboltOutlined />} loading={generating} onClick={generate}>
+                      {selected.ai_description ? '重新生成说明' : '生成预警说明'}
+                    </Button>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs text-slate-500 mb-3">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs text-slate-500 mb-4">
                   <div className="rounded-lg bg-slate-50 p-2">当月 <b className="text-slate-800">{fmt(selected.cur_qty)}</b></div>
-                  <div className="rounded-lg bg-slate-50 p-2">25月均 <b className="text-slate-800">{fmt(selected.y25_avg)}</b></div>
-                  <div className="rounded-lg bg-slate-50 p-2">25最高 <b className="text-slate-800">{fmt(selected.y25_max)}</b></div>
+                  <div className="rounded-lg bg-slate-50 p-2">2025月均 <b className="text-slate-800">{fmt(selected.y25_avg)}</b></div>
+                  <div className="rounded-lg bg-slate-50 p-2">2026月均 <b className="text-slate-800">{fmt(selected.y26_avg)}</b></div>
                   <div className="rounded-lg bg-slate-50 p-2">触发 <b className="text-slate-800">{selected.trigger}</b></div>
                 </div>
 
-                {diagnosing && <div className="py-10 text-center"><Spin tip="Agent 正在分析证据与决策路径..." /></div>}
-
-                {result && (
-                  <div className="space-y-3">
-                    <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-3 text-xs text-slate-600 leading-6">
-                      <div className="font-semibold text-slate-700 mb-1">规则模板（固定证据）</div>
-                      {result.fixedTemplate}
+                <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-4 leading-7 text-[14px] text-slate-700">
+                  {generating ? (
+                    <div className="py-10 text-center"><Spin tip="Agent 正在融合规则事实与处置决策..." /></div>
+                  ) : selected.ai_description ? (
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{selected.ai_description}</ReactMarkdown>
+                  ) : (
+                    <div className="text-slate-500">
+                      这条预警还没有生成说明。每日 08:10 的任务会自动生成；也可以点击“生成预警说明”立即生成。
                     </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-4 prose prose-sm max-w-none">
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>{result.analysis || ''}</ReactMarkdown>
-                    </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </>
             )}
           </Card>
