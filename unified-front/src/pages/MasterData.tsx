@@ -8,8 +8,9 @@ interface RawTableMeta {
   schema: string;
   table: string;
   label: string;
+  displayName: string;
   rowCount: number;
-  columns: Array<{ name: string; type: string; nullable: boolean; position: number }>;
+  columns: Array<{ name: string; display: string; type: string; typeName: string; nullable: boolean; position: number }>;
 }
 
 export default function MasterDataPage() {
@@ -51,8 +52,8 @@ export default function MasterDataPage() {
     return detail.columns.map((col: any) => ({
       title: (
         <div className="flex flex-col">
-          <span>{col.name}</span>
-          <span className="text-[10px] font-normal text-slate-400">{col.type}{col.nullable ? ' · null' : ''}</span>
+          <span>{col.display}</span>
+          <span className="text-[10px] font-normal text-slate-400">{col.typeName}{col.nullable ? ' · 可空' : ''}</span>
         </div>
       ),
       dataIndex: col.name,
@@ -60,9 +61,14 @@ export default function MasterDataPage() {
       width: Math.max(120, Math.min(260, col.name.length * 14 + 40)),
       ellipsis: true,
       render: (value: any) => {
-        if (value === null || value === undefined) return <Tag color="default">NULL</Tag>;
+        if (value === null || value === undefined) return <Tag color="default">空</Tag>;
         if (typeof value === 'object') return <span>{JSON.stringify(value)}</span>;
-        return <span title={String(value)}>{String(value)}</span>;
+        const labels: Record<string, string> = {
+          ACTIVE: '有效', INACTIVE: '停用', ADMIN: '管理员', MEMBER: '知识库成员',
+          SALES_REP: '销售代表', SALES_MANAGER: '大区经理', SALES_DIRECTOR: '销售总监',
+          FINANCE: '财务', SUPPLY_CHAIN: '供应链', MANAGEMENT: '管理层',
+        };
+        return <span title={String(value)}>{labels[String(value)] || String(value)}</span>;
       },
     }));
   }, [detail]);
@@ -76,20 +82,20 @@ export default function MasterDataPage() {
     <div>
       <PageHeader
         title="主数据管理中心"
-        subtitle="原始表直读：保留原始 schema、字段名、字段类型、NULL 值和行数，不做清洗、映射或质量评分"
-        extra={<Tag color="default">raw data</Tag>}
+        subtitle="原始表直读：保留原始结构、字段中文名、字段类型、空值和行数，不做清洗、映射或质量评分"
+        extra={<Tag color="default">原始表</Tag>}
       />
 
       <Row gutter={[14, 14]}>
         <Col xs={12} lg={6}><MetricCard label="原始表数量" value={tables.length} hint="当前接入的源表" /></Col>
         <Col xs={12} lg={6}><MetricCard label="总记录数" value={totalRows} hint="所有源表行数之和" tone="green" /></Col>
-        <Col xs={12} lg={6}><MetricCard label="当前表行数" value={activeMeta?.rowCount ?? 0} hint={activeMeta ? `${activeMeta.schema}.${activeMeta.table}` : '未选择'} tone="amber" /></Col>
-        <Col xs={12} lg={6}><MetricCard label="当前表字段" value={detail?.columns?.length ?? 0} hint="原始列名与类型" tone="violet" /></Col>
+        <Col xs={12} lg={6}><MetricCard label="当前表记录数" value={activeMeta?.rowCount ?? 0} hint={activeMeta ? activeMeta.displayName : '未选择'} tone="amber" /></Col>
+        <Col xs={12} lg={6}><MetricCard label="当前表字段数" value={detail?.columns?.length ?? 0} hint="字段中文名与类型" tone="violet" /></Col>
       </Row>
 
       <div className="mt-4 bg-white rounded-2xl border border-slate-200 p-4">
         <div className="text-xs text-slate-500 mb-3">
-          下方内容直接来自数据库：字段名保持源表原样，空值显示为 NULL；表格最多预览 100 行。
+          下方内容直接来自数据库：字段名以中文展示，空值显示为“空”；表格最多预览 100 行。
         </div>
         <Tabs
           activeKey={selected}
@@ -98,7 +104,7 @@ export default function MasterDataPage() {
             key: t.key,
             label: (
               <span>
-                {t.table}
+                {t.displayName || t.label}
                 <span className="ml-1 text-[10px] text-slate-400">{t.rowCount}</span>
               </span>
             ),
@@ -109,10 +115,10 @@ export default function MasterDataPage() {
                 ) : detail ? (
                   <>
                     <div className="flex flex-wrap items-center gap-2 mb-3 text-xs text-slate-500">
-                      <Tag color="blue">{detail.schema}.{detail.table}</Tag>
-                      <span>rowCount={detail.rowCount}</span>
-                      <span>limit={detail.limit}</span>
-                      <span>offset={detail.offset}</span>
+                      <Tag color="blue">{detail.displayName}</Tag>
+                      <span>行数 {detail.rowCount}</span>
+                      <span>最多显示 {detail.limit}</span>
+                      <span>起始行 {detail.offset}</span>
                     </div>
                     <Table
                       size="small"

@@ -5,4 +5,14 @@ export const enterpriseApi = {
   rawTables: () => request.get<ApiResponse<any[]>>('/master-data/raw-tables'),
   rawTable: (key: string, params?: { limit?: number; offset?: number }) =>
     request.get<ApiResponse<any>>(`/master-data/raw/${key}`, { params }),
+  terminalRecords: () => request.get<ApiResponse<any[]>>('/terminal-warning/records'),
+  diagnoseTerminal: (id: number) =>
+    request.post<ApiResponse<any>>(`/terminal-warning/${id}/diagnose`),
+  uploadAttachment: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request.post<ApiResponse<any>>('/chat/attachments', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
 };

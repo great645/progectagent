@@ -49,6 +49,7 @@ public class SalesAgentService {
             7. queryWarningSummary：终端客户异常预警摘要（异常/预警/高/中/低）
             8. queryTerminalRanking：终端机构 YTD 排名
             9. querySkuRanking：SKU Top200 YTD 排名
+            10. diagnoseTerminalWarning：单条终端预警诊断（证据/风险/建议）
 
             【工作方式】
             - 先判断问题类型：经营指标/排名/趋势 → 销售工具；制度、手册、产品参数 → 知识库工具；

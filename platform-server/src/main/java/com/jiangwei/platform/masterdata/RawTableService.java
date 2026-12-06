@@ -18,28 +18,101 @@ public class RawTableService {
 
     private final JdbcTemplate jdbcTemplate;
 
-    public record TableSpec(String key, String schema, String table, String label) {
+    public record TableSpec(String key, String schema, String table, String label, String displayName) {
     }
 
     private static final LinkedHashMap<String, TableSpec> TABLES = new LinkedHashMap<>();
 
+    private static final Map<String, String> COLUMN_NAMES = Map.ofEntries(
+            Map.entry("id", "序号"),
+            Map.entry("batch_ym", "批次"),
+            Map.entry("level", "风险等级"),
+            Map.entry("terminal", "终端客户"),
+            Map.entry("terminal_raw", "终端原始名称"),
+            Map.entry("product", "产品"),
+            Map.entry("cur_qty", "当月数量"),
+            Map.entry("upstreams", "上游客户"),
+            Map.entry("y25_avg", "2025月均"),
+            Map.entry("y25_n", "2025月份数"),
+            Map.entry("y25_max", "2025最高"),
+            Map.entry("y26_avg", "2026月均"),
+            Map.entry("y26_n", "2026月份数"),
+            Map.entry("y26_max", "2026最高"),
+            Map.entry("scan_type", "扫码类型"),
+            Map.entry("scan_avg", "扫码月均"),
+            Map.entry("scan_n", "扫码月份数"),
+            Map.entry("scan_cur", "扫码当月"),
+            Map.entry("r25", "较2025倍数"),
+            Map.entry("r26", "较2026倍数"),
+            Map.entry("rs", "较扫码倍数"),
+            Map.entry("r25max", "较2025最高"),
+            Map.entry("r26max", "较2026最高"),
+            Map.entry("trigger", "触发指标"),
+            Map.entry("party_id", "客户编码"),
+            Map.entry("rank_no", "排名"),
+            Map.entry("cust_type", "机构属性"),
+            Map.entry("province", "省份"),
+            Map.entry("amount2026", "2026累计"),
+            Map.entry("amount2025", "2025同期"),
+            Map.entry("yoy", "同比"),
+            Map.entry("terminal_count", "覆盖终端数"),
+            Map.entry("category", "品类"),
+            Map.entry("cost", "成本"),
+            Map.entry("unit_price", "单价"),
+            Map.entry("name", "名称"),
+            Map.entry("code", "编码"),
+            Map.entry("status", "状态"),
+            Map.entry("created_at", "创建时间"),
+            Map.entry("updated_at", "更新时间"),
+            Map.entry("username", "用户名"),
+            Map.entry("display_name", "显示名称"),
+            Map.entry("role", "角色"),
+            Map.entry("region", "区域"),
+            Map.entry("region_id", "区域ID"),
+            Map.entry("credit_limit", "授信额度"),
+            Map.entry("payment_terms_days", "账期天数"),
+            Map.entry("contact", "联系人"),
+            Map.entry("phone", "电话"),
+            Map.entry("type", "类型"),
+            Map.entry("location", "位置"),
+            Map.entry("capacity", "容量"),
+            Map.entry("manager", "负责人"),
+            Map.entry("cost_center", "成本中心"),
+            Map.entry("headcount", "人数"),
+            Map.entry("sku_code", "产品编码"),
+            Map.entry("generic_name", "通用名"),
+            Map.entry("dosage_form", "剂型"),
+            Map.entry("specification", "规格"),
+            Map.entry("unit", "单位"),
+            Map.entry("manufacturer", "生产企业"),
+            Map.entry("shelf_life_months", "有效期(月)"),
+            Map.entry("storage_condition", "储存条件"),
+            Map.entry("therapeutic_area", "治疗领域"),
+            Map.entry("gmp_certified", "GMP认证"),
+            Map.entry("scan_tot", "扫码累计"),
+            Map.entry("qty", "数量"),
+            Map.entry("sls_year", "销售年份"),
+            Map.entry("mo", "月份"),
+            Map.entry("monthly_json", "月度明细")
+    );
+
     static {
-        add("drugs", "sales", "product", "药品原始表 sales.product");
-        add("customers", "public", "md_customer", "客户原始表 md_customer");
-        add("suppliers", "public", "md_supplier", "供应商原始表 md_supplier");
-        add("warehouses", "public", "md_warehouse", "仓库原始表 md_warehouse");
-        add("departments", "public", "md_department", "组织原始表 md_department");
-        add("users", "public", "sys_user", "用户原始表 sys_user");
-        add("warning_records", "public", "terminal_warning_record", "预警结果表 terminal_warning_record");
-        add("terminal_rank", "public", "terminal_rank", "终端排名表 terminal_rank");
-        add("sku_rank", "public", "sku_rank", "SKU 排名表 sku_rank");
-        add("raw_ddi", "public", "raw_ddi_daily_flow", "DDI 日流向原始表 raw_ddi_daily_flow");
-        add("raw_ogn", "public", "raw_ogn_monthly_flow", "OGN 月度原始表 raw_ogn_monthly_flow");
-        add("raw_scan", "public", "raw_scan_detail", "扫码明细原始表 raw_scan_detail");
+        add("drugs", "sales", "product", "药品主数据", "药品主数据");
+        add("customers", "public", "md_customer", "客户主数据", "客户主数据");
+        add("suppliers", "public", "md_supplier", "供应商主数据", "供应商主数据");
+        add("warehouses", "public", "md_warehouse", "仓库主数据", "仓库主数据");
+        add("departments", "public", "md_department", "组织主数据", "组织主数据");
+        add("users", "public", "sys_user", "用户主数据", "用户主数据");
+        add("warning_records", "public", "terminal_warning_record", "预警结果", "预警结果");
+        add("terminal_rank", "public", "terminal_rank", "终端排名", "终端排名");
+        add("sku_rank", "public", "sku_rank", "产品排名", "产品排名");
+        add("raw_ddi", "public", "raw_ddi_daily_flow", "日流向", "日流向");
+        add("raw_ogn", "public", "raw_ogn_monthly_flow", "历史月度流向", "历史月度流向");
+        add("raw_scan", "public", "raw_scan_detail", "扫码明细", "扫码明细");
     }
 
-    private static void add(String key, String schema, String table, String label) {
-        TABLES.put(key, new TableSpec(key, schema, table, label));
+    private static void add(String key, String schema, String table, String label, String displayName) {
+        TABLES.put(key, new TableSpec(key, schema, table, label, displayName));
     }
 
     public List<Map<String, Object>> listTables() {
@@ -50,6 +123,7 @@ public class RawTableService {
             item.put("schema", spec.schema());
             item.put("table", spec.table());
             item.put("label", spec.label());
+            item.put("displayName", spec.displayName());
             item.put("rowCount", count(spec));
             item.put("columns", columns(spec));
             result.add(item);
@@ -72,6 +146,7 @@ public class RawTableService {
         result.put("schema", spec.schema());
         result.put("table", spec.table());
         result.put("label", spec.label());
+        result.put("displayName", spec.displayName());
         result.put("rowCount", count(spec));
         result.put("columns", columns(spec));
         result.put("limit", safeLimit);
@@ -96,12 +171,29 @@ public class RawTableService {
                 .map(row -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("name", row.get("column_name"));
+                    m.put("display", COLUMN_NAMES.getOrDefault(String.valueOf(row.get("column_name")),
+                            String.valueOf(row.get("column_name"))));
                     m.put("type", row.get("data_type"));
+                    m.put("typeName", typeName(String.valueOf(row.get("data_type"))));
                     m.put("nullable", "YES".equals(row.get("is_nullable")));
                     m.put("position", row.get("ordinal_position"));
                     return m;
                 })
                 .toList();
+    }
+
+    private String typeName(String type) {
+        if (type == null) return "";
+        return switch (type) {
+            case "bigint", "integer", "smallint" -> "整数";
+            case "numeric", "double precision", "real" -> "数值";
+            case "character varying", "varchar", "text", "character" -> "文本";
+            case "timestamp without time zone", "timestamp with time zone", "timestamp" -> "时间";
+            case "date" -> "日期";
+            case "boolean" -> "布尔";
+            case "jsonb", "json" -> "JSON";
+            default -> type;
+        };
     }
 
     private String quote(String identifier) {

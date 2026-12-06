@@ -19,6 +19,28 @@ public class TerminalReportTool {
     private final JdbcTemplate jdbcTemplate;
 
     @Tool(description = """
+            诊断某条终端客户异常预警：根据终端、产品、当月数量、历史月均、倍数、扫码和触发指标，
+            输出现象、证据、风险和处置建议。适用于“这条预警为什么触发/怎么处理”等问题。
+            """)
+    public String diagnoseTerminalWarning(
+            @ToolParam(description = "终端客户名称，如 华康医药·华东一区") String terminal) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT * FROM public.terminal_warning_record
+                WHERE terminal = ? ORDER BY batch_ym DESC LIMIT 1
+                """, terminal);
+        if (rows.isEmpty()) return "未找到该终端的预警记录：" + terminal;
+        Map<String, Object> r = rows.get(0);
+        return "【终端预警诊断】" + r.get("terminal") + " · " + r.get("product") + "\n" +
+                "- 风险等级：" + r.get("level") + "\n" +
+                "- 当月数量：" + r.get("cur_qty") + "\n" +
+                "- 2025月均：" + r.get("y25_avg") + "，倍数：" + r.get("r25") + "\n" +
+                "- 2026月均：" + r.get("y26_avg") + "，倍数：" + r.get("r26") + "\n" +
+                "- 扫码月均：" + r.get("scan_avg") + "，倍数：" + r.get("rs") + "\n" +
+                "- 触发指标：" + r.get("trigger") + "\n" +
+                "建议：优先核查上游客户实际销售去向、终端收货真实性和客户映射关系。";
+    }
+
+    @Tool(description = """
             查询终端客户异常预警摘要：当前批次异常数、预警数、高风险/中风险/低风险数量。
             适用于终端预警、异常数量、风险等级等问题。
             """)

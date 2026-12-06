@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { App, Button, Empty, Input, Select, Spin, Tag } from 'antd';
-import { PlusOutlined, SendOutlined, DatabaseOutlined, MessageOutlined } from '@ant-design/icons';
+import { App, Button, Empty, Input, Select, Spin, Tag, Upload } from 'antd';
+import { PlusOutlined, SendOutlined, DatabaseOutlined, MessageOutlined, PaperClipOutlined } from '@ant-design/icons';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { conversationApi, kbApi } from '@/api';
 import { consumeSse } from '@/api/sse';
 import EChartsRenderer from '@/components/EChartsRenderer';
+import { enterpriseApi } from '@/api/enterpriseApi';
 import type { KnowledgeBase } from '@/types';
 
 type Mode = 'DOC' | 'DATA';
@@ -85,6 +86,7 @@ export default function UnifiedChatPage() {
   const [statusText, setStatusText] = useState('');
   const [kbList, setKbList] = useState<KnowledgeBase[]>([]);
   const [kbIds, setKbIds] = useState<number[]>([]);
+  const [attachments, setAttachments] = useState<Array<{ name: string; text: string }>>([]);
   const [loadingConversations, setLoadingConversations] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -167,14 +169,29 @@ export default function UnifiedChatPage() {
     });
   }, []);
 
+  const handleAttachment = useCallback(async (file: File) => {
+    try {
+      const res = await enterpriseApi.uploadAttachment(file);
+      const data = res.data.data;
+      setAttachments((prev) => [...prev, { name: data.name, text: data.text }]);
+      antMsg.success(`已解析附件：${data.name}`);
+    } catch {
+      antMsg.error('附件解析失败，请检查文件格式或模型服务');
+    }
+  }, [antMsg]);
+
   const send = useCallback(async (preset?: string) => {
     const question = (preset ?? input).trim();
-    if (!question || streaming) return;
+    if ((!question && attachments.length === 0) || streaming) return;
+    const attachmentContext = attachments
+      .map((a) => `\n\n【附件：${a.name}】\n${a.text}`)
+      .join('');
+    const fullQuestion = (question || '请分析附件内容') + attachmentContext;
 
     const userMsg: UiMessage = {
       id: `user-${Date.now()}`,
       role: 'user',
-      content: question,
+      content: question || '请分析附件内容',
       status: 'done',
     };
     const assistantMsg: UiMessage = {
@@ -185,6 +202,7 @@ export default function UnifiedChatPage() {
     };
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
     if (!preset) setInput('');
+    setAttachments([]);
     setStreaming(true);
     setStatusText('正在理解问题并选择数据源...');
 
@@ -203,7 +221,7 @@ export default function UnifiedChatPage() {
         },
         body: JSON.stringify({
           conversationId: activeId || undefined,
-          question,
+          question: fullQuestion,
           kbIds: kbIds.length > 0 ? kbIds : undefined,
         }),
         signal: abort.signal,
@@ -284,7 +302,7 @@ export default function UnifiedChatPage() {
       abortRef.current = null;
       fetchConversations();
     }
-  }, [input, streaming, kbIds, activeId, antMsg, patchLastAssistant, fetchConversations, setInput]);
+  }, [input, streaming, kbIds, activeId, antMsg, patchLastAssistant, fetchConversations, setInput, attachments]);
 
   const renderSources = (sources?: Array<Record<string, unknown>>) => {
     if (!sources || sources.length === 0) return null;
@@ -418,10 +436,24 @@ export default function UnifiedChatPage() {
         </div>
 
         <div className="p-4 border-t border-gray-200 bg-white">
+          {attachments.length > 0 && (
+            <div className="flex flex-wrap gap-2 mb-2">
+              {attachments.map((a, i) => (
+                <Tag
+                  key={`${a.name}-${i}`}
+                  closable
+                  onClose={() => setAttachments((prev) => prev.filter((_, idx) => idx !== i))}
+                  color="blue"
+                >
+                  {a.name}
+                </Tag>
+              ))}
+            </div>
+          )}
           <Input.TextArea
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="问文档或销售数据，例如：这个系统的技术栈 / 本月销售额"
+            placeholder="问文档或销售数据；也可以上传 PDF / Word / Excel / 图片后提问"
             autoSize={{ minRows: 1, maxRows: 5 }}
             onPressEnter={(e) => {
               if (!e.shiftKey) {
@@ -431,7 +463,18 @@ export default function UnifiedChatPage() {
             }}
             disabled={streaming}
           />
-          <div className="flex justify-end mt-2">
+          <div className="flex items-center justify-end gap-2 mt-2">
+            <Upload
+              accept=".pdf,.docx,.xlsx,.xls,.csv,.txt,.md,.png,.jpg,.jpeg,.webp,.gif"
+              showUploadList={false}
+              beforeUpload={(file) => {
+                void handleAttachment(file as File);
+                return false;
+              }}
+              disabled={streaming}
+            >
+              <Button icon={<PaperClipOutlined />} disabled={streaming}>附件</Button>
+            </Upload>
             <Button type="primary" icon={<SendOutlined />} loading={streaming} onClick={() => send()}>
               发送
             </Button>
