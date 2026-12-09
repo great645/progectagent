@@ -147,7 +147,8 @@ public class FinanceService {
         return jdbcTemplate.queryForList("""
                 SELECT i.id, i.invoice_no, i.customer_id, i.drug_id, i.amount, i.tax_amount,
                        i.cost_amount, i.issue_date, i.due_date, i.paid_amount, i.status,
-                       i.region_id, i.rep_id, c.name AS customer_name, p.name AS product_name,
+                       i.region_id, i.rep_id, i.sales_order_id, i.outbound_delivery_id,
+                       c.name AS customer_name, p.name AS product_name,
                        (i.amount - i.paid_amount) AS open_amount
                 FROM public.fin_invoice i
                 LEFT JOIN public.md_customer c ON c.id = i.customer_id
@@ -172,6 +173,53 @@ public class FinanceService {
                 FROM public.fin_budget WHERE to_char(period_month, 'YYYY-MM') = ?
                 ORDER BY category
                 """, m);
+    }
+
+    /**
+     * P0 工资调整审批：财务/管理层将 PENDING 调整单置为 APPROVED，并生成支付计划行。
+     * 真实部署应接入统一 biz_approval 多级审批；这里先把财务闭环跑通。
+     */
+    @org.springframework.transaction.annotation.Transactional
+    public Map<String, Object> approvePayroll(long id) {
+        Map<String, Object> row = jdbcTemplate.queryForMap("""
+                SELECT id, adjustment_no, employee_id, rep_id, period_month, adjustment_type, amount, reason, status
+                FROM fin.payroll_adjustment WHERE id = ?
+                """, id);
+        if ("APPROVED".equals(String.valueOf(row.get("status")))) {
+            return row;
+        }
+        jdbcTemplate.update("UPDATE fin.payroll_adjustment SET status = 'APPROVED' WHERE id = ?", id);
+        String planNo = "PP-" + row.get("period_month").toString().substring(0, 7) + "-001";
+        List<Map<String, Object>> plans = jdbcTemplate.queryForList(
+                "SELECT id FROM fin.payment_plan WHERE plan_no = ?", planNo);
+        Long planId;
+        if (plans.isEmpty()) {
+            jdbcTemplate.update("""
+                    INSERT INTO fin.payment_plan (plan_no, plan_month, total_amount, status)
+                    VALUES (?, ?, ?, 'PENDING')
+                    """, planNo, row.get("period_month"), row.get("amount"));
+            planId = jdbcTemplate.queryForObject(
+                    "SELECT id FROM fin.payment_plan WHERE plan_no = ?", Long.class, planNo);
+        } else {
+            planId = ((Number) plans.get(0).get("id")).longValue();
+            jdbcTemplate.update("UPDATE fin.payment_plan SET total_amount = COALESCE(total_amount,0) + ? WHERE id = ?",
+                    row.get("amount"), planId);
+        }
+        jdbcTemplate.update("""
+                INSERT INTO fin.payment_plan_line (plan_id, payroll_adjustment_id, amount, payee, status)
+                SELECT ?, ?, ?, COALESCE((SELECT name FROM org.employee WHERE id = ?), '员工'), 'PENDING'
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM fin.payment_plan_line l
+                    WHERE l.plan_id = ? AND l.payroll_adjustment_id = ?
+                )
+                """, planId, id, row.get("amount"), row.get("employee_id"), planId, id);
+        return jdbcTemplate.queryForMap("""
+                SELECT a.id, a.adjustment_no, a.amount, a.status, p.plan_no
+                FROM fin.payroll_adjustment a
+                LEFT JOIN fin.payment_plan_line l ON l.payroll_adjustment_id = a.id
+                LEFT JOIN fin.payment_plan p ON p.id = l.plan_id
+                WHERE a.id = ?
+                """, id);
     }
 
     private BigDecimal dec(Object o) {
