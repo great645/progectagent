@@ -21,6 +21,7 @@ import SupplyChainPage from '@/pages/SupplyChainPage';
 import FinancePage from '@/pages/FinancePage';
 import SalesPerformancePage from '@/pages/SalesPerformancePage';
 import AcceptancePage from '@/pages/AcceptancePage';
+import ApprovalPage from '@/pages/ApprovalPage';
 
 export function homeForRole(_role?: string | null): string {
   return '/terminal-warning';
@@ -141,6 +142,7 @@ export default function App() {
         <Route path="finance" element={<PrivateRoute><FinancePage /></PrivateRoute>} />
         <Route path="sales-performance" element={<PrivateRoute><SalesPerformancePage /></PrivateRoute>} />
         <Route path="acceptance" element={<PrivateRoute><AcceptancePage /></PrivateRoute>} />
+        <Route path="approvals" element={<PrivateRoute><ApprovalPage /></PrivateRoute>} />
         <Route path="management" element={<Navigate to="/master-data" replace />} />
         <Route path="sales" element={<Navigate to="/sales-performance" replace />} />
       </Route>

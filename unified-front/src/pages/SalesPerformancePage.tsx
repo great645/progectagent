@@ -63,6 +63,23 @@ export default function SalesPerformancePage() {
         <div className="text-xs text-slate-400 mt-3">
           说明：奖金为试算值，审批后进入财务工资发放调整单和支付计划；跨期退货/窜货追回台账在 P1 补全。
         </div>
+      
+      <Card className="!mt-4 !rounded-2xl !border-slate-200" title="跨期奖金追回台账" styles={{ body: { padding: 14 } }}>
+        <Table
+          size="small"
+          rowKey="id"
+          dataSource={data?.clawbacks || []}
+          pagination={false}
+          locale={{ emptyText: '暂无跨期追回' }}
+          columns={[
+            { title: '销售代表ID', dataIndex: 'rep_id', width: 100 },
+            { title: '原始月份', dataIndex: 'origin_period', width: 120 },
+            { title: '追回金额', dataIndex: 'clawback_amount', width: 110, align: 'right', render: money },
+            { title: '原因', dataIndex: 'reason' },
+            { title: '状态', dataIndex: 'status', width: 90, render: (v: string) => <Tag color="orange">{v}</Tag> },
+          ]}
+        />
+      </Card>
       </Card>
     </div>
   );

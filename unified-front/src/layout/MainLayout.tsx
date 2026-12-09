@@ -19,6 +19,7 @@ import {
   TeamOutlined,
   ClusterOutlined,
   DollarOutlined,
+  AuditOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api';
@@ -38,6 +39,7 @@ const ROUTE_TAGS: Record<string, string> = {
   '/finance': '财务中心',
   '/sales-performance': '销售绩效',
   '/acceptance': '全局验收',
+  '/approvals': '统一审批',
   '/chat': '智能体',
   '/kb': '知识库',
   '/eval': '效果评估',
