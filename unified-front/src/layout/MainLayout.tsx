@@ -18,6 +18,7 @@ import {
   MailOutlined,
   TeamOutlined,
   ClusterOutlined,
+  DollarOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api';
@@ -34,6 +35,8 @@ const ROUTE_TAGS: Record<string, string> = {
   '/master-data': '主数据',
   '/org': '组织管理',
   '/supply-chain': '供应链',
+  '/finance': '财务中心',
+  '/sales-performance': '销售绩效',
   '/chat': '智能体',
   '/kb': '知识库',
   '/eval': '效果评估',
@@ -73,6 +76,9 @@ export default function MainLayout() {
     { key: '/org', icon: <TeamOutlined />, label: '组织与员工' },
     { type: 'group' as const, label: '供应链', key: 'group-sc' },
     { key: '/supply-chain', icon: <ClusterOutlined />, label: '供应链协同' },
+    { type: 'group' as const, label: '财务与绩效', key: 'group-fin' },
+    { key: '/finance', icon: <DollarOutlined />, label: '财务中心' },
+    { key: '/sales-performance', icon: <FundOutlined />, label: 'ToB 销售绩效' },
     { type: 'group' as const, label: '智能助手', key: 'group-chat' },
     { key: '/chat', icon: <MessageOutlined />, label: '智能对话' },
     ...(canKnowledge

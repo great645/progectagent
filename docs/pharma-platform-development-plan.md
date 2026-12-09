@@ -207,7 +207,7 @@ AI 跨域工具/RAG/多模态 → 集成测试与论文
 | V15–V17（已落地） | 品牌清理与发票链修正 | 清理“中华人康医药药房/医院”双词；重建 2 层发票链、三票样例、3PL 样例 | 用于保证演示结论可解释；后续模块从 V18 起 |
 | V18（已落地） | 供应链核心 | `sc.supplier_qualification`、`sc.inventory_batch`、`sc.outbound_delivery`、`sc.outbound_delivery_batch`、`sc.return_order`、`sc.recall_task`、`sc.replenishment_plan`、`sc.supplier_eval` | 批次表引用 `sc_inventory.id`；出库批次引用 `inventory_batch.id` |
 | V19（已落地） | 补货建议演示与低库存阈值 | `fin.ap_payable`、`fin.payroll_adjustment`、`fin.payment_plan(_line)`、`fin.responsibility_center`、`perf.*`、`sales.customer_assignment`、`perf.bonus_clawback_ledger`（预留） | `fin_invoice` 就地扩展；奖金入账幂等键/乐观锁 |
-| V20（下一步） | 财务/绩效 | AI 工具审计、召回任务扩展、P1 预测/多模态抽取表；如需再做 schema 迁移与兼容视图 | 默认不做 schema 迁移；如做必须全量回归 |
+| V20（已落地） | 财务/绩效核心 | AI 工具审计、召回任务扩展、P1 预测/多模态抽取表；如需再做 schema 迁移与兼容视图 | 默认不做 schema 迁移；如做必须全量回归 |
 
 **RawTableService**：V13 后同步白名单；旧表（`public.md_customer` 等）继续可读；新增组织/政策表可加入“主数据/治理”浏览分组。
 

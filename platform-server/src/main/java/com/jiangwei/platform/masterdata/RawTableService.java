@@ -124,6 +124,15 @@ public class RawTableService {
         add("sc_replenishment", "sc", "replenishment_plan", "补货建议", "补货建议");
         add("sc_recall", "sc", "recall_task", "召回任务", "召回任务");
         add("sc_supplier_eval", "sc", "supplier_eval", "供应商绩效", "供应商绩效");
+        add("fin_invoice", "public", "fin_invoice", "财务发票", "财务发票");
+        add("fin_payment", "public", "fin_payment", "回款流水", "回款流水");
+        add("fin_expense", "public", "fin_expense", "费用单", "费用单");
+        add("fin_budget", "public", "fin_budget", "预算", "预算");
+        add("fin_payroll", "fin", "payroll_adjustment", "工资调整", "工资调整");
+        add("fin_payment_plan", "fin", "payment_plan", "支付计划", "支付计划");
+        add("perf_target", "perf", "sales_target_plan", "销售目标", "销售目标");
+        add("perf_scorecard", "perf", "scorecard", "绩效评分", "绩效评分");
+        add("perf_bonus", "perf", "bonus_rule", "奖金规则", "奖金规则");
     }
 
     private static void add(String key, String schema, String table, String label, String displayName) {
