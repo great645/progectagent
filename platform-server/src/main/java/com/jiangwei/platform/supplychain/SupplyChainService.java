@@ -181,7 +181,30 @@ public class SupplyChainService {
             return err;
         }
 
-        long warehouseId = ((Number) batches.get(0).get("warehouse_id")).longValue();
+        // P0：选择单个仓库完成整单出库，避免一个出库单跨仓库导致责任不清
+        List<Map<String, Object>> warehouse = jdbcTemplate.queryForList("""
+                SELECT warehouse_id, SUM(quantity) AS available_qty
+                FROM public.sc_inventory
+                WHERE drug_id = ? AND quantity > 0
+                  AND COALESCE(quality_status, 'AVAILABLE') = 'AVAILABLE'
+                  AND expiry_date > CURRENT_DATE
+                GROUP BY warehouse_id
+                HAVING SUM(quantity) >= ?
+                ORDER BY SUM(quantity) DESC
+                LIMIT 1
+                """, productId, need);
+        if (warehouse.isEmpty()) {
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("error", "单一仓库可用库存不足，需拆单或补货");
+            err.put("need", need);
+            err.put("available", available);
+            return err;
+        }
+        long warehouseId = ((Number) warehouse.get(0).get("warehouse_id")).longValue();
+        batches = batches.stream()
+                .filter(x -> ((Number) x.get("warehouse_id")).longValue() == warehouseId)
+                .toList();
+
         String deliveryNo = "OUT-FEFO-" + orderId;
         jdbcTemplate.update("""
                 INSERT INTO sc.outbound_delivery (delivery_no, sales_order_id, warehouse_id, delivery_date, status)
