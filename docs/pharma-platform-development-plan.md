@@ -202,7 +202,7 @@ AI 跨域工具/RAG/多模态 → 集成测试与论文
 
 | 版本 | 已落地/计划内容 | 关键表或动作 | 风险控制 |
 | --- | --- | --- | --- |
-| V13（已落地） | 组织/主数据/权限/两票制基础 + 品牌统一 | 扩展 11 张 V7 表；新增 `org.*`、`md_terminal_alias`、`tw.two_invoice_policy`、`tw.invoice_chain`、`biz_approval_step`、`audit.operation_log`；历史 `华康` 数据更新 | 全部新列可空/有默认；不移动 schema；先备份 |
+| V13（已落地） | 组织/主数据/权限/两票制基础 + 品牌统一 | 扩展 11 张 V7 表；新增 `org.*`、`md_terminal_alias`、`tw.two_invoice_policy`、`tw.invoice_chain`、`biz_approval_step`、`audit.operation_log`；历史 `旧品牌` 数据更新 | 全部新列可空/有默认；不移动 schema；先备份 |
 | V14（已落地） | 终端两票制核验与复核 | 预警记录增加复核字段；`tw.disposal_ticket`；补齐终端档案、发票链演示数据 | 只读历史表不改；供应链/财务尚未开始 |
 | V15–V17（已落地） | 品牌清理与发票链修正 | 清理“中华人康医药药房/医院”双词；重建 2 层发票链、三票样例、3PL 样例 | 保证演示结论可解释 |
 | V18（已落地） | 供应链核心 | `sc.supplier_qualification`、`sc.outbound_delivery`、`sc.outbound_delivery_batch`、`sc.return_order`、`sc.recall_task`、`sc.replenishment_plan`、`sc.supplier_eval`；扩展 `sc_inventory` / `sc_purchase_order` | 批次表引用 `sc_inventory.id`；出库批次引用 inventory id |
