@@ -116,6 +116,14 @@ public class RawTableService {
         add("org_employee", "org", "employee", "员工", "员工");
         add("two_invoice_policy", "tw", "two_invoice_policy", "两票制政策", "两票制政策");
         add("invoice_chain", "tw", "invoice_chain", "发票链证据", "发票链证据");
+        add("sc_inventory", "public", "sc_inventory", "库存批次", "库存批次");
+        add("sc_purchase", "public", "sc_purchase_order", "采购订单", "采购订单");
+        add("sc_outbound", "sc", "outbound_delivery", "销售出库单", "销售出库单");
+        add("sc_outbound_batch", "sc", "outbound_delivery_batch", "出库批次明细", "出库批次明细");
+        add("sc_qualification", "sc", "supplier_qualification", "供应商首营资质", "供应商首营资质");
+        add("sc_replenishment", "sc", "replenishment_plan", "补货建议", "补货建议");
+        add("sc_recall", "sc", "recall_task", "召回任务", "召回任务");
+        add("sc_supplier_eval", "sc", "supplier_eval", "供应商绩效", "供应商绩效");
     }
 
     private static void add(String key, String schema, String table, String label, String displayName) {

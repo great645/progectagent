@@ -17,6 +17,7 @@ import TerminalRankingPage from '@/pages/TerminalRankingPage';
 import TerminalSkuPage from '@/pages/TerminalSkuPage';
 import TerminalEmailPage from '@/pages/TerminalEmailPage';
 import TerminalReviewPage from '@/pages/TerminalReviewPage';
+import SupplyChainPage from '@/pages/SupplyChainPage';
 
 export function homeForRole(_role?: string | null): string {
   return '/terminal-warning';
@@ -133,10 +134,10 @@ export default function App() {
         <Route path="terminal-diagnosis" element={<Navigate to="/terminal-warning" replace />} />
         <Route path="terminal-email" element={<PrivateRoute><TerminalEmailPage /></PrivateRoute>} />
         <Route path="terminal-review" element={<PrivateRoute><TerminalReviewPage /></PrivateRoute>} />
+        <Route path="supply-chain" element={<PrivateRoute><SupplyChainPage /></PrivateRoute>} />
         <Route path="management" element={<Navigate to="/master-data" replace />} />
         <Route path="finance" element={<Navigate to="/master-data" replace />} />
         <Route path="sales" element={<Navigate to="/master-data" replace />} />
-        <Route path="supply-chain" element={<Navigate to="/master-data" replace />} />
       </Route>
     </Routes>
   );

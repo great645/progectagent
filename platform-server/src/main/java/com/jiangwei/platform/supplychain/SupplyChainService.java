@@ -1,0 +1,219 @@
+package com.jiangwei.platform.supplychain;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 供应链核心：批次效期、FEFO 出库、首营资质、补货、召回、供应商绩效。
+ * P0 只做可演示的主链路，复杂预测/运输调度在 P1。
+ */
+@Service
+@RequiredArgsConstructor
+public class SupplyChainService {
+
+    private final JdbcTemplate jdbcTemplate;
+
+    public Map<String, Object> overview() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("inventoryValue", jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(quantity * unit_cost), 0) FROM public.sc_inventory
+                """, BigDecimal.class));
+        result.put("nearExpiryCount", jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM public.sc_inventory
+                WHERE expiry_date <= CURRENT_DATE + 180 AND quantity > 0
+                """, Long.class));
+        result.put("lowStockCount", jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM (
+                    SELECT drug_id FROM public.sc_inventory GROUP BY drug_id HAVING SUM(quantity) < 6000
+                ) x
+                """, Long.class));
+        result.put("openPoCount", jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM public.sc_purchase_order WHERE status IN ('OPEN','PARTIAL')
+                """, Long.class));
+        result.put("expiredQualificationCount", jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM sc.supplier_qualification WHERE expiry_date < CURRENT_DATE
+                """, Long.class));
+        result.put("supplierAvgScore", jdbcTemplate.queryForObject("""
+                SELECT COALESCE(AVG(score), 0) FROM sc.supplier_eval WHERE period_month = '2026-11'
+                """, BigDecimal.class));
+        result.put("inventory", inventory(false));
+        result.put("purchaseOrders", purchaseOrders());
+        result.put("qualifications", qualifications());
+        result.put("replenishment", replenishment());
+        result.put("recalls", recalls());
+        result.put("supplierEvals", supplierEvals());
+        return result;
+    }
+
+    public List<Map<String, Object>> inventory(boolean expiringOnly) {
+        String sql = """
+                SELECT i.id, i.warehouse_id, i.drug_id, i.batch_no, i.quantity, i.unit_cost,
+                       i.production_date, i.expiry_date, i.status, i.zone_type, i.quality_status,
+                       i.locked_qty, i.supplier_id,
+                       p.name AS product_name, p.sku_code,
+                       w.name AS warehouse_name,
+                       s.name AS supplier_name,
+                       (i.quantity * i.unit_cost) AS stock_value,
+                       CASE WHEN i.expiry_date <= CURRENT_DATE THEN 'EXPIRED'
+                            WHEN i.expiry_date <= CURRENT_DATE + 90 THEN 'NEAR_EXPIRY'
+                            WHEN i.expiry_date <= CURRENT_DATE + 180 THEN 'EXPIRING'
+                            ELSE 'OK' END AS expiry_state
+                FROM public.sc_inventory i
+                LEFT JOIN sales.product p ON p.id = i.drug_id
+                LEFT JOIN public.md_warehouse w ON w.id = i.warehouse_id
+                LEFT JOIN public.md_supplier s ON s.id = i.supplier_id
+                """;
+        if (expiringOnly) {
+            sql += " WHERE i.expiry_date <= CURRENT_DATE + 180 AND i.quantity > 0 ";
+        }
+        sql += " ORDER BY i.expiry_date ASC, i.id";
+        return jdbcTemplate.queryForList(sql);
+    }
+
+    public List<Map<String, Object>> purchaseOrders() {
+        return jdbcTemplate.queryForList("""
+                SELECT po.id, po.po_no, po.supplier_id, po.drug_id, po.quantity, po.unit_cost,
+                       po.order_date, po.expected_date, po.received_qty, po.status,
+                       po.grn_status, po.invoice_match_status,
+                       p.name AS product_name, s.name AS supplier_name
+                FROM public.sc_purchase_order po
+                LEFT JOIN sales.product p ON p.id = po.drug_id
+                LEFT JOIN public.md_supplier s ON s.id = po.supplier_id
+                ORDER BY po.order_date DESC
+                """);
+    }
+
+    public List<Map<String, Object>> qualifications() {
+        return jdbcTemplate.queryForList("""
+                SELECT q.id, q.supplier_id, q.license_type, q.license_no, q.issue_date, q.expiry_date,
+                       q.status, s.name AS supplier_name,
+                       CASE WHEN q.expiry_date < CURRENT_DATE THEN 'EXPIRED'
+                            WHEN q.expiry_date <= CURRENT_DATE + 60 THEN 'EXPIRING'
+                            ELSE 'VALID' END AS derived_status
+                FROM sc.supplier_qualification q
+                JOIN public.md_supplier s ON s.id = q.supplier_id
+                ORDER BY q.expiry_date ASC
+                """);
+    }
+
+    public List<Map<String, Object>> replenishment() {
+        return jdbcTemplate.queryForList("""
+                SELECT r.id, r.product_id, r.warehouse_id, r.current_qty, r.avg_monthly_sales,
+                       r.suggested_qty, r.basis, r.status, p.name AS product_name, w.name AS warehouse_name
+                FROM sc.replenishment_plan r
+                LEFT JOIN sales.product p ON p.id = r.product_id
+                LEFT JOIN public.md_warehouse w ON w.id = r.warehouse_id
+                ORDER BY r.suggested_qty DESC
+                """);
+    }
+
+    public List<Map<String, Object>> recalls() {
+        return jdbcTemplate.queryForList("""
+                SELECT r.id, r.recall_no, r.product_id, r.batch_no, r.reason, r.status,
+                       r.affected_customers, r.created_at, p.name AS product_name
+                FROM sc.recall_task r LEFT JOIN sales.product p ON p.id = r.product_id
+                ORDER BY r.created_at DESC
+                """);
+    }
+
+    public List<Map<String, Object>> supplierEvals() {
+        return jdbcTemplate.queryForList("""
+                SELECT e.id, e.supplier_id, e.period_month, e.otd_rate, e.otif_rate,
+                       e.quality_pass_rate, e.price_variance, e.score, e.grade, s.name AS supplier_name
+                FROM sc.supplier_eval e JOIN public.md_supplier s ON s.id = e.supplier_id
+                WHERE e.period_month = '2026-11'
+                ORDER BY e.score DESC
+                """);
+    }
+
+    /**
+     * 按 FEFO 给销售订单分配批次并生成出库单；返回分配明细。
+     * 若订单已出库则返回已有出库单，保证幂等。
+     */
+    @Transactional
+    public Map<String, Object> allocateFefo(long orderId) {
+        List<Map<String, Object>> existing = jdbcTemplate.queryForList("""
+                SELECT id, delivery_no, sales_order_id, delivery_date, status
+                FROM sc.outbound_delivery WHERE sales_order_id = ? ORDER BY id LIMIT 1
+                """, orderId);
+        if (!existing.isEmpty()) {
+            Map<String, Object> row = existing.get(0);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("id", row.get("id"));
+            out.put("deliveryNo", row.get("delivery_no"));
+            out.put("orderId", row.get("sales_order_id"));
+            out.put("deliveryDate", row.get("delivery_date"));
+            out.put("status", row.get("status"));
+            out.put("alreadyAllocated", true);
+            return out;
+        }
+
+        Map<String, Object> order = jdbcTemplate.queryForMap("""
+                SELECT id, order_no, product_id, quantity FROM sales.sales_order WHERE id = ?
+                """, orderId);
+        long productId = ((Number) order.get("product_id")).longValue();
+        int need = ((Number) order.get("quantity")).intValue();
+
+        List<Map<String, Object>> batches = jdbcTemplate.queryForList("""
+                SELECT id, warehouse_id, batch_no, quantity, unit_cost, expiry_date
+                FROM public.sc_inventory
+                WHERE drug_id = ? AND quantity > 0
+                  AND COALESCE(quality_status, 'AVAILABLE') = 'AVAILABLE'
+                  AND expiry_date > CURRENT_DATE
+                ORDER BY expiry_date ASC, id
+                """, productId);
+
+        int available = batches.stream().mapToInt(x -> ((Number) x.get("quantity")).intValue()).sum();
+        if (available < need) {
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("error", "可用库存不足");
+            err.put("need", need);
+            err.put("available", available);
+            return err;
+        }
+
+        long warehouseId = ((Number) batches.get(0).get("warehouse_id")).longValue();
+        String deliveryNo = "OUT-FEFO-" + orderId;
+        jdbcTemplate.update("""
+                INSERT INTO sc.outbound_delivery (delivery_no, sales_order_id, warehouse_id, delivery_date, status)
+                VALUES (?, ?, ?, CURRENT_DATE, 'DELIVERED')
+                """, deliveryNo, orderId, warehouseId);
+        Long deliveryId = jdbcTemplate.queryForObject(
+                "SELECT id FROM sc.outbound_delivery WHERE delivery_no = ?", Long.class, deliveryNo);
+
+        List<Map<String, Object>> allocated = new ArrayList<>();
+        int remain = need;
+        for (Map<String, Object> b : batches) {
+            if (remain <= 0) break;
+            int qty = Math.min(remain, ((Number) b.get("quantity")).intValue());
+            jdbcTemplate.update("""
+                    INSERT INTO sc.outbound_delivery_batch
+                    (delivery_id, inventory_id, batch_no, quantity, unit_cost, expiry_date)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """, deliveryId, b.get("id"), b.get("batch_no"), qty, b.get("unit_cost"), b.get("expiry_date"));
+            jdbcTemplate.update("""
+                    UPDATE public.sc_inventory SET quantity = quantity - ? WHERE id = ?
+                    """, qty, b.get("id"));
+            Map<String, Object> one = new LinkedHashMap<>(b);
+            one.put("allocatedQty", qty);
+            allocated.add(one);
+            remain -= qty;
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("deliveryNo", deliveryNo);
+        result.put("orderNo", order.get("order_no"));
+        result.put("allocated", allocated);
+        result.put("alreadyAllocated", false);
+        return result;
+    }
+}
