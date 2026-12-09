@@ -17,7 +17,11 @@ public class SalesPerformanceController {
     @GetMapping("/overview")
     public ApiResponse<Map<String, Object>> overview(
             @RequestParam(defaultValue = "2026-11") String month) {
-        StpUtil.checkLogin();
+        String role = String.valueOf(StpUtil.getSession().get("role"));
+        if (!role.startsWith("SALES_") && !"MANAGEMENT".equals(role) && !"ADMIN".equals(role)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.FORBIDDEN, "无权查看销售绩效");
+        }
         return ApiResponse.ok(service.overview(month));
     }
 }

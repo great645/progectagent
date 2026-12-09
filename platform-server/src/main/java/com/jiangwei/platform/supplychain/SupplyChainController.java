@@ -17,44 +17,44 @@ public class SupplyChainController {
 
     @GetMapping("/overview")
     public ApiResponse<Map<String, Object>> overview() {
-        StpUtil.checkLogin();
+        requireSupplyRead();
         return ApiResponse.ok(service.overview());
     }
 
     @GetMapping("/inventory")
     public ApiResponse<List<Map<String, Object>>> inventory(
             @RequestParam(defaultValue = "false") boolean expiringOnly) {
-        StpUtil.checkLogin();
+        requireSupplyRead();
         return ApiResponse.ok(service.inventory(expiringOnly));
     }
 
     @GetMapping("/purchase-orders")
     public ApiResponse<List<Map<String, Object>>> purchaseOrders() {
-        StpUtil.checkLogin();
+        requireSupplyRead();
         return ApiResponse.ok(service.purchaseOrders());
     }
 
     @GetMapping("/qualifications")
     public ApiResponse<List<Map<String, Object>>> qualifications() {
-        StpUtil.checkLogin();
+        requireSupplyRead();
         return ApiResponse.ok(service.qualifications());
     }
 
     @GetMapping("/replenishment")
     public ApiResponse<List<Map<String, Object>>> replenishment() {
-        StpUtil.checkLogin();
+        requireSupplyRead();
         return ApiResponse.ok(service.replenishment());
     }
 
     @GetMapping("/recalls")
     public ApiResponse<List<Map<String, Object>>> recalls() {
-        StpUtil.checkLogin();
+        requireSupplyRead();
         return ApiResponse.ok(service.recalls());
     }
 
     @GetMapping("/supplier-evals")
     public ApiResponse<List<Map<String, Object>>> supplierEvals() {
-        StpUtil.checkLogin();
+        requireSupplyRead();
         return ApiResponse.ok(service.supplierEvals());
     }
 
@@ -66,5 +66,13 @@ public class SupplyChainController {
                     org.springframework.http.HttpStatus.FORBIDDEN, "仅供应链/管理层可执行 FEFO 出库");
         }
         return ApiResponse.ok(service.allocateFefo(orderId));
+    }
+
+    private void requireSupplyRead() {
+        String role = String.valueOf(StpUtil.getSession().get("role"));
+        if (!"SUPPLY_CHAIN".equals(role) && !"MANAGEMENT".equals(role) && !"ADMIN".equals(role)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.FORBIDDEN, "无权查看供应链数据");
+        }
     }
 }

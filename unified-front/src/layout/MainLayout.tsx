@@ -56,6 +56,10 @@ export default function MainLayout() {
   const role = user?.role || '';
   const canKnowledge = role === 'ADMIN' || role === 'MEMBER';
   const canGovernance = role === 'ADMIN' || role === 'MANAGEMENT';
+  const canSupply = role === 'SUPPLY_CHAIN' || role === 'MANAGEMENT' || role === 'ADMIN';
+  const canFinance = role === 'FINANCE' || role === 'MANAGEMENT' || role === 'ADMIN';
+  const canSalesPerf = isSalesUser || role === 'MANAGEMENT' || role === 'ADMIN';
+  const canApprovals = canGovernance || role === 'FINANCE';
   const selectedKey = '/' + location.pathname.split('/')[1];
 
   const handleLogout = async () => {
@@ -78,15 +82,24 @@ export default function MainLayout() {
     { type: 'group' as const, label: '数据资产', key: 'group-md' },
     { key: '/master-data', icon: <ApartmentOutlined />, label: '主数据管理中心' },
     { key: '/org', icon: <TeamOutlined />, label: '组织与员工' },
-    { type: 'group' as const, label: '供应链', key: 'group-sc' },
-    { key: '/supply-chain', icon: <ClusterOutlined />, label: '供应链协同' },
-    { type: 'group' as const, label: '财务与绩效', key: 'group-fin' },
-    { key: '/finance', icon: <DollarOutlined />, label: '财务中心' },
-    { key: '/sales-performance', icon: <FundOutlined />, label: 'ToB 销售绩效' },
-    ...(canGovernance
+    ...(canSupply
+      ? [
+          { type: 'group' as const, label: '供应链', key: 'group-sc' },
+          { key: '/supply-chain', icon: <ClusterOutlined />, label: '供应链协同' },
+        ]
+      : []),
+    ...(canFinance || canSalesPerf
+      ? [
+          { type: 'group' as const, label: '财务与绩效', key: 'group-fin' },
+          ...(canFinance ? [{ key: '/finance', icon: <DollarOutlined />, label: '财务中心' }] : []),
+          ...(canSalesPerf ? [{ key: '/sales-performance', icon: <FundOutlined />, label: 'ToB 销售绩效' }] : []),
+        ]
+      : []),
+    ...(canApprovals
       ? [
           { type: 'group' as const, label: '平台治理', key: 'group-governance' },
-          { key: '/acceptance', icon: <DashboardOutlined />, label: '全局验收' },
+          { key: '/approvals', icon: <AuditOutlined />, label: '统一审批' },
+          ...(canGovernance ? [{ key: '/acceptance', icon: <DashboardOutlined />, label: '全局验收' }] : []),
         ]
       : []),
     { type: 'group' as const, label: '智能助手', key: 'group-chat' },
