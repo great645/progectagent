@@ -6,6 +6,9 @@ export const enterpriseApi = {
   rawTable: (key: string, params?: { limit?: number; offset?: number }) =>
     request.get<ApiResponse<any>>(`/master-data/raw/${key}`, { params }),
   terminalRecords: () => request.get<ApiResponse<any[]>>('/terminal-warning/records'),
+  twoInvoiceList: () => request.get<ApiResponse<any[]>>('/terminal-warning/two-invoice'),
+  reviewTwoInvoice: (id: number, body: any) =>
+    request.post<ApiResponse<any>>(`/terminal-warning/two-invoice/${id}/review`, body),
   diagnoseTerminal: (id: number) =>
     request.post<ApiResponse<any>>(`/terminal-warning/${id}/diagnose`),
   uploadAttachment: (file: File) => {
