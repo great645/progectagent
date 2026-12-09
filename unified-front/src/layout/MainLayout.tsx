@@ -37,6 +37,7 @@ const ROUTE_TAGS: Record<string, string> = {
   '/supply-chain': '供应链',
   '/finance': '财务中心',
   '/sales-performance': '销售绩效',
+  '/acceptance': '全局验收',
   '/chat': '智能体',
   '/kb': '知识库',
   '/eval': '效果评估',
@@ -52,6 +53,7 @@ export default function MainLayout() {
   const isSalesUser = !!user?.role?.startsWith('SALES_');
   const role = user?.role || '';
   const canKnowledge = role === 'ADMIN' || role === 'MEMBER';
+  const canGovernance = role === 'ADMIN' || role === 'MANAGEMENT';
   const selectedKey = '/' + location.pathname.split('/')[1];
 
   const handleLogout = async () => {
@@ -79,6 +81,12 @@ export default function MainLayout() {
     { type: 'group' as const, label: '财务与绩效', key: 'group-fin' },
     { key: '/finance', icon: <DollarOutlined />, label: '财务中心' },
     { key: '/sales-performance', icon: <FundOutlined />, label: 'ToB 销售绩效' },
+    ...(canGovernance
+      ? [
+          { type: 'group' as const, label: '平台治理', key: 'group-governance' },
+          { key: '/acceptance', icon: <DashboardOutlined />, label: '全局验收' },
+        ]
+      : []),
     { type: 'group' as const, label: '智能助手', key: 'group-chat' },
     { key: '/chat', icon: <MessageOutlined />, label: '智能对话' },
     ...(canKnowledge

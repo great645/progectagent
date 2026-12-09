@@ -48,6 +48,7 @@ export default function FinancePage() {
         <Col xs={12} lg={4}><MetricCard label="费用" value={money(data?.expenseTotal)} tone="violet" /></Col>
         <Col xs={12} lg={4}><MetricCard label="净利" value={money(data?.netProfit)} hint={`净利率 ${data?.netMargin ?? 0}%`} tone="green" /></Col>
         <Col xs={12} lg={4}><MetricCard label="回款率" value={`${data?.collectionRate ?? 0}%`} hint={`应收 ${money(data?.receivable)}`} tone="amber" /></Col>
+        <Col xs={12} lg={4}><MetricCard label="批次成本覆盖" value={`${data?.batchCoverage ?? 0}%`} hint={`${data?.batchLinkedCount ?? 0}/${data?.invoiceTotal ?? 0} 张发票`} tone="violet" /></Col>
       </Row>
 
       <Card className="!mt-4 !rounded-2xl !border-slate-200" styles={{ body: { padding: 14 } }}>
@@ -125,6 +126,7 @@ export default function FinancePage() {
                     { title: '金额', dataIndex: 'amount', width: 100, align: 'right', render: money },
                     { title: '已回', dataIndex: 'paid_amount', width: 100, align: 'right', render: money },
                     { title: '应收', dataIndex: 'open_amount', width: 100, align: 'right', render: money },
+                    { title: '成本口径', dataIndex: 'cost_basis', width: 90, render: (v: string) => <Tag color={v === 'BATCH' ? 'green' : 'default'}>{v === 'BATCH' ? '批次' : '标准'}</Tag> },
                     { title: '到期', dataIndex: 'due_date', width: 110 },
                     { title: '状态', dataIndex: 'status', width: 90, render: (v: string) => <Tag color={v === 'PAID' ? 'green' : v === 'OVERDUE' ? 'red' : 'orange'}>{v}</Tag> },
                   ]}

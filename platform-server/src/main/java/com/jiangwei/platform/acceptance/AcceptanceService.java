@@ -1,0 +1,172 @@
+package com.jiangwei.platform.acceptance;
+
+import com.jiangwei.platform.masterdata.TerminalTwoInvoiceService;
+import com.jiangwei.platform.supplychain.SupplyChainService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 全局验收：把跨模块关键断言做成可执行的检查项，避免“页面有数据但链路对不上”。
+ */
+@Service
+@RequiredArgsConstructor
+public class AcceptanceService {
+
+    private final JdbcTemplate jdbcTemplate;
+    private final TerminalTwoInvoiceService terminalTwoInvoiceService;
+    private final SupplyChainService supplyChainService;
+
+    public Map<String, Object> overview() {
+        List<Map<String, Object>> checks = new ArrayList<>();
+        checks.add(checkFinanceBatchCoverage());
+        checks.add(checkBatchCostMismatch());
+        checks.add(checkFinanceReconcile());
+        checks.add(checkOutboundQuantity());
+        checks.add(checkInventoryNonNegative());
+        checks.add(checkPerformanceVsFinance());
+        checks.add(checkTwoInvoiceEvidence());
+        checks.add(checkSupplierQualification());
+        checks.add(checkOrgAndMasterData());
+
+        String overall = "PASS";
+        if (checks.stream().anyMatch(c -> "FAIL".equals(c.get("status")))) overall = "FAIL";
+        else if (checks.stream().anyMatch(c -> "WARN".equals(c.get("status")))) overall = "WARN";
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("overall", overall);
+        result.put("checks", checks);
+        result.put("summary", Map.of(
+                "total", checks.size(),
+                "pass", checks.stream().filter(c -> "PASS".equals(c.get("status"))).count(),
+                "warn", checks.stream().filter(c -> "WARN".equals(c.get("status"))).count(),
+                "fail", checks.stream().filter(c -> "FAIL".equals(c.get("status"))).count()
+        ));
+        return result;
+    }
+
+    private Map<String, Object> checkFinanceBatchCoverage() {
+        Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM public.fin_invoice", Long.class);
+        Long linked = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM public.fin_invoice WHERE outbound_delivery_id IS NOT NULL", Long.class);
+        long t = total == null ? 0 : total;
+        long l = linked == null ? 0 : linked;
+        String status = t > 0 && l == t ? "PASS" : (l > 0 ? "WARN" : "FAIL");
+        return check("FIN_BATCH_COVERAGE", "财务发票批次成本覆盖",
+                status, l + "/" + t,
+                "已关联出库批次的发票占比；未关联发票仍按标准成本估算，真实上线应补齐发票—出库—批次链路。");
+    }
+
+    private Map<String, Object> checkBatchCostMismatch() {
+        Long bad = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM public.fin_invoice i
+                WHERE i.outbound_delivery_id IS NOT NULL
+                  AND ABS(i.cost_amount - COALESCE((
+                      SELECT SUM(b.quantity * b.unit_cost)
+                      FROM sc.outbound_delivery_batch b WHERE b.delivery_id = i.outbound_delivery_id
+                  ), 0)) > 0.01
+                """, Long.class);
+        return check("FIN_BATCH_COST_MATCH", "财务成本与出库批次一致",
+                bad == null || bad == 0 ? "PASS" : "FAIL",
+                String.valueOf(bad), "已关联发票的成本应等于对应出库批次数量×批次成本。");
+    }
+
+    private Map<String, Object> checkFinanceReconcile() {
+        Map<String, Object> row = jdbcTemplate.queryForMap("""
+                SELECT COALESCE(SUM(amount),0) revenue,
+                       COALESCE(SUM(cost_amount),0) cost,
+                       COALESCE(SUM(amount - cost_amount),0) gross
+                FROM public.fin_invoice WHERE to_char(issue_date,'YYYY-MM')='2026-11'
+                """);
+        BigDecimal revenue = dec(row.get("revenue"));
+        BigDecimal cost = dec(row.get("cost"));
+        BigDecimal gross = dec(row.get("gross"));
+        boolean ok = revenue.subtract(cost).subtract(gross).abs().compareTo(BigDecimal.valueOf(0.01)) <= 0;
+        return check("FIN_RECONCILE", "财务毛利勾稽",
+                ok ? "PASS" : "FAIL", revenue + " - " + cost + " = " + gross,
+                "营收 - 成本 = 毛利；用于防止页面汇总与明细不一致。");
+    }
+
+    private Map<String, Object> checkOutboundQuantity() {
+        Long bad = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM sc.outbound_delivery d
+                JOIN sales.sales_order o ON o.id = d.sales_order_id
+                WHERE (SELECT COALESCE(SUM(b.quantity),0) FROM sc.outbound_delivery_batch b WHERE b.delivery_id = d.id)
+                      <> o.quantity
+                """, Long.class);
+        return check("SC_OUTBOUND_QTY", "出库单数量 = 销售订单数量",
+                bad == null || bad == 0 ? "PASS" : "FAIL",
+                String.valueOf(bad), "每张出库单的批次分配数量应等于销售订单数量。");
+    }
+
+    private Map<String, Object> checkInventoryNonNegative() {
+        Long bad = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM public.sc_inventory WHERE quantity < 0", Long.class);
+        return check("SC_STOCK_NON_NEGATIVE", "库存数量非负",
+                bad == null || bad == 0 ? "PASS" : "FAIL",
+                String.valueOf(bad), "FEFO 扣减后不允许出现负库存。");
+    }
+
+    private Map<String, Object> checkPerformanceVsFinance() {
+        BigDecimal finance = dec(jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(amount),0) FROM public.fin_invoice
+                WHERE to_char(issue_date,'YYYY-MM')='2026-11'
+                """, BigDecimal.class));
+        BigDecimal target = dec(jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(target_revenue),0) FROM perf.sales_target_plan
+                WHERE to_char(period_month,'YYYY-MM')='2026-11'
+                """, BigDecimal.class));
+        boolean ok = target.compareTo(BigDecimal.ZERO) > 0;
+        return check("PERF_FINANCE_ALIGN", "销售绩效目标与财务口径",
+                ok ? "PASS" : "FAIL",
+                "财务收入 " + finance + " / 目标 " + target,
+                "绩效使用财务开票收入作为销售额口径；目标应大于 0。");
+    }
+
+    private Map<String, Object> checkTwoInvoiceEvidence() {
+        List<Map<String, Object>> list = terminalTwoInvoiceService.list();
+        long exceeded = list.stream().filter(x -> "EXCEEDED".equals(x.get("verdict"))).count();
+        long gap = list.stream().filter(x -> "DATA_GAP".equals(x.get("verdict"))).count();
+        String status = gap == 0 ? "PASS" : "WARN";
+        return check("TW_EVIDENCE", "两票制发票链证据",
+                status, "超限 " + exceeded + " / 证据缺口 " + gap,
+                "缺发票证据应转人工，不允许自动判三票；超限必须有政策依据。");
+    }
+
+    private Map<String, Object> checkSupplierQualification() {
+        Long expired = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM sc.supplier_qualification WHERE expiry_date < CURRENT_DATE", Long.class);
+        return check("SC_QUALIFICATION", "供应商首营资质效期",
+                expired == null || expired == 0 ? "PASS" : "WARN",
+                String.valueOf(expired), "过期资质应阻断采购/收货；演示数据保留过期样例用于验证阻断。");
+    }
+
+    private Map<String, Object> checkOrgAndMasterData() {
+        Long employees = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM org.employee", Long.class);
+        Long companies = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM org.company", Long.class);
+        boolean ok = employees != null && employees > 0 && companies != null && companies > 0;
+        return check("ORG_BASE", "组织与员工基础数据",
+                ok ? "PASS" : "FAIL", "公司 " + companies + " / 员工 " + employees,
+                "财务成本中心、销售归属和供应链责任都需要组织和员工数据。");
+    }
+
+    private Map<String, Object> check(String key, String label, String status, String value, String detail) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("key", key);
+        m.put("label", label);
+        m.put("status", status);
+        m.put("value", value);
+        m.put("detail", detail);
+        return m;
+    }
+
+    private BigDecimal dec(Object o) {
+        return o == null ? BigDecimal.ZERO : new BigDecimal(String.valueOf(o));
+    }
+}

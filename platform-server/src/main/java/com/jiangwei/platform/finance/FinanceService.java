@@ -63,6 +63,13 @@ public class FinanceService {
                 WHERE to_char(period_month, 'YYYY-MM') = ?
                 """, BigDecimal.class, m)));
         result.put("budgetExecution", pct(expenses, dec(result.get("budgetAmount"))));
+        long invoiceTotal = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM public.fin_invoice", Long.class);
+        long batchLinked = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM public.fin_invoice WHERE outbound_delivery_id IS NOT NULL
+                """, Long.class);
+        result.put("batchLinkedCount", batchLinked);
+        result.put("invoiceTotal", invoiceTotal);
+        result.put("batchCoverage", pct(BigDecimal.valueOf(batchLinked), BigDecimal.valueOf(invoiceTotal)));
         result.put("trend", trend());
         result.put("aging", aging());
         result.put("byRegion", byRegion(m));
@@ -147,7 +154,7 @@ public class FinanceService {
         return jdbcTemplate.queryForList("""
                 SELECT i.id, i.invoice_no, i.customer_id, i.drug_id, i.amount, i.tax_amount,
                        i.cost_amount, i.issue_date, i.due_date, i.paid_amount, i.status,
-                       i.region_id, i.rep_id, i.sales_order_id, i.outbound_delivery_id,
+                       i.region_id, i.rep_id, i.sales_order_id, i.outbound_delivery_id, i.cost_basis,
                        c.name AS customer_name, p.name AS product_name,
                        (i.amount - i.paid_amount) AS open_amount
                 FROM public.fin_invoice i
