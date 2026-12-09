@@ -1,6 +1,6 @@
 -- ============================================================
 -- V7 药企综合管理平台：主数据、财务、供应链、管理层、审批
--- 演示企业：华康制药（虚构）
+-- 演示企业：中华人康医药（虚构）
 -- ============================================================
 
 -- ---------- 1. 药品主数据（复用 sales.product，补充药企字段） ----------
@@ -22,7 +22,7 @@ SET name = v.name,
     dosage_form = v.dosage_form,
     specification = v.spec,
     unit = v.unit,
-    manufacturer = '华康制药股份有限公司',
+    manufacturer = '中华人康医药股份有限公司',
     shelf_life_months = v.shelf_life,
     storage_condition = v.storage,
     therapeutic_area = v.area,
@@ -57,9 +57,9 @@ WHERE p.id = v.id;
 -- ---------- 2. 用户：财务 / 供应链 / 管理层 ----------
 INSERT INTO public.sys_user (username, display_name, password_hash, department_id, role, email, pending_promotion, created_at, updated_at)
 VALUES
-    ('finance01', '陈静（财务经理）', '$2a$10$kBlUlV8mmBV3GjH.KNhtteM5Ur5.pn.9iQVbjlURznqCUf1XLVY5q', 'FIN', 'FINANCE', 'finance01@huakang-demo.com', FALSE, now(), now()),
-    ('supply01', '王强（供应链经理）', '$2a$10$kBlUlV8mmBV3GjH.KNhtteM5Ur5.pn.9iQVbjlURznqCUf1XLVY5q', 'SCM', 'SUPPLY_CHAIN', 'supply01@huakang-demo.com', FALSE, now(), now()),
-    ('manager01', '刘建国（总经理）', '$2a$10$kBlUlV8mmBV3GjH.KNhtteM5Ur5.pn.9iQVbjlURznqCUf1XLVY5q', 'EXEC', 'MANAGEMENT', 'manager01@huakang-demo.com', FALSE, now(), now())
+    ('finance01', '陈静（财务经理）', '$2a$10$kBlUlV8mmBV3GjH.KNhtteM5Ur5.pn.9iQVbjlURznqCUf1XLVY5q', 'FIN', 'FINANCE', 'finance01@zhonghuarenkang-demo.com', FALSE, now(), now()),
+    ('supply01', '王强（供应链经理）', '$2a$10$kBlUlV8mmBV3GjH.KNhtteM5Ur5.pn.9iQVbjlURznqCUf1XLVY5q', 'SCM', 'SUPPLY_CHAIN', 'supply01@zhonghuarenkang-demo.com', FALSE, now(), now()),
+    ('manager01', '刘建国（总经理）', '$2a$10$kBlUlV8mmBV3GjH.KNhtteM5Ur5.pn.9iQVbjlURznqCUf1XLVY5q', 'EXEC', 'MANAGEMENT', 'manager01@zhonghuarenkang-demo.com', FALSE, now(), now())
 ON CONFLICT (username) DO NOTHING;
 
 SELECT setval(pg_get_serial_sequence('public.sys_user', 'id'),

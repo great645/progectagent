@@ -27,8 +27,9 @@ export default function ApprovalPage() {
 
   const act = async (id: number, decision: 'APPROVED' | 'REJECTED') => {
     try {
-      await approvalApi.act(id, decision, comment);
-      message.success(decision === 'APPROVED' ? '已审批通过' : '已驳回');
+      const res = await approvalApi.act(id, decision, comment);
+      if (res.data.data?.status === 'PENDING') message.info('当前节点已通过，待下一级审批');
+      else message.success(decision === 'APPROVED' ? '已审批通过' : '已驳回');
       setComment('');
       load();
     } catch {

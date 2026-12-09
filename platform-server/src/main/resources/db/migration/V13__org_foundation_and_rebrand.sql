@@ -4,36 +4,36 @@
 -- ---------- 1. 企业名称与历史数据统一 ----------
 UPDATE sales.product
 SET manufacturer = '中华人康医药'
-WHERE manufacturer LIKE '%华康%';
+WHERE manufacturer LIKE '%中华人康%';
 
 UPDATE public.sys_user
-SET email = replace(email, 'huakang-demo.com', 'zhonghuarenkang-demo.com')
-WHERE email LIKE '%huakang-demo.com';
+SET email = replace(email, 'zhonghuarenkang-demo.com', 'zhonghuarenkang-demo.com')
+WHERE email LIKE '%zhonghuarenkang-demo.com';
 
 UPDATE public.terminal_warning_record
-SET terminal = replace(terminal, '华康医药', '中华人康医药'),
-    terminal_raw = replace(terminal_raw, '华康医药', '中华人康医药'),
-    upstreams = replace(upstreams, '华康医药', '中华人康医药'),
-    trigger = replace(trigger, '华康', '中华人康')
-WHERE terminal LIKE '%华康%' OR terminal_raw LIKE '%华康%'
-   OR upstreams LIKE '%华康%' OR trigger LIKE '%华康%';
+SET terminal = replace(terminal, '中华人康医药', '中华人康医药'),
+    terminal_raw = replace(terminal_raw, '中华人康医药', '中华人康医药'),
+    upstreams = replace(upstreams, '中华人康医药', '中华人康医药'),
+    trigger = replace(trigger, '中华人康', '中华人康')
+WHERE terminal LIKE '%中华人康%' OR terminal_raw LIKE '%中华人康%'
+   OR upstreams LIKE '%中华人康%' OR trigger LIKE '%中华人康%';
 
 UPDATE public.terminal_rank
-SET terminal = replace(terminal, '华康医药', '中华人康医药')
-WHERE terminal LIKE '%华康%';
+SET terminal = replace(terminal, '中华人康医药', '中华人康医药')
+WHERE terminal LIKE '%中华人康%';
 
 UPDATE public.raw_ddi_daily_flow
-SET terminal = replace(terminal, '华康医药', '中华人康医药'),
-    upstreams = replace(upstreams, '华康医药', '中华人康医药')
-WHERE terminal LIKE '%华康%' OR upstreams LIKE '%华康%';
+SET terminal = replace(terminal, '中华人康医药', '中华人康医药'),
+    upstreams = replace(upstreams, '中华人康医药', '中华人康医药')
+WHERE terminal LIKE '%中华人康%' OR upstreams LIKE '%中华人康%';
 
 UPDATE public.raw_ogn_monthly_flow
-SET terminal = replace(terminal, '华康医药', '中华人康医药')
-WHERE terminal LIKE '%华康%';
+SET terminal = replace(terminal, '中华人康医药', '中华人康医药')
+WHERE terminal LIKE '%中华人康%';
 
 UPDATE public.raw_scan_detail
-SET terminal = replace(terminal, '华康医药', '中华人康医药')
-WHERE terminal LIKE '%华康%';
+SET terminal = replace(terminal, '中华人康医药', '中华人康医药')
+WHERE terminal LIKE '%中华人康%';
 
 -- ---------- 2. org schema：组织树 ----------
 CREATE SCHEMA IF NOT EXISTS org;

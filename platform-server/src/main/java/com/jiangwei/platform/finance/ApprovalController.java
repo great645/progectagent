@@ -25,9 +25,10 @@ public class ApprovalController {
     public ApiResponse<Map<String, Object>> action(@PathVariable long id,
                                                    @RequestBody Map<String, String> body) {
         requireApprover();
+        String role = String.valueOf(StpUtil.getSession().get("role"));
         return ApiResponse.ok(service.act(id,
                 body.getOrDefault("decision", "APPROVED"),
-                body.getOrDefault("comment", "")));
+                body.getOrDefault("comment", ""), role));
     }
 
     private void requireApprover() {

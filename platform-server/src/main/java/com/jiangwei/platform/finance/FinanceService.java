@@ -209,8 +209,6 @@ public class FinanceService {
                     "SELECT id FROM fin.payment_plan WHERE plan_no = ?", Long.class, planNo);
         } else {
             planId = ((Number) plans.get(0).get("id")).longValue();
-            jdbcTemplate.update("UPDATE fin.payment_plan SET total_amount = COALESCE(total_amount,0) + ? WHERE id = ?",
-                    row.get("amount"), planId);
         }
         jdbcTemplate.update("""
                 INSERT INTO fin.payment_plan_line (plan_id, payroll_adjustment_id, amount, payee, status)
@@ -220,6 +218,12 @@ public class FinanceService {
                     WHERE l.plan_id = ? AND l.payroll_adjustment_id = ?
                 )
                 """, planId, id, row.get("amount"), row.get("employee_id"), planId, id);
+        // 以明细汇总重算计划金额，避免重复审批导致金额累加
+        jdbcTemplate.update("""
+                UPDATE fin.payment_plan p
+                SET total_amount = (SELECT COALESCE(SUM(l.amount),0) FROM fin.payment_plan_line l WHERE l.plan_id = p.id)
+                WHERE p.id = ?
+                """, planId);
         return jdbcTemplate.queryForMap("""
                 SELECT a.id, a.adjustment_no, a.amount, a.status, p.plan_no
                 FROM fin.payroll_adjustment a

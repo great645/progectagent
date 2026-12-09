@@ -1,8 +1,8 @@
 -- V10 把 V9 的脱敏占位文案替换为业务化假数据，并统一中文显示
 UPDATE public.terminal_warning_record
 SET terminal = CASE terminal
-        WHEN '示例终端 A' THEN '华康医药·华东一区'
-        WHEN '示例终端 B' THEN '华康医药·华南二区'
+        WHEN '示例终端 A' THEN '中华人康医药·华东一区'
+        WHEN '示例终端 B' THEN '中华人康医药·华南二区'
         WHEN '示例终端 C' THEN '仁泽医院'
         WHEN '示例终端 D' THEN '安和堂药房'
         WHEN '示例终端 E' THEN '云川医药'
@@ -11,8 +11,8 @@ SET terminal = CASE terminal
         WHEN '示例终端 H' THEN '远山医药'
         ELSE terminal END,
     terminal_raw = CASE terminal
-        WHEN '示例终端 A' THEN '华康医药·华东一区'
-        WHEN '示例终端 B' THEN '华康医药·华南二区'
+        WHEN '示例终端 A' THEN '中华人康医药·华东一区'
+        WHEN '示例终端 B' THEN '中华人康医药·华南二区'
         WHEN '示例终端 C' THEN '仁泽医院'
         WHEN '示例终端 D' THEN '安和堂药房'
         WHEN '示例终端 E' THEN '云川医药'
@@ -21,15 +21,15 @@ SET terminal = CASE terminal
         WHEN '示例终端 H' THEN '远山医药'
         ELSE terminal_raw END,
     product = replace(product, 'DEMO-', 'HC-'),
-    upstreams = '华康医药商业集团',
+    upstreams = '中华人康医药商业集团',
     scan_type = '销售出库',
-    trigger = replace(trigger, 'DEMO', '华康'),
+    trigger = replace(trigger, 'DEMO', '中华人康'),
     party_id = replace(party_id, 'DEMO-90-', 'HC-90-');
 
 UPDATE public.terminal_rank
 SET terminal = CASE terminal
-        WHEN '示例终端 A' THEN '华康医药·华东一区'
-        WHEN '示例终端 B' THEN '华康医药·华南二区'
+        WHEN '示例终端 A' THEN '中华人康医药·华东一区'
+        WHEN '示例终端 B' THEN '中华人康医药·华南二区'
         WHEN '示例终端 C' THEN '仁泽医院'
         WHEN '示例终端 D' THEN '安和堂药房'
         WHEN '示例终端 E' THEN '云川医药'

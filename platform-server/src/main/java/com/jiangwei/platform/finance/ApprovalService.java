@@ -10,8 +10,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 统一审批 P0：复用 V7 biz_approval，先打通工资调整审批；
- * 后续预算/信用/FEFO 特批继续接同一入口。
+ * 统一审批：复用 V7 biz_approval。
+ * 工资调整走“财务 → 管理层”两级；其他审批按单级处理。
  */
 @Service
 @RequiredArgsConstructor
@@ -24,7 +24,9 @@ public class ApprovalService {
         return jdbcTemplate.queryForList("""
                 SELECT b.id, b.approval_no, b.type, b.title, b.applicant, b.department_code,
                        b.amount, b.status, b.priority, b.submitted_at, b.biz_type, b.biz_id,
-                       b.current_step, b.total_steps
+                       b.current_step, b.total_steps,
+                       (SELECT s.step_role FROM public.biz_approval_step s
+                        WHERE s.approval_id = b.id AND s.step_no = b.current_step LIMIT 1) AS current_step_role
                 FROM public.biz_approval b
                 WHERE b.status = 'PENDING'
                 ORDER BY b.priority DESC, b.submitted_at
@@ -32,26 +34,70 @@ public class ApprovalService {
     }
 
     @Transactional
-    public Map<String, Object> act(long id, String decision, String comment) {
+    public Map<String, Object> act(long id, String decision, String comment, String actorRole) {
         Map<String, Object> row = jdbcTemplate.queryForMap(
                 "SELECT * FROM public.biz_approval WHERE id = ?", id);
-        String status = "REJECTED".equalsIgnoreCase(decision) ? "REJECTED" : "APPROVED";
-        jdbcTemplate.update("""
-                UPDATE public.biz_approval SET status = ? WHERE id = ?
-                """, status, id);
-        jdbcTemplate.update("""
-                UPDATE public.biz_approval_step SET status = ?, comment = ?, decided_at = now()
-                WHERE approval_id = ?
-                """, status, comment, id);
-        Object bizId = row.get("biz_id");
-        if ("APPROVED".equals(status) && "PAYROLL_ADJ".equals(String.valueOf(row.get("biz_type")))
-                && bizId != null) {
-            financeService.approvePayroll(((Number) bizId).longValue());
+        int currentStep = ((Number) row.get("current_step")).intValue();
+        int totalSteps = ((Number) row.get("total_steps")).intValue();
+        List<Map<String, Object>> steps = jdbcTemplate.queryForList("""
+                SELECT * FROM public.biz_approval_step
+                WHERE approval_id = ? AND step_no = ?
+                """, id, currentStep);
+        String stepRole = steps.isEmpty() ? null : String.valueOf(steps.get(0).get("step_role"));
+        if (stepRole != null && !"ADMIN".equals(actorRole) && !stepRole.equals(actorRole)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.FORBIDDEN,
+                    "当前节点需要 " + stepRole + " 角色审批");
         }
+
+        String resultStatus;
+        String nextStepRole = null;
+        if ("REJECTED".equalsIgnoreCase(decision)) {
+            resultStatus = "REJECTED";
+            jdbcTemplate.update("""
+                    UPDATE public.biz_approval SET status = 'REJECTED' WHERE id = ?
+                    """, id);
+            jdbcTemplate.update("""
+                    UPDATE public.biz_approval_step SET status = 'REJECTED', comment = ?, decided_at = now()
+                    WHERE approval_id = ? AND step_no = ?
+                    """, comment, id, currentStep);
+        } else if (currentStep < totalSteps) {
+            // 当前节点通过，但还有下一级
+            resultStatus = "PENDING";
+            jdbcTemplate.update("""
+                    UPDATE public.biz_approval_step SET status = 'APPROVED', comment = ?, decided_at = now()
+                    WHERE approval_id = ? AND step_no = ?
+                    """, comment, id, currentStep);
+            jdbcTemplate.update("""
+                    UPDATE public.biz_approval SET current_step = current_step + 1 WHERE id = ?
+                    """, id);
+            List<Map<String, Object>> next = jdbcTemplate.queryForList("""
+                    SELECT step_role FROM public.biz_approval_step
+                    WHERE approval_id = ? AND step_no = ?
+                    """, id, currentStep + 1);
+            nextStepRole = next.isEmpty() ? null : String.valueOf(next.get(0).get("step_role"));
+        } else {
+            resultStatus = "APPROVED";
+            jdbcTemplate.update("""
+                    UPDATE public.biz_approval SET status = 'APPROVED' WHERE id = ?
+                    """, id);
+            jdbcTemplate.update("""
+                    UPDATE public.biz_approval_step SET status = 'APPROVED', comment = ?, decided_at = now()
+                    WHERE approval_id = ? AND step_no = ?
+                    """, comment, id, currentStep);
+            Object bizId = row.get("biz_id");
+            if ("PAYROLL_ADJ".equals(String.valueOf(row.get("biz_type"))) && bizId != null) {
+                financeService.approvePayroll(((Number) bizId).longValue());
+            }
+        }
+
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
         result.put("approvalNo", row.get("approval_no"));
-        result.put("status", status);
+        result.put("status", resultStatus);
+        result.put("currentStep", resultStatus.equals("PENDING") ? currentStep + 1 : currentStep);
+        result.put("totalSteps", totalSteps);
+        result.put("nextStepRole", nextStepRole);
         return result;
     }
 }
