@@ -54,6 +54,12 @@ public class UnifiedChatController {
             "手册", "制度", "政策", "流程", "规定", "文档", "知识库", "条款",
             "售后", "参数", "说明书", "资料", "依据", "怎么规定", "如何规定");
 
+    /** 经营数据意图：财务/供应链/绩效/组织问题走统一数据 Agent。 */
+    private static final Set<String> BUSINESS_KEYWORDS = Set.of(
+            "财务", "营收", "收入", "成本", "利润", "毛利", "费用", "预算", "应收", "应付", "回款", "逾期",
+            "绩效", "奖金", "工资", "评级", "目标达成", "供应链", "库存", "批次", "效期", "采购", "供应商",
+            "组织", "员工", "岗位", "职称", "两票制", "预警", "终端");
+
     private final ConversationService conversationService;
     private final DocChatService docChatService;
     private final SalesAgentService salesAgentService;
@@ -181,13 +187,16 @@ public class UnifiedChatController {
 
     /**
      * 不传 mode 时自动路由：
-     * - 明确销售意图 -> DATA（仅销售角色/ADMIN）
-     * - 其余 -> DOC
+     * - 财务/供应链/绩效/组织/终端等经营意图 -> DATA（业务角色）
+     * - 明确销售意图 -> DATA（销售角色/ADMIN）
+     * - 制度/手册类 -> DOC
      */
     private String resolveMode(String requested, String role, String question) {
         String normalized = requested == null ? "" : requested.trim().toUpperCase(Locale.ROOT);
         boolean salesRole = role.startsWith("SALES_");
         boolean admin = "ADMIN".equals(role);
+        boolean businessRole = salesRole || admin || "FINANCE".equals(role)
+                || "SUPPLY_CHAIN".equals(role) || "MANAGEMENT".equals(role);
         boolean canSales = salesRole || admin;
 
         if (!normalized.isEmpty() && !"AUTO".equals(normalized)) {
@@ -195,14 +204,21 @@ public class UnifiedChatController {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mode 必须是 DOC / DATA / AUTO");
             }
             if ("DATA".equals(normalized)) {
-                if (canSales) return "DATA";
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权使用销售数据问数");
+                if (businessRole) return "DATA";
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权使用经营数据问数");
             }
             return "DOC";
         }
 
         boolean salesIntent = SALES_KEYWORDS.stream().anyMatch(question::contains);
+        boolean businessIntent = BUSINESS_KEYWORDS.stream().anyMatch(question::contains);
+        boolean docIntent = DOC_KEYWORDS.stream().anyMatch(question::contains);
+
+        if (businessIntent && businessRole) return "DATA";
         if (salesIntent && canSales) return "DATA";
+        if (docIntent) return "DOC";
+        // 业务角色默认进入经营数据 Agent；知识库成员保持文档问答
+        if (businessRole) return "DATA";
         return "DOC";
     }
 

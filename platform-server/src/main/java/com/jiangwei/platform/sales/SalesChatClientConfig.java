@@ -37,9 +37,10 @@ public class SalesChatClientConfig {
                                      @Qualifier("salesChatMemory") ChatMemory chatMemory,
                                      SalesInsightTool insightTool,
                                      KnowledgeSearchTool knowledgeSearchTool,
-                                     TerminalReportTool terminalReportTool) {
+                                     TerminalReportTool terminalReportTool,
+                                     BusinessInsightTool businessInsightTool) {
         List<ToolCallback> callbacks = Arrays.stream(ToolCallbacks.from(
-                        insightTool, knowledgeSearchTool, terminalReportTool))
+                        insightTool, knowledgeSearchTool, terminalReportTool, businessInsightTool))
                 .<ToolCallback>map(SalesToolCallback::new)
                 .toList();
         return ChatClient.builder(chatModel)

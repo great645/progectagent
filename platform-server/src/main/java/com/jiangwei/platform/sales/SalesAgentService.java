@@ -50,6 +50,10 @@ public class SalesAgentService {
             8. queryTerminalRanking：终端机构 YTD 排名
             9. querySkuRanking：SKU Top200 YTD 排名
             10. diagnoseTerminalWarning：单条终端预警诊断（证据/风险/建议）
+            11. queryFinanceSummary：财务营收/成本/毛利/费用/净利/应收/预算（财务/管理层/管理员）
+            12. querySalesPerformance：ToB 销售目标/达成/回款/毛利/评分/奖金（销售/管理层/管理员）
+            13. querySupplyChainSummary：库存/近效期/低库存/采购/资质/补货/召回（供应链/管理层/管理员）
+            14. queryOrganizationSummary：公司/大区/部门/岗位/职称/员工（按角色）
 
             【工作方式】
             - 先判断问题类型：经营指标/排名/趋势 → 销售工具；制度、手册、产品参数 → 知识库工具；

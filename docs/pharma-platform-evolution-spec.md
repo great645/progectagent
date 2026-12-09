@@ -128,9 +128,9 @@ flowchart TD
 2. V13-b：建 `org.*`、`tw.two_invoice_policy`、`tw.invoice_chain`、`audit.operation_log`、`public.biz_approval_step` 等新表；`org.employee.department_id` 引用 `public.md_department.id`。
 3. V13-c：同步更新 `RawTableService.TABLES`：保留 `public.md_customer` 等 12 张白名单，新增 `org.company/org.region/org.position/org.title/org.employee`、`tw.two_invoice_policy` 等；主数据浏览器仍可读旧表。
 4. V14：终端两票制核验与复核（`tw.disposal_ticket`、复核字段、终端档案和发票链演示数据）；V15–V17 做品牌清理和发票链修正，保证演示结论可解释。
-5. V18：供应链批次/出库/GRN/召回表；`sc.inventory_batch` 引用 `sc_inventory.id`，`sc.outbound_delivery_batch` 引用 `inventory_batch.id`。
-6. V19：财务/绩效表；`fin_invoice.sales_order_id` 和 `outbound_delivery_id` 通过外键或显式校验建立关联；奖金追回台账引用 `fin.payroll_adjustment.id`。
-7. V20：仅当所有代码已切换到新查询后，才评估把表 `SET SCHEMA`；若执行，必须先建 `public` 兼容视图并跑全量回归。毕业设计阶段**默认不做 schema 迁移**。
+5. V18：供应链核心（批次/出库/GRN/召回/供应商绩效）；V19 补货建议与低库存阈值演示。
+6. V20：财务/绩效表；V21 财务/绩效演示数据；V22 绩效目标差异化；V23 工资调整与奖金对齐。`fin_invoice.sales_order_id` 和 `outbound_delivery_id` 通过外键或显式校验建立关联；奖金追回台账引用 `fin.payroll_adjustment.id`。
+7. V24：仅当所有代码已切换到新查询后，才评估把表 `SET SCHEMA`；若执行，必须先建 `public` 兼容视图并跑全量回归。毕业设计阶段**默认不做 schema 迁移**。
 
 **禁止事项**：不得直接 DROP V7 表；不得在同一版本中既保留 `public.fin_invoice` 又新建 `fin.ar_invoice` 双写；不得让 `RawTableService` 的白名单引用不存在的 schema/table；不得在未迁移数据前给 `md_customer` 改名。
 
