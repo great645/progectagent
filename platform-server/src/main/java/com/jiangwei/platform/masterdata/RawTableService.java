@@ -109,6 +109,13 @@ public class RawTableService {
         add("raw_ddi", "public", "raw_ddi_daily_flow", "日流向", "日流向");
         add("raw_ogn", "public", "raw_ogn_monthly_flow", "历史月度流向", "历史月度流向");
         add("raw_scan", "public", "raw_scan_detail", "扫码明细", "扫码明细");
+        add("org_company", "org", "company", "公司", "公司");
+        add("org_region", "org", "region", "大区", "大区");
+        add("org_position", "org", "position", "岗位", "岗位");
+        add("org_title", "org", "title", "职称", "职称");
+        add("org_employee", "org", "employee", "员工", "员工");
+        add("two_invoice_policy", "tw", "two_invoice_policy", "两票制政策", "两票制政策");
+        add("invoice_chain", "tw", "invoice_chain", "发票链证据", "发票链证据");
     }
 
     private static void add(String key, String schema, String table, String label, String displayName) {

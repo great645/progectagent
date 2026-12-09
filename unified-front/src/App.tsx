@@ -11,6 +11,7 @@ import KbDocumentsPage from '@/pages/KbDocuments';
 import EvalPage from '@/pages/Evaluation';
 import DashboardPage from '@/pages/Dashboard';
 import MasterDataPage from '@/pages/MasterData';
+import OrgPage from '@/pages/OrgPage';
 import TerminalWarningPage from '@/pages/TerminalWarningPage';
 import TerminalRankingPage from '@/pages/TerminalRankingPage';
 import TerminalSkuPage from '@/pages/TerminalSkuPage';
@@ -124,6 +125,7 @@ export default function App() {
           }
         />
         <Route path="master-data" element={<PrivateRoute><MasterDataPage /></PrivateRoute>} />
+        <Route path="org" element={<PrivateRoute><OrgPage /></PrivateRoute>} />
         <Route path="terminal-warning" element={<PrivateRoute><TerminalWarningPage /></PrivateRoute>} />
         <Route path="terminal-ranking" element={<PrivateRoute><TerminalRankingPage /></PrivateRoute>} />
         <Route path="terminal-sku" element={<PrivateRoute><TerminalSkuPage /></PrivateRoute>} />

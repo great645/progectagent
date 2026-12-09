@@ -106,8 +106,8 @@ public class TerminalWarningDiagnosisService {
         }
         return "截至2026年11月9日，" + row.get("terminal") + "的" + row.get("product")
                 + "累计进货数量" + fmtInt(row.get("cur_qty")) + "盒，"
-                + ratioText("较2025年华康月均进货数量", row.get("r25")) + "，"
-                + ratioText("较2026年华康月均进货数量", row.get("r26"))
+                + ratioText("较2025年中华人康月均进货数量", row.get("r25")) + "，"
+                + ratioText("较2026年中华人康月均进货数量", row.get("r26"))
                 + highPoint + "。"
                 + "扫码数据采用" + scanType + "类订单进行匹配，"
                 + scanRatioText(row.get("rs")) + "。"
@@ -130,7 +130,7 @@ public class TerminalWarningDiagnosisService {
 
     private String generateDescription(Map<String, Object> row, String fixedTemplate) {
         String prompt = """
-                你是华康医药的终端异常预警分析 Agent。请把“固定规则说明”作为预警说明的开头事实，
+                你是中华人康医药的终端异常预警分析 Agent。请把“固定规则说明”作为预警说明的开头事实，
                 再基于下面的预警字段补充你的判断和决策，最终合并成**一段连续的预警说明**。
                 要求：
                 1. 不要输出 Markdown 标题，不要分“固定模板/AI 分析”两块，直接写成一段完整说明；

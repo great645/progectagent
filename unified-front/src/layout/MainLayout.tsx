@@ -16,6 +16,7 @@ import {
   AlertOutlined,
   FundOutlined,
   MailOutlined,
+  TeamOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api';
@@ -29,6 +30,7 @@ const ROUTE_TAGS: Record<string, string> = {
   '/terminal-sku': 'SKU 排名',
   '/terminal-email': '邮件预览',
   '/master-data': '主数据',
+  '/org': '组织管理',
   '/chat': '智能体',
   '/kb': '知识库',
   '/eval': '效果评估',
@@ -64,6 +66,7 @@ export default function MainLayout() {
     { key: '/terminal-email', icon: <MailOutlined />, label: '邮件预览' },
     { type: 'group' as const, label: '数据资产', key: 'group-md' },
     { key: '/master-data', icon: <ApartmentOutlined />, label: '主数据管理中心' },
+    { key: '/org', icon: <TeamOutlined />, label: '组织与员工' },
     { type: 'group' as const, label: '智能助手', key: 'group-chat' },
     { key: '/chat', icon: <MessageOutlined />, label: '智能对话' },
     ...(canKnowledge

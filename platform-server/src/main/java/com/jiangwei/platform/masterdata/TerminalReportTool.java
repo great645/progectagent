@@ -23,7 +23,7 @@ public class TerminalReportTool {
             输出现象、证据、风险和处置建议。适用于“这条预警为什么触发/怎么处理”等问题。
             """)
     public String diagnoseTerminalWarning(
-            @ToolParam(description = "终端客户名称，如 华康医药·华东一区") String terminal) {
+            @ToolParam(description = "终端客户名称，如 中华人康医药·华东一区") String terminal) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT * FROM public.terminal_warning_record
                 WHERE terminal = ? ORDER BY batch_ym DESC LIMIT 1
