@@ -51,7 +51,126 @@ public class SupplyChainService {
         result.put("replenishment", replenishment());
         result.put("recalls", recalls());
         result.put("supplierEvals", supplierEvals());
+        result.put("materials", materials());
+        result.put("inboundReceipts", inboundReceipts());
+        result.put("productionOrders", productionOrders());
+        result.put("productionReports", productionReports());
+        result.put("qualityInspections", qualityInspections());
+        result.put("inventoryAlerts", inventoryAlerts());
+        result.put("counts", Map.of(
+                "materials", materials().size(),
+                "receipts", inboundReceipts().size(),
+                "productionOrders", productionOrders().size(),
+                "reports", productionReports().size(),
+                "openAlerts", inventoryAlerts().stream().filter(x -> "OPEN".equals(x.get("status"))).count(),
+                "traceBatches", jdbcTemplate.queryForObject(
+                        "SELECT COUNT(DISTINCT batch_no) FROM sc.quality_trace", Long.class)
+        ));
         return result;
+    }
+
+    public List<Map<String, Object>> materials() {
+        return jdbcTemplate.queryForList("""
+                SELECT m.*, COALESCE(SUM(l.quantity), 0) AS inbound_qty,
+                       COUNT(DISTINCT l.batch_no) AS batch_count
+                FROM sc.material m
+                LEFT JOIN sc.inbound_receipt_line l ON l.material_id = m.id
+                GROUP BY m.id ORDER BY m.code
+                """);
+    }
+
+    public List<Map<String, Object>> inboundReceipts() {
+        return jdbcTemplate.queryForList("""
+                SELECT r.id, r.receipt_no, r.receipt_date, r.status, r.quality_status,
+                       s.name AS supplier_name, w.name AS warehouse_name,
+                       COUNT(l.id) AS line_count, COALESCE(SUM(l.quantity), 0) AS total_qty
+                FROM sc.inbound_receipt r
+                LEFT JOIN public.md_supplier s ON s.id = r.supplier_id
+                LEFT JOIN public.md_warehouse w ON w.id = r.warehouse_id
+                LEFT JOIN sc.inbound_receipt_line l ON l.receipt_id = r.id
+                GROUP BY r.id, s.name, w.name
+                ORDER BY r.receipt_date DESC
+                """);
+    }
+
+    public List<Map<String, Object>> productionOrders() {
+        return jdbcTemplate.queryForList("""
+                SELECT o.id, o.order_no, o.product_id, o.planned_qty, o.reported_qty, o.workshop,
+                       o.status, o.planned_date, o.completed_date, p.name AS product_name,
+                       CASE WHEN o.planned_qty > 0 THEN ROUND(o.reported_qty * 100.0 / o.planned_qty, 2) ELSE 0 END AS progress
+                FROM sc.production_order o LEFT JOIN sales.product p ON p.id = o.product_id
+                ORDER BY o.planned_date DESC
+                """);
+    }
+
+    public List<Map<String, Object>> productionReports() {
+        return jdbcTemplate.queryForList("""
+                SELECT r.id, r.order_no, r.product_id, r.batch_no, r.report_qty, r.material_batch_no,
+                       r.operator, r.report_date, r.quality_status, p.name AS product_name
+                FROM sc.production_report r LEFT JOIN sales.product p ON p.id = r.product_id
+                ORDER BY r.report_date DESC
+                """);
+    }
+
+    public List<Map<String, Object>> qualityInspections() {
+        return jdbcTemplate.queryForList("""
+                SELECT q.id, q.inspection_no, q.batch_no, q.product_id, q.inspection_type, q.result,
+                       q.inspected_by, q.inspected_at, q.note, p.name AS product_name
+                FROM sc.quality_inspection q LEFT JOIN sales.product p ON p.id = q.product_id
+                ORDER BY q.inspected_at DESC
+                """);
+    }
+
+    public List<Map<String, Object>> inventoryAlerts() {
+        return jdbcTemplate.queryForList("""
+                SELECT a.id, a.alert_no, a.alert_type, a.batch_no, a.product_id, a.material_id,
+                       a.severity, a.status, a.message, a.created_at,
+                       p.name AS product_name, m.name AS material_name
+                FROM sc.inventory_alert a
+                LEFT JOIN sales.product p ON p.id = a.product_id
+                LEFT JOIN sc.material m ON m.id = a.material_id
+                ORDER BY CASE a.severity WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END, a.id
+                """);
+    }
+
+    public Map<String, Object> trace(String batchNo) {
+        List<Map<String, Object>> traceRows = jdbcTemplate.queryForList("""
+                SELECT t.*, d.delivery_no, d.delivery_date, so.order_no AS sales_order_no
+                FROM sc.quality_trace t
+                LEFT JOIN sc.outbound_delivery d ON d.id = t.outbound_delivery_id
+                LEFT JOIN sales.sales_order so ON so.id = d.sales_order_id
+                WHERE t.batch_no = ?
+                ORDER BY t.id
+                """, batchNo);
+        List<Map<String, Object>> productions = jdbcTemplate.queryForList("""
+                SELECT r.*, p.name AS product_name FROM sc.production_report r
+                LEFT JOIN sales.product p ON p.id = r.product_id
+                WHERE r.batch_no = ?
+                """, batchNo);
+        List<Map<String, Object>> inspections = jdbcTemplate.queryForList("""
+                SELECT * FROM sc.quality_inspection WHERE batch_no = ? ORDER BY id
+                """, batchNo);
+        List<Map<String, Object>> outbounds = jdbcTemplate.queryForList("""
+                SELECT b.batch_no, b.quantity, b.unit_cost, b.expiry_date,
+                       d.delivery_no, d.delivery_date, so.order_no AS sales_order_no
+                FROM sc.outbound_delivery_batch b
+                JOIN sc.outbound_delivery d ON d.id = b.delivery_id
+                LEFT JOIN sales.sales_order so ON so.id = d.sales_order_id
+                WHERE b.batch_no = ?
+                """, batchNo);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("batchNo", batchNo);
+        result.put("trace", traceRows);
+        result.put("productionReports", productions);
+        result.put("inspections", inspections);
+        result.put("outbounds", outbounds);
+        result.put("found", !traceRows.isEmpty() || !productions.isEmpty() || !outbounds.isEmpty());
+        return result;
+    }
+
+    public Map<String, Object> acknowledgeAlert(long id) {
+        jdbcTemplate.update("UPDATE sc.inventory_alert SET status = 'CLOSED' WHERE id = ?", id);
+        return Map.of("id", id, "status", "CLOSED");
     }
 
     public List<Map<String, Object>> inventory(boolean expiringOnly) {

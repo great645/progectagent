@@ -58,6 +58,54 @@ public class SupplyChainController {
         return ApiResponse.ok(service.supplierEvals());
     }
 
+    @GetMapping("/materials")
+    public ApiResponse<List<Map<String, Object>>> materials() {
+        requireSupplyRead();
+        return ApiResponse.ok(service.materials());
+    }
+
+    @GetMapping("/inbound-receipts")
+    public ApiResponse<List<Map<String, Object>>> inboundReceipts() {
+        requireSupplyRead();
+        return ApiResponse.ok(service.inboundReceipts());
+    }
+
+    @GetMapping("/production-orders")
+    public ApiResponse<List<Map<String, Object>>> productionOrders() {
+        requireSupplyRead();
+        return ApiResponse.ok(service.productionOrders());
+    }
+
+    @GetMapping("/production-reports")
+    public ApiResponse<List<Map<String, Object>>> productionReports() {
+        requireSupplyRead();
+        return ApiResponse.ok(service.productionReports());
+    }
+
+    @GetMapping("/quality-inspections")
+    public ApiResponse<List<Map<String, Object>>> qualityInspections() {
+        requireSupplyRead();
+        return ApiResponse.ok(service.qualityInspections());
+    }
+
+    @GetMapping("/inventory-alerts")
+    public ApiResponse<List<Map<String, Object>>> inventoryAlerts() {
+        requireSupplyRead();
+        return ApiResponse.ok(service.inventoryAlerts());
+    }
+
+    @GetMapping("/trace/{batchNo}")
+    public ApiResponse<Map<String, Object>> trace(@PathVariable String batchNo) {
+        requireSupplyRead();
+        return ApiResponse.ok(service.trace(batchNo));
+    }
+
+    @PostMapping("/inventory-alerts/{id}/ack")
+    public ApiResponse<Map<String, Object>> acknowledgeAlert(@PathVariable long id) {
+        requireSupplyRead();
+        return ApiResponse.ok(service.acknowledgeAlert(id));
+    }
+
     @PostMapping("/fefo/allocate/{orderId}")
     public ApiResponse<Map<String, Object>> allocate(@PathVariable long orderId) {
         String role = String.valueOf(StpUtil.getSession().get("role"));
