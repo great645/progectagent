@@ -6,6 +6,7 @@ import {
 } from '@ant-design/icons';
 import { statsApi } from '@/api';
 import type { TokenStats } from '@/types';
+import { PageHeader } from '@/components/enterprise/EnterpriseUI';
 
 export default function DashboardPage() {
   const [stats, setStats] = useState<TokenStats | null>(null);
@@ -76,20 +77,11 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold gradient-text">监控面板</h1>
-          <p className="text-gray-500 text-sm mt-1">Token 用量与成本监控</p>
-        </div>
-        <Button
-          icon={<ReloadOutlined />}
-          onClick={fetchStats}
-          loading={loading}
-          className="!border-gray-200"
-        >
-          刷新
-        </Button>
-      </div>
+      <PageHeader
+        title="监控面板"
+        subtitle="Token 用量与成本监控"
+        extra={<Button icon={<ReloadOutlined />} onClick={fetchStats} loading={loading}>刷新</Button>}
+      />
 
       {loading && !stats ? (
         <div className="flex items-center justify-center h-64">

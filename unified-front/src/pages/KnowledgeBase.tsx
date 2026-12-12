@@ -10,6 +10,7 @@ import {
 import dayjs from 'dayjs';
 import { kbApi } from '@/api';
 import type { KnowledgeBase, KnowledgeBaseCreateRequest } from '@/types';
+import { PageHeader } from '@/components/enterprise/EnterpriseUI';
 
 const DEPT_OPTIONS = [
   { label: 'HR 部门', value: 'HR' },
@@ -153,20 +154,11 @@ export default function KnowledgeBasePage() {
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold gradient-text">知识库管理</h1>
-          <p className="text-gray-500 text-sm mt-1">创建和管理您的企业知识库</p>
-        </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={() => setCreateModalOpen(true)}
-          className="!bg-gradient-to-r !from-primary-600 !to-primary-500 !border-none h-10 px-6"
-        >
-          新建知识库
-        </Button>
-      </div>
+      <PageHeader
+        title="知识库管理"
+        subtitle="创建和管理您的企业知识库"
+        extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>新建知识库</Button>}
+      />
 
       {/* Stats cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

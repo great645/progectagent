@@ -118,7 +118,7 @@ export default function OrgPage() {
               dataSource={data?.employees || []}
               pagination={{ pageSize: 8, showSizeChanger: false }}
               columns={[
-                { title: '工号', dataIndex: 'employee_no', width: 100 },
+                { title: '工号', dataIndex: 'employee_no', width: 120 },
                 { title: '姓名', dataIndex: 'name', width: 90 },
                 { title: '公司', dataIndex: 'company_name', ellipsis: true },
                 { title: '大区', dataIndex: 'region_name', width: 100 },

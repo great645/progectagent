@@ -13,6 +13,7 @@ import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
 import { kbApi } from '@/api';
 import type { KbDocument } from '@/types';
+import { PageHeader } from '@/components/enterprise/EnterpriseUI';
 
 const FILE_ICONS: Record<string, React.ReactNode> = {
   PDF: <FilePdfOutlined className="text-red-400" />,
@@ -242,32 +243,18 @@ export default function KbDocumentsPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <Button
-            icon={<ArrowLeftOutlined />}
-            onClick={() => navigate('/kb')}
-            className="!border-gray-200"
-          >
-            返回
-          </Button>
-          <div>
-            <h1 className="text-2xl font-bold gradient-text">文档管理</h1>
-            <p className="text-gray-500 text-sm mt-0.5">知识库 #{kbId}</p>
+      <PageHeader
+        title="文档管理"
+        subtitle={`知识库 #${kbId}`}
+        extra={
+          <div className="flex items-center gap-2">
+            <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/kb')}>返回</Button>
+            <Upload {...uploadProps}>
+              <Button type="primary" icon={<UploadOutlined />} loading={uploading}>上传文档</Button>
+            </Upload>
           </div>
-        </div>
-
-        <Upload {...uploadProps}>
-          <Button
-            type="primary"
-            icon={<UploadOutlined />}
-            loading={uploading}
-            className="!bg-gradient-to-r !from-primary-600 !to-primary-500 !border-none h-10 px-6"
-          >
-            上传文档
-          </Button>
-        </Upload>
-      </div>
+        }
+      />
 
       {/* Stats */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">

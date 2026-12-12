@@ -8,6 +8,7 @@ import { consumeSse } from '@/api/sse';
 import EChartsRenderer from '@/components/EChartsRenderer';
 import { enterpriseApi } from '@/api/enterpriseApi';
 import type { KnowledgeBase } from '@/types';
+import { PageHeader } from '@/components/enterprise/EnterpriseUI';
 
 type Mode = 'DOC' | 'DATA';
 
@@ -319,7 +320,12 @@ export default function UnifiedChatPage() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-64px)] bg-gray-50">
+    <>
+      <PageHeader
+        title="智能经营助手"
+        subtitle="文档问答 + 经营数据问答，按角色自动路由并保留来源"
+      />
+      <div className="flex h-[calc(100vh-278px)] min-h-[560px] bg-gray-50">
       <aside className="w-72 shrink-0 border-r border-gray-200 bg-white flex flex-col">
         <div className="p-3 border-b border-gray-100">
           <Button type="primary" block icon={<PlusOutlined />} onClick={newConversation} disabled={streaming}>
@@ -481,6 +487,7 @@ export default function UnifiedChatPage() {
           </div>
         </div>
       </section>
-    </div>
+      </div>
+    </>
   );
 }

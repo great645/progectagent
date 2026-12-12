@@ -12,6 +12,7 @@ import {
 import dayjs from 'dayjs';
 import { kbApi, evalApi } from '@/api';
 import type { KnowledgeBase, EvalReport, EvalDataset, ChunkSummary } from '@/types';
+import { PageHeader } from '@/components/enterprise/EnterpriseUI';
 
 export default function EvalPage() {
   const [kbList, setKbList] = useState<KnowledgeBase[]>([]);
@@ -503,12 +504,10 @@ export default function EvalPage() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div>
-        <h1 className="text-2xl font-bold gradient-text">RAG 效果评估</h1>
-        <p className="text-gray-500 text-sm mt-1">
-          管理评估数据集、运行评估流水线、对比不同版本的检索和生成质量
-        </p>
-      </div>
+      <PageHeader
+        title="RAG 效果评估"
+        subtitle="管理评估数据集、运行评估流水线、对比不同版本的检索和生成质量"
+      />
 
       <Tabs items={tabItems} />
 

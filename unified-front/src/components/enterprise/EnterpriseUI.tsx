@@ -15,6 +15,10 @@ export function percent(value: unknown): string {
   return `${n.toFixed(2)}%`;
 }
 
+/**
+ * 统一业务页头：参考终端日报/预警报告的深蓝报告头。
+ * 左侧标题、右侧操作，底部放口径/系统标识。
+ */
 export function PageHeader({
   title,
   subtitle,
@@ -25,16 +29,31 @@ export function PageHeader({
   extra?: ReactNode;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 mb-5">
-      <div>
-        <div className="text-2xl font-semibold text-slate-800">{title}</div>
-        {subtitle && <div className="text-sm text-slate-400 mt-1">{subtitle}</div>}
+    <section className="report-hero">
+      <div className="report-hero-glow" />
+      <div className="report-hero-top">
+        <span className="report-hero-eyebrow">中华人康医药 · 经营管控平台</span>
+        <span className="report-hero-code">PLATFORM / BUSINESS CONTROL</span>
       </div>
-      {extra}
-    </div>
+      <div className="report-hero-main">
+        <div className="min-w-0">
+          <h1 className="report-hero-title">{title}</h1>
+          {subtitle && <p className="report-hero-subtitle">{subtitle}</p>}
+        </div>
+        {extra && <div className="report-hero-extra">{extra}</div>}
+      </div>
+      <div className="report-hero-meta">
+        <span>企业：中华人康医药（化名）</span>
+        <span>口径：业务 / 财务 / 供应链</span>
+        <span>模块：经营管控 P0</span>
+      </div>
+    </section>
   );
 }
 
+/**
+ * 指标卡：参考报告中的统计条，白底 + 顶部色带，避免大面积渐变。
+ */
 export function MetricCard({
   label,
   value,
@@ -46,18 +65,11 @@ export function MetricCard({
   hint?: ReactNode;
   tone?: 'blue' | 'green' | 'amber' | 'red' | 'violet';
 }) {
-  const colors: Record<string, string> = {
-    blue: 'from-blue-50 to-indigo-50 border-indigo-100 text-indigo-700',
-    green: 'from-emerald-50 to-teal-50 border-emerald-100 text-emerald-700',
-    amber: 'from-amber-50 to-orange-50 border-amber-100 text-amber-700',
-    red: 'from-rose-50 to-red-50 border-rose-100 text-rose-700',
-    violet: 'from-violet-50 to-fuchsia-50 border-violet-100 text-violet-700',
-  };
   return (
-    <div className={`rounded-2xl border bg-gradient-to-br p-4 ${colors[tone]}`}>
-      <div className="text-xs text-slate-500">{label}</div>
-      <div className="text-2xl font-bold mt-2 text-slate-800">{value}</div>
-      {hint && <div className="text-[11px] text-slate-400 mt-1">{hint}</div>}
+    <div className={`report-kpi report-kpi-${tone}`}>
+      <div className="report-kpi-label">{label}</div>
+      <div className="report-kpi-value">{value}</div>
+      {hint && <div className="report-kpi-hint">{hint}</div>}
     </div>
   );
 }
@@ -75,10 +87,10 @@ export function Panel({
 }) {
   return (
     <Card
-      className={`!rounded-2xl !border-slate-200 ${className}`}
-      title={<span className="text-sm font-semibold text-slate-700">{title}</span>}
+      className={`report-section ${className}`}
+      title={<span>{title}</span>}
       extra={extra}
-      styles={{ body: { padding: 16 } }}
+      styles={{ body: { padding: 14 } }}
     >
       {children}
     </Card>

@@ -227,7 +227,7 @@ export default function MainLayout() {
           </Dropdown>
         </Header>
 
-        <Content className="overflow-auto p-6" style={{ background: '#f8fafc' }}>
+        <Content className="report-page overflow-auto p-5" style={{ background: '#f3f6fb' }}>
           <ErrorBoundary>
             <Outlet />
           </ErrorBoundary>
