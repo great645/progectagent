@@ -19,6 +19,11 @@ import TerminalEmailPage from '@/pages/TerminalEmailPage';
 import TerminalReviewPage from '@/pages/TerminalReviewPage';
 import SupplyChainPage from '@/pages/SupplyChainPage';
 import FinancePage from '@/pages/FinancePage';
+import FinancePayrollAdjustmentPage from '@/pages/FinancePayrollAdjustmentPage';
+import PayrollPaymentPage from '@/pages/PayrollPaymentPage';
+import BonusPage from '@/pages/BonusPage';
+import BudgetPage from '@/pages/BudgetPage';
+import IncomeStatementPage from '@/pages/IncomeStatementPage';
 import SalesPerformancePage from '@/pages/SalesPerformancePage';
 import AcceptancePage from '@/pages/AcceptancePage';
 import ApprovalPage from '@/pages/ApprovalPage';
@@ -140,6 +145,11 @@ export default function App() {
         <Route path="terminal-review" element={<PrivateRoute><TerminalReviewPage /></PrivateRoute>} />
         <Route path="supply-chain" element={<PrivateRoute><SupplyChainPage /></PrivateRoute>} />
         <Route path="finance" element={<PrivateRoute><FinancePage /></PrivateRoute>} />
+        <Route path="finance/payroll-adjustments" element={<PrivateRoute><FinancePayrollAdjustmentPage /></PrivateRoute>} />
+        <Route path="finance/payroll-payments" element={<PrivateRoute><PayrollPaymentPage /></PrivateRoute>} />
+        <Route path="finance/bonus" element={<PrivateRoute><BonusPage /></PrivateRoute>} />
+        <Route path="finance/budget" element={<PrivateRoute><BudgetPage /></PrivateRoute>} />
+        <Route path="finance/income-statement" element={<PrivateRoute><IncomeStatementPage /></PrivateRoute>} />
         <Route path="sales-performance" element={<PrivateRoute><SalesPerformancePage /></PrivateRoute>} />
         <Route path="acceptance" element={<PrivateRoute><AcceptancePage /></PrivateRoute>} />
         <Route path="approvals" element={<PrivateRoute><ApprovalPage /></PrivateRoute>} />

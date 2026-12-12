@@ -20,6 +20,10 @@ import {
   ClusterOutlined,
   DollarOutlined,
   AuditOutlined,
+  WalletOutlined,
+  CalculatorOutlined,
+  LineChartOutlined,
+  AccountBookOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api';
@@ -37,6 +41,11 @@ const ROUTE_TAGS: Record<string, string> = {
   '/org': '组织管理',
   '/supply-chain': '供应链',
   '/finance': '财务中心',
+  '/finance/payroll-adjustments': '工资调整',
+  '/finance/payroll-payments': '工资支付',
+  '/finance/bonus': '绩效奖金',
+  '/finance/budget': '费用与预算',
+  '/finance/income-statement': '收支总表',
   '/sales-performance': '销售绩效',
   '/acceptance': '全局验收',
   '/approvals': '统一审批',
@@ -58,9 +67,10 @@ export default function MainLayout() {
   const canGovernance = role === 'ADMIN' || role === 'MANAGEMENT';
   const canSupply = role === 'SUPPLY_CHAIN' || role === 'MANAGEMENT' || role === 'ADMIN';
   const canFinance = role === 'FINANCE' || role === 'MANAGEMENT' || role === 'ADMIN';
+  const canBonus = canFinance || role === 'SALES_MANAGER';
   const canSalesPerf = isSalesUser || role === 'MANAGEMENT' || role === 'ADMIN';
   const canApprovals = canGovernance || role === 'FINANCE';
-  const selectedKey = '/' + location.pathname.split('/')[1];
+  const selectedKey = location.pathname;
 
   const handleLogout = async () => {
     try {
@@ -88,10 +98,21 @@ export default function MainLayout() {
           { key: '/supply-chain', icon: <ClusterOutlined />, label: '供应链协同' },
         ]
       : []),
-    ...(canFinance || canSalesPerf
+    ...(canFinance || canSalesPerf || canBonus
       ? [
           { type: 'group' as const, label: '财务与绩效', key: 'group-fin' },
-          ...(canFinance ? [{ key: '/finance', icon: <DollarOutlined />, label: '财务中心' }] : []),
+          ...(canFinance
+            ? [
+                { key: '/finance', icon: <DollarOutlined />, label: '财务总览' },
+                { key: '/finance/payroll-adjustments', icon: <WalletOutlined />, label: '工资调整' },
+                { key: '/finance/payroll-payments', icon: <AccountBookOutlined />, label: '工资支付' },
+                { key: '/finance/bonus', icon: <CalculatorOutlined />, label: '绩效奖金' },
+                { key: '/finance/budget', icon: <LineChartOutlined />, label: '费用与预算' },
+                { key: '/finance/income-statement', icon: <AuditOutlined />, label: '收支总表' },
+              ]
+            : canBonus
+              ? [{ key: '/finance/bonus', icon: <CalculatorOutlined />, label: '绩效奖金' }]
+              : []),
           ...(canSalesPerf ? [{ key: '/sales-performance', icon: <FundOutlined />, label: 'ToB 销售绩效' }] : []),
         ]
       : []),
