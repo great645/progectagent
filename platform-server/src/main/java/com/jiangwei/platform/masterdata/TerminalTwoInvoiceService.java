@@ -113,7 +113,29 @@ public class TerminalTwoInvoiceService {
         out.put("verdict_reason", reason);
         out.put("legal_basis", policy.get("legal_basis"));
         out.put("invoice_chain", chain);
+        // 风险等级由核验结论推导，不沿用预警记录原始高/中/低
+        out.put("risk_level", riskLevel(verdict));
+        out.put("risk_priority", riskPriority(verdict));
+        out.put("actionable", !"NOT_APPLICABLE".equals(verdict));
         return out;
+    }
+
+    private String riskLevel(String verdict) {
+        return switch (verdict) {
+            case "EXCEEDED" -> "高";
+            case "DATA_GAP" -> "中";
+            case "COMPLIANT" -> "低";
+            default -> "不适用";
+        };
+    }
+
+    private int riskPriority(String verdict) {
+        return switch (verdict) {
+            case "EXCEEDED" -> 1;
+            case "DATA_GAP" -> 2;
+            case "COMPLIANT" -> 3;
+            default -> 4;
+        };
     }
 
     private Map<String, Object> profile(String terminal) {

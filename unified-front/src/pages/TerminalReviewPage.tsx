@@ -1,14 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { App, Button, Card, Col, Descriptions, Input, Modal, Row, Select, Table, Tag } from 'antd';
-import { CheckCircleOutlined, CloseCircleOutlined, FileSearchOutlined, WarningOutlined } from '@ant-design/icons';
+import {
+  Alert, App, Badge, Button, Card, Col, Descriptions, Divider, Empty, Input, Modal,
+  Row, Segmented, Select, Space, Table, Tag,
+} from 'antd';
+import {
+  AuditOutlined, CheckCircleOutlined, CloseCircleOutlined, FileSearchOutlined,
+  InfoCircleOutlined, QuestionCircleOutlined, SafetyCertificateOutlined, WarningOutlined,
+} from '@ant-design/icons';
 import { enterpriseApi } from '@/api/enterpriseApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
 
 const VERDICT_META: Record<string, { color: string; label: string }> = {
-  COMPLIANT: { color: 'green', label: '合规' },
   EXCEEDED: { color: 'red', label: '层级超限' },
   DATA_GAP: { color: 'orange', label: '证据不足' },
-  NOT_APPLICABLE: { color: 'blue', label: '不适用' },
+  COMPLIANT: { color: 'green', label: '合规' },
+  NOT_APPLICABLE: { color: 'default', label: '不适用' },
 };
 
 const REVIEW_META: Record<string, { color: string; label: string }> = {
@@ -19,15 +25,31 @@ const REVIEW_META: Record<string, { color: string; label: string }> = {
   NEED_EVIDENCE: { color: 'orange', label: '待补证' },
 };
 
+const QUEUE_MODES = [
+  { label: '风险队列', value: 'TODO' },
+  { label: '全部可适用', value: 'ACTION' },
+  { label: '已复核', value: 'REVIEWED' },
+  { label: '不适用', value: 'EXEMPT' },
+];
+
+function riskColor(level?: string) {
+  if (level === '高') return 'red';
+  if (level === '中') return 'orange';
+  if (level === '低') return 'green';
+  return 'default';
+}
+
 export default function TerminalReviewPage() {
   const { message } = App.useApp();
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [verdict, setVerdict] = useState('全部');
   const [keyword, setKeyword] = useState('');
-  const [selected, setSelected] = useState<any>(null);
+  const [queueMode, setQueueMode] = useState('TODO');
+  const [verdict, setVerdict] = useState('全部');
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -39,18 +61,44 @@ export default function TerminalReviewPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const filtered = useMemo(() => rows.filter((r) => {
-    const kv = verdict === '全部' || r.verdict === verdict;
-    const k = keyword.trim().toLowerCase();
-    return kv && (!k || `${r.terminal} ${r.product} ${r.verdict_reason}`.toLowerCase().includes(k));
-  }), [rows, verdict, keyword]);
-
   const summary = useMemo(() => ({
     total: rows.length,
-    exceeded: rows.filter((r) => r.verdict === 'EXCEEDED').length,
+    high: rows.filter((r) => r.verdict === 'EXCEEDED').length,
     gap: rows.filter((r) => r.verdict === 'DATA_GAP').length,
+    compliant: rows.filter((r) => r.verdict === 'COMPLIANT').length,
+    exempt: rows.filter((r) => r.verdict === 'NOT_APPLICABLE').length,
+    riskPending: rows.filter((r) => r.actionable && r.verdict !== 'COMPLIANT' && r.review_status === 'UNREVIEWED').length,
     reviewed: rows.filter((r) => r.review_status && r.review_status !== 'UNREVIEWED').length,
   }), [rows]);
+
+  const queue = useMemo(() => {
+    const k = keyword.trim().toLowerCase();
+    return rows
+      .filter((r) => {
+        if (queueMode === 'TODO') return r.actionable && r.verdict !== 'COMPLIANT' && r.review_status === 'UNREVIEWED';
+        if (queueMode === 'ACTION') return r.actionable;
+        if (queueMode === 'REVIEWED') return r.review_status && r.review_status !== 'UNREVIEWED';
+        return !r.actionable;
+      })
+      .filter((r) => verdict === '全部' || r.verdict === verdict)
+      .filter((r) => !k || `${r.terminal} ${r.product} ${r.verdict_reason}  ${r.risk_level}`.toLowerCase().includes(k))
+      .sort((a, b) => {
+        const p = (a.risk_priority ?? 9) - (b.risk_priority ?? 9);
+        if (p !== 0) return p;
+        const r = (a.review_status === 'UNREVIEWED' ? 0 : 1) - (b.review_status === 'UNREVIEWED' ? 0 : 1);
+        return r !== 0 ? r : a.id - b.id;
+      });
+  }, [rows, queueMode, verdict, keyword]);
+
+  const selected = useMemo(
+    () => rows.find((r) => r.id === selectedId) || queue[0] || null,
+    [rows, selectedId, queue],
+  );
+
+  useEffect(() => {
+    if (!selected && queue.length > 0) setSelectedId(queue[0].id);
+    if (selected && selected.id !== selectedId) setSelectedId(selected.id);
+  }, [queue, selected, selectedId]);
 
   const review = async (status: string) => {
     if (!selected) return;
@@ -59,7 +107,6 @@ export default function TerminalReviewPage() {
       const res = await enterpriseApi.reviewTwoInvoice(selected.id, { status, note, assigneeRole: 'SALES' });
       const updated = res.data.data;
       setRows((prev) => prev.map((x) => x.id === selected.id ? { ...x, ...updated } : x));
-      setSelected((prev: any) => ({ ...prev, ...updated }));
       setNote('');
       message.success('复核结果已保存');
     } catch {
@@ -72,111 +119,245 @@ export default function TerminalReviewPage() {
   return (
     <div>
       <PageHeader
-        title="两票制核验与复核"
-        subtitle="按终端类型、省份政策与实际发票链判断；3PL/集团调拨/视同生产需证据，证据不足转人工"
-        extra={<Tag color="blue">政策驱动</Tag>}
+        title="两票制核验与复核？"
+        subtitle="先看真实风险，再看证据；不适用终端不进入风险队列。点击右侧“两票制说明”了解口径。"
+        extra={
+          <Space>
+            <Tag color="blue">政策驱动</Tag>
+            <Button icon={<QuestionCircleOutlined />} onClick={() => setHelpOpen(true)}>两票制说明</Button>
+          </Space>
+        }
       />
 
       <Row gutter={[14, 14]}>
-        <Col xs={12} lg={6}><MetricCard label="预警记录" value={summary.total} /></Col>
-        <Col xs={12} lg={6}><MetricCard label="层级超限" value={summary.exceeded} tone="red" /></Col>
-        <Col xs={12} lg={6}><MetricCard label="证据不足" value={summary.gap} tone="amber" /></Col>
-        <Col xs={12} lg={6}><MetricCard label="已复核" value={summary.reviewed} tone="green" /></Col>
+        <Col xs={12} lg={4}><MetricCard label="全部核验记录" value={summary.total} /></Col>
+        <Col xs={12} lg={4}><MetricCard label="风险待核" value={summary.riskPending} tone="amber" hint="仅层级超限/证据不足" /></Col>
+        <Col xs={12} lg={4}><MetricCard label="层级超限" value={summary.high} tone="red" hint="需优先复核" /></Col>
+        <Col xs={12} lg={4}><MetricCard label="证据不足" value={summary.gap} tone="amber" hint="转人工补证" /></Col>
+        <Col xs={12} lg={4}><MetricCard label="合规" value={summary.compliant} tone="green" /></Col>
+        <Col xs={12} lg={4}><MetricCard label="不适用" value={summary.exempt} tone="violet" hint="不进入风险队列" /></Col>
       </Row>
 
-      <Card className="!mt-4 !rounded-2xl !border-slate-200" styles={{ body: { padding: 14 } }}>
-        <div className="flex flex-wrap items-center gap-3 mb-3">
-          <Input
-            allowClear
-            placeholder="搜索终端 / 产品 / 原因"
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            style={{ width: 280 }}
-          />
-          <Select
-            value={verdict}
-            onChange={setVerdict}
-            style={{ width: 150 }}
-            options={['全部', 'COMPLIANT', 'EXCEEDED', 'DATA_GAP', 'NOT_APPLICABLE'].map((v) => ({
-              label: v === '全部' ? '全部结论' : VERDICT_META[v]?.label || v,
-              value: v,
-            }))}
-          />
-          <Button icon={<FileSearchOutlined />} onClick={load}>刷新</Button>
-        </div>
+      <Alert
+        className="!mt-4"
+        type="info"
+        showIcon
+        icon={<SafetyCertificateOutlined />}
+        message="两票制是什么：药品从生产企业到公立医院，原则上只允许“生产→流通、流通→医院”两道购销发票。"
+        description="本系统计算范围：终端类型 + 政策上限 + 实际发票链；只统计销售发票，物流/委托配送和集团内部调拨不计层；证据不足输出 DATA_GAP；99 层是兜底不适用规则，不进入风险队列。"
+        action={<Button size="small" onClick={() => setHelpOpen(true)}>完整口径</Button>}
+      />
 
-        <Table
-          size="small"
-          rowKey="id"
-          loading={loading}
-          dataSource={filtered}
-          pagination={{ pageSize: 10, showSizeChanger: false }}
-          onRow={(row) => ({ onClick: () => { setSelected(row); setNote(row.review_note || ''); } })}
-          rowClassName={(row) => row.id === selected?.id ? 'bg-blue-50 cursor-pointer' : 'cursor-pointer'}
-          columns={[
-            { title: '等级', dataIndex: 'level', width: 60, render: (v: string) => <Tag color={v === '高' ? 'red' : v === '中' ? 'orange' : 'default'}>{v}</Tag> },
-            { title: '终端', dataIndex: 'terminal', ellipsis: true },
-            { title: '产品', dataIndex: 'product', width: 90 },
-            { title: '终端类型', dataIndex: 'terminal_type', width: 150, render: (v: string) => <Tag>{v || 'OTHER'}</Tag> },
-            { title: '发票层级', width: 110, render: (_v, r: any) => `${r.sales_layers}/${r.max_invoice_layers}` },
-            { title: '两票制结论', dataIndex: 'verdict', width: 110, render: (v: string) => <Tag color={VERDICT_META[v]?.color || 'default'}>{VERDICT_META[v]?.label || v}</Tag> },
-            { title: '复核状态', dataIndex: 'review_status', width: 100, render: (v: string) => <Tag color={REVIEW_META[v]?.color || 'default'}>{REVIEW_META[v]?.label || v || '待复核'}</Tag> },
-          ]}
-        />
+      <Card className="!mt-4" styles={{ body: { padding: 12 } }}>
+        <Row gutter={[14, 14]}>
+          <Col xs={24} lg={8}>
+            <div className="report-section-title">
+              <AuditOutlined /> 复核工作队列
+              <Badge count={queue.length} showZero color="#2563eb" className="ml-2" />
+            </div>
+            <Space direction="vertical" size={8} className="w-full mt-3">
+              <Input
+                allowClear
+                placeholder="搜索终端 / 产品 / 原因"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+              />
+              <Segmented block value={queueMode} onChange={(v) => setQueueMode(String(v))} options={QUEUE_MODES} />
+              <Select
+                className="w-full"
+                value={verdict}
+                onChange={setVerdict}
+                options={['全部', 'EXCEEDED', 'DATA_GAP', 'COMPLIANT', 'NOT_APPLICABLE'].map((v) => ({
+                  label: v === '全部' ? '全部结论' : VERDICT_META[v].label,
+                  value: v,
+                }))}
+              />
+            </Space>
+
+            <div className="review-queue">
+              {loading ? (
+                <div className="py-10 text-center text-slate-400">加载中...</div>
+              ) : queue.length === 0 ? (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前队列没有记录" className="py-8" />
+              ) : queue.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => { setSelectedId(r.id); setNote(r.review_note || ''); }}
+                  className={`review-queue-item ${selected?.id === r.id ? 'is-active' : ''}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Tag color={riskColor(r.risk_level)} className="!m-0">风险 {r.risk_level}</Tag>
+                      <span className="font-medium text-slate-800 truncate">{r.terminal}</span>
+                    </div>
+                    <Tag color={VERDICT_META[r.verdict]?.color} className="!m-0">
+                      {VERDICT_META[r.verdict]?.label}
+                    </Tag>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
+                    <span>{r.product} · {r.terminal_type}</span>
+                    <span>{r.sales_layers}/{r.max_invoice_layers} 层</span>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-xs">
+                    <Tag color={REVIEW_META[r.review_status]?.color} className="!m-0 !text-[10px]">
+                      {REVIEW_META[r.review_status]?.label || '待复核'}
+                    </Tag>
+                    <span className="text-slate-400">#{r.id}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </Col>
+
+          <Col xs={24} lg={16}>
+            <div className="report-section-title">
+              <FileSearchOutlined /> 核验详情
+              {selected && <span className="ml-2 text-xs font-normal text-slate-400">#{selected.id}</span>}
+            </div>
+            {!selected ? (
+              <Empty description="从左侧队列选择一条核验记录" className="py-16" />
+            ) : (
+              <div className="mt-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-lg font-semibold text-slate-800">{selected.terminal}</span>
+                      <Tag color={riskColor(selected.risk_level)}>风险 {selected.risk_level}</Tag>
+                      <Tag color={VERDICT_META[selected.verdict]?.color}>{VERDICT_META[selected.verdict]?.label}</Tag>
+                      <Tag color={REVIEW_META[selected.review_status]?.color}>
+                        {REVIEW_META[selected.review_status]?.label || '待复核'}
+                      </Tag>
+                    </div>
+                    <div className="mt-1 text-sm text-slate-500">
+                      产品 {selected.product} · 终端类型 {selected.terminal_type} · 批次 {selected.batch_ym}
+                    </div>
+                  </div>
+                  <Button icon={<FileSearchOutlined />} onClick={load}>刷新</Button>
+                </div>
+
+                <Alert
+                  className="!mt-3"
+                  type={selected.verdict === 'EXCEEDED' ? 'error' : selected.verdict === 'DATA_GAP' ? 'warning' : 'info'}
+                  showIcon
+                  message={`核验结论：${VERDICT_META[selected.verdict]?.label}（${selected.sales_layers} 层 / 政策上限 ${selected.max_invoice_layers} 层）`}
+                  description={selected.verdict_reason}
+                />
+
+                <Descriptions size="small" column={3} bordered className="!mt-3">
+                  <Descriptions.Item label="终端类型">{selected.terminal_type}</Descriptions.Item>
+                  <Descriptions.Item label="政策上限">{selected.max_invoice_layers} 层</Descriptions.Item>
+                  <Descriptions.Item label="实际购销发票">{selected.sales_layers} 层</Descriptions.Item>
+                  <Descriptions.Item label="物流/委托配送">{selected.logistics_layers} 条（不计层）</Descriptions.Item>
+                  <Descriptions.Item label="内部调拨">{selected.internal_layers} 条（不计层）</Descriptions.Item>
+                  <Descriptions.Item label="风险优先级">{selected.risk_priority}</Descriptions.Item>
+                  <Descriptions.Item label="政策依据" span={3}>{selected.legal_basis}</Descriptions.Item>
+                </Descriptions>
+
+                <Divider orientation="left" className="!my-3">发票链证据</Divider>
+                <Table
+                  size="small"
+                  rowKey={(r: any) => r.invoice_no}
+                  dataSource={selected.invoice_chain || []}
+                  pagination={false}
+                  locale={{ emptyText: '暂无发票链证据，结论为 DATA_GAP 时需人工补证' }}
+                  columns={[
+                    { title: '发票号', dataIndex: 'invoice_no', width: 150 },
+                    { title: '开票方', dataIndex: 'invoice_from', ellipsis: true },
+                    { title: '受票方', dataIndex: 'invoice_to', ellipsis: true },
+                    { title: '类型', dataIndex: 'invoice_type', width: 140, render: (v: string) => v === 'SALES_INVOICE' ? '销售发票' : v === 'LOGISTICS_ONLY' ? '物流/委托配送' : v === 'INTERNAL_TRANSFER' ? '内部调拨' : v },
+                    { title: '日期', dataIndex: 'invoice_date', width: 110 },
+                  ]}
+                />
+
+                <Divider orientation="left" className="!my-3">人工复核</Divider>
+                <Input.TextArea
+                  rows={2}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="填写核查说明、证据说明或处置意见"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
+                  <div className="text-xs text-slate-400">
+                    复核记录会写回预警记录，并作为后续审计依据。
+                  </div>
+                  <Space>
+                    <Button onClick={() => review('FALSE_POSITIVE')} loading={saving} icon={<CheckCircleOutlined />}>误报</Button>
+                    <Button onClick={() => review('EXTERNAL_EVENT')} loading={saving} icon={<InfoCircleOutlined />}>外部事件</Button>
+                    <Button onClick={() => review('NEED_EVIDENCE')} loading={saving} icon={<WarningOutlined />}>待补证</Button>
+                    <Button danger onClick={() => review('CONFIRMED_RISK')} loading={saving} icon={<CloseCircleOutlined />}>确认风险</Button>
+                  </Space>
+                </div>
+              </div>
+            )}
+          </Col>
+        </Row>
       </Card>
 
       <Modal
-        open={!!selected}
-        onCancel={() => setSelected(null)}
-        footer={null}
-        width={900}
-        title={selected ? `${selected.terminal} · ${selected.product}` : ''}
+        title="两票制是什么？本系统怎么计算？"
+        open={helpOpen}
+        onCancel={() => setHelpOpen(false)}
+        footer={<Button type="primary" onClick={() => setHelpOpen(false)}>知道了</Button>}
+        width={860}
       >
-        {selected && (
-          <div>
-            <Descriptions size="small" column={2} bordered>
-              <Descriptions.Item label="终端类型">{selected.terminal_type}</Descriptions.Item>
-              <Descriptions.Item label="政策上限">{selected.max_invoice_layers} 票</Descriptions.Item>
-              <Descriptions.Item label="实际购销发票">{selected.sales_layers} 层</Descriptions.Item>
-              <Descriptions.Item label="物流/内部调拨">{selected.logistics_layers} / {selected.internal_layers}</Descriptions.Item>
-              <Descriptions.Item label="结论" span={2}>
-                <Tag color={VERDICT_META[selected.verdict]?.color || 'default'}>{VERDICT_META[selected.verdict]?.label || selected.verdict}</Tag>
-                {selected.verdict_reason}
-              </Descriptions.Item>
-              <Descriptions.Item label="政策依据" span={2}>{selected.legal_basis}</Descriptions.Item>
-            </Descriptions>
-
-            <div className="mt-4 text-sm font-semibold text-slate-700">发票链证据</div>
-            <Table
-              size="small"
-              rowKey={(r: any) => r.invoice_no}
-              className="mt-2"
-              dataSource={selected.invoice_chain || []}
-              pagination={false}
-              columns={[
-                { title: '发票号', dataIndex: 'invoice_no', width: 140 },
-                { title: '开票方', dataIndex: 'invoice_from', ellipsis: true },
-                { title: '受票方', dataIndex: 'invoice_to', ellipsis: true },
-                { title: '类型', dataIndex: 'invoice_type', width: 120 },
-                { title: '日期', dataIndex: 'invoice_date', width: 110 },
-              ]}
-            />
-
-            <div className="mt-4 text-sm font-semibold text-slate-700">人工复核</div>
-            <Input.TextArea
-              className="mt-2"
-              rows={2}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="填写核查说明、证据或处置意见"
-            />
-            <div className="flex flex-wrap justify-end gap-2 mt-3">
-              <Button onClick={() => review('FALSE_POSITIVE')} loading={saving} icon={<CheckCircleOutlined />}>误报</Button>
-              <Button onClick={() => review('NEED_EVIDENCE')} loading={saving} icon={<WarningOutlined />}>待补证</Button>
-              <Button danger onClick={() => review('CONFIRMED_RISK')} loading={saving} icon={<CloseCircleOutlined />}>确认风险</Button>
+        <div className="space-y-4 text-sm leading-7 text-slate-700">
+          <section>
+            <div className="font-semibold text-slate-900 flex items-center gap-2">
+              <SafetyCertificateOutlined className="text-blue-600" /> 一、两票制的定义
             </div>
-          </div>
-        )}
+            <p className="mt-1">
+              两票制主要针对药品从生产到公立医疗机构的过程：药品生产企业到流通企业开一次发票，
+              流通企业到公立医疗机构再开一次发票，原则上只允许两道购销发票。其目的是压缩流通环节、
+              减少过票洗钱和虚高药价，政策依据包括国办发〔2017〕13号、国医改办发〔2016〕4号等。
+            </p>
+          </section>
+          <section>
+            <div className="font-semibold text-slate-900 flex items-center gap-2">
+              <AuditOutlined className="text-blue-600" /> 二、本系统的计算范围
+            </div>
+            <p className="mt-1">
+              系统不是简单看“上游是不是二级商”，而是按以下链条计算：
+            </p>
+            <ol className="list-decimal pl-5 mt-1 space-y-1">
+              <li><b>终端类型</b>：优先读取客户/终端档案；未建档时按名称兜底识别医院、药房、其他。</li>
+              <li><b>政策上限</b>：读取 <code>tw.two_invoice_policy</code> 的终端类型、药品类别和生效日期；当前演示使用 DEFAULT 全国默认政策，省级差异属于 P1。</li>
+              <li><b>实际发票链</b>：读取 <code>tw.invoice_chain</code>，只统计 <code>SALES_INVOICE</code> 销售发票；物流/3PL 委托配送和集团内部调拨不计销售发票层级。</li>
+              <li><b>结论</b>：公立医院超过政策上限 → 层级超限；证据缺失 → 证据不足；不适用终端 → 不进入风险队列。</li>
+            </ol>
+          </section>
+          <section>
+            <div className="font-semibold text-slate-900 flex items-center gap-2">
+              <InfoCircleOutlined className="text-blue-600" /> 三、为什么会出现“2/99 不适用”
+            </div>
+            <p className="mt-1">
+              99 层是<strong>未配置专门政策时的兜底上限</strong>，不是“允许 99 票”，也不是风险。
+              这类记录代表当前终端类型（如零售、其他）不套用公立医院两票制硬规则，
+              系统只保留发票链用于授权核验，因此默认不进入复核队列。
+            </p>
+          </section>
+          <section>
+            <div className="font-semibold text-slate-900 flex items-center gap-2">
+              <WarningOutlined className="text-amber-600" /> 四、风险等级口径
+            </div>
+            <p className="mt-1">
+              复核队列中的“风险等级”由核验结论推导，而不是沿用预警记录的原始高/中/低：
+            </p>
+            <div className="grid grid-cols-4 gap-2 mt-2 text-xs">
+              <div className="rounded border border-red-200 bg-red-50 px-2 py-1">层级超限 → 高</div>
+              <div className="rounded border border-amber-200 bg-amber-50 px-2 py-1">证据不足 → 中</div>
+              <div className="rounded border border-emerald-200 bg-emerald-50 px-2 py-1">合规 → 低</div>
+              <div className="rounded border border-slate-200 bg-slate-50 px-2 py-1">不适用 → 不进入队列</div>
+            </div>
+          </section>
+          <section className="rounded border border-blue-200 bg-blue-50 p-3">
+            <div className="font-semibold text-blue-900">当前边界</div>
+            <p className="mt-1 text-blue-900/80">
+              省级政策差异化、完整 3PL/集团调拨/进口总代理豁免证据、多模态发票 OCR 仍属于 P1；
+              当前演示数据中有些发票链是种子数据，真实上线需接入发票/流向系统。
+            </p>
+          </section>
+        </div>
       </Modal>
     </div>
   );
