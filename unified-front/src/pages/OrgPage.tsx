@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { App, Button, Card, Col, DatePicker, Empty, Form, Input, Modal, Row, Select, Table, Tag, Tree } from 'antd';
-import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import type { Key } from 'react';
+import { App, Button, Card, Col, Descriptions, Drawer, Form, Input, InputNumber, Modal, Row, Select, Table, Tag, Tree } from 'antd';
+import { PlusOutlined, SearchOutlined, TeamOutlined } from '@ant-design/icons';
 import { orgApi } from '@/api/orgApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
 
@@ -9,38 +10,65 @@ export default function OrgPage() {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState('');
+  const [selectedDept, setSelectedDept] = useState<number | null>(null);
+  const [expandedKeys, setExpandedKeys] = useState<Key[]>(['company']);
+  const [selectedEmployee, setSelectedEmployee] = useState<any>(null);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm();
 
-  const load = useCallback((kw?: string) => {
+  const load = useCallback(() => {
     setLoading(true);
     orgApi.overview()
-      .then((res) => {
-        const d = res.data.data;
-        setData(d);
-        if (kw !== undefined) {
-          orgApi.employees(kw).then((r) => setData((prev: any) => ({ ...prev, employees: r.data.data || [] })));
-        }
-      })
+      .then((res) => setData(res.data.data))
       .catch(() => message.error('组织架构加载失败'))
       .finally(() => setLoading(false));
   }, [message]);
 
   useEffect(() => { load(); }, [load]);
-
-  const regionTree = useMemo(() => {
-    if (!data) return [];
-    const departments = data.departments || [];
-    return (data.regions || []).map((r: any) => ({
-      key: `region-${r.id}`,
-      title: `${r.name}（${r.region_type || '销售'}）`,
-      children: departments.filter((d: any) => d.region_id === r.id).map((d: any) => ({
-        key: `dept-${d.id}`,
-        title: `${d.name} · ${d.manager || '未设置负责人'}`,
-      })),
-    }));
+  useEffect(() => {
+    if (data?.departments) {
+      setExpandedKeys(['company', ...data.departments.map((d: any) => `dept-${d.id}`)]);
+    }
   }, [data]);
+
+  const departments = data?.departments || [];
+  const selectedDeptName = departments.find((d: any) => d.id === selectedDept)?.name;
+
+  const treeData = useMemo(() => {
+    const map = new Map<number, any>();
+    departments.forEach((d: any) => map.set(d.id, {
+      key: `dept-${d.id}`,
+      title: (
+        <span className="flex items-center justify-between gap-3">
+          <span>{d.name}</span>
+          <span className="text-[11px] text-slate-400">{d.headcount ?? 0} 人</span>
+        </span>
+      ),
+      deptId: d.id,
+      children: [],
+    }));
+    const roots: any[] = [];
+    departments.forEach((d: any) => {
+      const node = map.get(d.id);
+      if (d.parent_dept_id && map.has(d.parent_dept_id)) map.get(d.parent_dept_id).children.push(node);
+      else roots.push(node);
+    });
+    const clean = (nodes: any[]) => {
+      nodes.forEach((n) => { if (n.children?.length) clean(n.children); else delete n.children; });
+      return nodes;
+    };
+    return [{ key: 'company', title: '中华人康医药（集团）', children: clean(roots) }];
+  }, [departments]);
+
+  const employees = useMemo(() => {
+    const k = keyword.trim().toLowerCase();
+    return (data?.employees || []).filter((e: any) => {
+      const deptOk = selectedDept == null || e.department_id === selectedDept;
+      const text = `${e.name} ${e.employee_no} ${e.department_name} ${e.position_name} ${e.manager_name} ${e.email}`.toLowerCase();
+      return deptOk && (!k || text.includes(k));
+    });
+  }, [data, selectedDept, keyword]);
 
   const submit = async () => {
     try {
@@ -49,11 +77,14 @@ export default function OrgPage() {
       await orgApi.createEmployee({
         employeeNo: values.employeeNo,
         name: values.name,
-        regionId: values.regionId,
         departmentId: values.departmentId,
         positionId: values.positionId,
         titleId: values.titleId,
-        hireDate: values.hireDate ? values.hireDate.format('YYYY-MM-DD') : undefined,
+        managerId: values.managerId,
+        email: values.email,
+        phone: values.phone,
+        jobLevel: values.jobLevel,
+        hireDate: values.hireDate || undefined,
         status: 'ACTIVE',
       });
       message.success('员工已创建');
@@ -61,53 +92,56 @@ export default function OrgPage() {
       form.resetFields();
       load();
     } catch {
-      // 校验错误由 Form 展示
+      // form error
     } finally {
       setSaving(false);
     }
   };
 
-  if (loading && !data) return <div className="py-20 text-center text-slate-400">组织架构加载中...</div>;
-
   return (
     <div>
       <PageHeader
         title="组织与员工管理"
-        subtitle="公司—大区—部门—岗位—职称—员工，统一组织底座支撑财务成本中心、销售归属和供应链责任"
+        subtitle="集团—事业部—部门—岗位—员工；员工归属部门、岗位、直属上级和成本中心"
         extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setOpen(true)}>新增员工</Button>}
       />
 
-      <Row gutter={[14, 14]}>
-        <Col xs={12} lg={4}><MetricCard label="公司" value={data?.counts?.companies ?? 0} /></Col>
-        <Col xs={12} lg={4}><MetricCard label="大区" value={data?.counts?.regions ?? 0} tone="green" /></Col>
-        <Col xs={12} lg={4}><MetricCard label="部门" value={data?.counts?.departments ?? 0} tone="violet" /></Col>
-        <Col xs={12} lg={4}><MetricCard label="岗位" value={data?.counts?.positions ?? 0} tone="amber" /></Col>
-        <Col xs={12} lg={4}><MetricCard label="职称" value={data?.counts?.titles ?? 0} tone="red" /></Col>
-        <Col xs={12} lg={4}><MetricCard label="员工" value={data?.counts?.employees ?? 0} tone="green" /></Col>
-      </Row>
+      <div className="report-page-kpis">
+        <MetricCard label="集团公司" value={data?.counts?.companies ?? 0} />
+        <MetricCard label="部门" value={data?.counts?.departments ?? 0} tone="blue" />
+        <MetricCard label="岗位" value={data?.counts?.positions ?? 0} tone="violet" />
+        <MetricCard label="在册员工" value={data?.counts?.activeEmployees ?? data?.counts?.employees ?? 0} tone="green" hint={`管理者 ${data?.counts?.managers ?? 0} 人`} />
+      </div>
 
       <Row gutter={[14, 14]} className="mt-4">
-        <Col xs={24} lg={8}>
-          <Card title="组织树" className="!rounded-2xl !border-slate-200" styles={{ body: { padding: 14 } }}>
-            {regionTree.length ? <Tree defaultExpandAll treeData={regionTree} /> : <Empty description="暂无组织数据" />}
-            <div className="mt-4 text-xs text-slate-400">
-              部门负责人和成本中心可在主数据/组织维护中继续完善；P0 先打通组织查看与员工新增。
+        <Col xs={24} lg={6}>
+          <Card title="组织架构" styles={{ body: { padding: 12 } }}>
+            <Tree
+              expandedKeys={expandedKeys}
+              onExpand={(keys) => setExpandedKeys(keys)}
+              treeData={treeData}
+              onSelect={(keys) => {
+                const key = String(keys[0] || 'company');
+                if (key.startsWith('dept-')) setSelectedDept(Number(key.slice(5)));
+                else setSelectedDept(null);
+              }}
+            />
+            <div className="mt-3 text-xs text-slate-400">
+              部门负责人、编制人数和直属上级来自组织主数据；点击部门筛选员工。
             </div>
           </Card>
         </Col>
-        <Col xs={24} lg={16}>
+        <Col xs={24} lg={18}>
           <Card
-            title="员工列表"
-            className="!rounded-2xl !border-slate-200"
+            title={selectedDeptName ? `${selectedDeptName} · 员工` : '集团员工'}
             extra={
               <Input
                 allowClear
                 prefix={<SearchOutlined />}
-                placeholder="姓名 / 工号 / 部门 / 岗位"
-                style={{ width: 260 }}
+                placeholder="姓名 / 工号 / 部门 / 岗位 / 上级"
+                style={{ width: 300 }}
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
-                onPressEnter={() => load(keyword)}
               />
             }
             styles={{ body: { padding: 12 } }}
@@ -115,16 +149,18 @@ export default function OrgPage() {
             <Table
               size="small"
               rowKey="id"
-              dataSource={data?.employees || []}
-              pagination={{ pageSize: 8, showSizeChanger: false }}
+              loading={loading}
+              dataSource={employees}
+              pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `共 ${t} 人` }}
+              onRow={(r) => ({ onClick: () => setSelectedEmployee(r) })}
               columns={[
-                { title: '工号', dataIndex: 'employee_no', width: 120 },
+                { title: '工号', dataIndex: 'employee_no', width: 125 },
                 { title: '姓名', dataIndex: 'name', width: 90 },
-                { title: '公司', dataIndex: 'company_name', ellipsis: true },
-                { title: '大区', dataIndex: 'region_name', width: 100 },
-                { title: '部门', dataIndex: 'department_name', width: 100 },
-                { title: '岗位', dataIndex: 'position_name', width: 110 },
-                { title: '职称', dataIndex: 'title_name', width: 100 },
+                { title: '部门', dataIndex: 'department_name', width: 120 },
+                { title: '岗位', dataIndex: 'position_name', width: 120 },
+                { title: '职级', dataIndex: 'job_level', width: 70 },
+                { title: '直属上级', dataIndex: 'manager_name', width: 100, render: (v: string) => v || '—' },
+                { title: '邮箱', dataIndex: 'email', ellipsis: true },
                 { title: '状态', dataIndex: 'status', width: 80, render: (v: string) => <Tag color={v === 'ACTIVE' ? 'green' : 'default'}>{v === 'ACTIVE' ? '在职' : v}</Tag> },
               ]}
             />
@@ -132,39 +168,48 @@ export default function OrgPage() {
         </Col>
       </Row>
 
-      <Modal
-        title="新增员工"
-        open={open}
-        onCancel={() => setOpen(false)}
-        onOk={submit}
-        confirmLoading={saving}
-        destroyOnClose
-      >
+      <Drawer title="员工档案" open={!!selectedEmployee} onClose={() => setSelectedEmployee(null)} width={520}>
+        {selectedEmployee && (
+          <>
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center text-blue-600 text-lg font-bold">
+                {String(selectedEmployee.name || '').slice(0, 1)}
+              </div>
+              <div>
+                <div className="text-lg font-semibold">{selectedEmployee.name}</div>
+                <div className="text-sm text-slate-500">{selectedEmployee.employee_no} · {selectedEmployee.position_name}</div>
+              </div>
+            </div>
+            <Descriptions size="small" column={1} bordered>
+              <Descriptions.Item label="部门">{selectedEmployee.department_name || '—'}</Descriptions.Item>
+              <Descriptions.Item label="岗位">{selectedEmployee.position_name || '—'}</Descriptions.Item>
+              <Descriptions.Item label="职级">{selectedEmployee.job_level || '—'}</Descriptions.Item>
+              <Descriptions.Item label="直属上级">{selectedEmployee.manager_name || '—'}</Descriptions.Item>
+              <Descriptions.Item label="邮箱">{selectedEmployee.email || '—'}</Descriptions.Item>
+              <Descriptions.Item label="电话">{selectedEmployee.phone || '—'}</Descriptions.Item>
+              <Descriptions.Item label="入职日期">{selectedEmployee.hire_date || '—'}</Descriptions.Item>
+              <Descriptions.Item label="用工类型">{selectedEmployee.employment_type || '—'}</Descriptions.Item>
+              <Descriptions.Item label="工作地点">{selectedEmployee.work_location || '—'}</Descriptions.Item>
+              <Descriptions.Item label="系统账号">{selectedEmployee.login_name || '未绑定'}</Descriptions.Item>
+            </Descriptions>
+            <div className="mt-4 text-xs text-slate-400">员工晋升、调薪、权限申请可通过「OA 申请」发起，审批路由会解析到直属上级、部门负责人、HR、财务和管理层。</div>
+          </>
+        )}
+      </Drawer>
+
+      <Modal title="新增员工" open={open} onCancel={() => setOpen(false)} onOk={submit} confirmLoading={saving} width={760}>
         <Form form={form} layout="vertical" className="pt-2">
           <Row gutter={12}>
             <Col span={12}><Form.Item name="employeeNo" label="工号" rules={[{ required: true }]}><Input placeholder="E-2026-001" /></Form.Item></Col>
             <Col span={12}><Form.Item name="name" label="姓名" rules={[{ required: true }]}><Input /></Form.Item></Col>
-            <Col span={12}>
-              <Form.Item name="regionId" label="大区">
-                <Select allowClear options={(data?.regions || []).map((r: any) => ({ label: r.name, value: r.id }))} />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="departmentId" label="部门">
-                <Select allowClear options={(data?.departments || []).map((d: any) => ({ label: d.name, value: d.id }))} />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="positionId" label="岗位">
-                <Select allowClear options={(data?.positions || []).map((p: any) => ({ label: p.name, value: p.id }))} />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="titleId" label="职称">
-                <Select allowClear options={(data?.titles || []).map((t: any) => ({ label: t.name, value: t.id }))} />
-              </Form.Item>
-            </Col>
-            <Col span={12}><Form.Item name="hireDate" label="入职日期"><DatePicker className="w-full" /></Form.Item></Col>
+            <Col span={12}><Form.Item name="departmentId" label="部门"><Select options={departments.map((d: any) => ({ label: d.name, value: d.id }))} /></Form.Item></Col>
+            <Col span={12}><Form.Item name="positionId" label="岗位"><Select options={(data?.positions || []).map((p: any) => ({ label: p.name, value: p.id }))} /></Form.Item></Col>
+            <Col span={12}><Form.Item name="titleId" label="职称"><Select allowClear options={(data?.titles || []).map((t: any) => ({ label: t.name, value: t.id }))} /></Form.Item></Col>
+            <Col span={12}><Form.Item name="managerId" label="直属上级"><InputNumber className="w-full" placeholder="员工 ID" /></Form.Item></Col>
+            <Col span={12}><Form.Item name="email" label="邮箱"><Input /></Form.Item></Col>
+            <Col span={12}><Form.Item name="phone" label="电话"><Input /></Form.Item></Col>
+            <Col span={12}><Form.Item name="jobLevel" label="职级"><Input placeholder="P5" /></Form.Item></Col>
+            <Col span={12}><Form.Item name="hireDate" label="入职日期"><Input placeholder="2026-12-01" /></Form.Item></Col>
           </Row>
         </Form>
       </Modal>

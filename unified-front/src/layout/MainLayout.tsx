@@ -67,13 +67,20 @@ export default function MainLayout() {
 
   const isSalesUser = !!user?.role?.startsWith('SALES_');
   const role = user?.role || '';
-  const canKnowledge = role === 'ADMIN' || role === 'MEMBER';
-  const canGovernance = role === 'ADMIN' || role === 'MANAGEMENT';
-  const canSupply = role === 'SUPPLY_CHAIN' || role === 'MANAGEMENT' || role === 'ADMIN';
-  const canFinance = role === 'FINANCE' || role === 'MANAGEMENT' || role === 'ADMIN';
+  const isAdmin = role === 'ADMIN';
+  const isExec = role === 'MANAGEMENT';
+  const isFinance = role === 'FINANCE';
+  const isSupply = role === 'SUPPLY_CHAIN';
+  const isHr = role === 'HR';
+  const isDeptManager = role === 'DEPT_MANAGER';
+  const canTerminal = isAdmin || isExec || isSupply || isSalesUser;
+  const canKnowledge = isAdmin || role === 'MEMBER' || isHr || isDeptManager;
+  const canGovernance = isAdmin || isExec || isHr;
+  const canSupply = isSupply || isAdmin || isExec;
+  const canFinance = isFinance || isAdmin || isExec;
   const canBonus = canFinance || role === 'SALES_MANAGER';
-  const canSalesPerf = isSalesUser || role === 'MANAGEMENT' || role === 'ADMIN';
-  const canApprovals = canGovernance || role === 'FINANCE';
+  const canSalesPerf = isSalesUser || isAdmin || isExec;
+  const canApprovals = isAdmin || isExec || isFinance || isHr || isDeptManager || role === 'SALES_MANAGER';
   const selectedKey = location.pathname;
 
   const handleLogout = async () => {
@@ -87,12 +94,16 @@ export default function MainLayout() {
   };
 
   const menuItems: MenuProps['items'] = [
-    { type: 'group' as const, label: '终端预警', key: 'group-terminal' },
-    { key: '/terminal-warning', icon: <AlertOutlined />, label: '异常预警' },
-    { key: '/terminal-ranking', icon: <FundOutlined />, label: '终端排名' },
-    { key: '/terminal-sku', icon: <FundOutlined />, label: 'SKU Top200' },
-    { key: '/terminal-email', icon: <MailOutlined />, label: '邮件预览' },
-    { key: '/terminal-review', icon: <AlertOutlined />, label: '两票制复核' },
+    ...(canTerminal
+      ? [
+          { type: 'group' as const, label: '终端预警', key: 'group-terminal' },
+          { key: '/terminal-warning', icon: <AlertOutlined />, label: '异常预警' },
+          { key: '/terminal-ranking', icon: <FundOutlined />, label: '终端排名' },
+          { key: '/terminal-sku', icon: <FundOutlined />, label: 'SKU Top200' },
+          { key: '/terminal-email', icon: <MailOutlined />, label: '邮件预览' },
+          { key: '/terminal-review', icon: <AlertOutlined />, label: '两票制复核' },
+        ]
+      : []),
     { type: 'group' as const, label: '数据资产', key: 'group-md' },
     { key: '/master-data', icon: <ApartmentOutlined />, label: '主数据管理中心' },
     { key: '/org', icon: <TeamOutlined />, label: '组织与员工' },
@@ -152,6 +163,8 @@ export default function MainLayout() {
     if (r === 'FINANCE') return '财务中心';
     if (r === 'SUPPLY_CHAIN') return '供应链中心';
     if (r === 'MANAGEMENT') return '管理层';
+    if (r === 'HR') return '人力资源';
+    if (r === 'DEPT_MANAGER') return '部门主管';
     if (r === 'SALES_DIRECTOR') return '销售总监';
     if (r === 'SALES_MANAGER') return '大区经理';
     if (r === 'SALES_REP') return '销售代表';

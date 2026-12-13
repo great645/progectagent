@@ -10,7 +10,7 @@ const STATUS: Record<string, { color: string; label: string }> = {
   REJECTED: { color: 'red', label: '已驳回' },
 };
 
-const TYPE: Record<string, string> = { LEAVE: '请假', PERMISSION: '权限申请', OTHER: '其他' };
+const TYPE: Record<string, string> = { LEAVE: '请假', PERMISSION: '权限申请', PROMOTION: '晋升申请', SALARY_ADJUST: '调薪申请', OTHER: '其他' };
 
 export default function OaRequestPage() {
   const { message } = App.useApp();
@@ -118,6 +118,8 @@ export default function OaRequestPage() {
             <Select options={[
               { label: '权限申请', value: 'PERMISSION' },
               { label: '请假', value: 'LEAVE' },
+              { label: '晋升申请', value: 'PROMOTION' },
+              { label: '调薪申请', value: 'SALARY_ADJUST' },
               { label: '其他行政事项', value: 'OTHER' },
             ]} />
           </Form.Item>

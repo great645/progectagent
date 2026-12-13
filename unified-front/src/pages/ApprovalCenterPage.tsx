@@ -148,6 +148,7 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
           rowKey={(r: any) => `${r.source}-${r.sourceId}`}
           loading={loading}
           dataSource={filtered}
+          scroll={{ x: 1900 }}
           pagination={{ pageSize: 12, showSizeChanger: false }}
           columns={[
             { title: '提交时间', dataIndex: 'submittedAt', width: 160, render: time },

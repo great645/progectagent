@@ -33,11 +33,14 @@ public class OrgService {
         result.put("departments", jdbcTemplate.queryForList("""
                 SELECT d.id, d.code, d.name, d.type, d.manager, d.cost_center, d.headcount,
                        d.company_id, d.region_id, d.parent_dept_id, d.org_level, d.profit_center_code,
-                       c.name AS company_name, r.name AS region_name
+                       d.leader_employee_id, d.status, d.description, d.sort_no,
+                       c.name AS company_name, r.name AS region_name,
+                       le.name AS leader_name, le.employee_no AS leader_no
                 FROM public.md_department d
                 LEFT JOIN org.company c ON c.id = d.company_id
                 LEFT JOIN org.region r ON r.id = d.region_id
-                ORDER BY d.id
+                LEFT JOIN org.employee le ON le.id = d.leader_employee_id
+                ORDER BY d.org_level, d.sort_no, d.id
                 """));
         result.put("positions", jdbcTemplate.queryForList("""
                 SELECT id, code, name, job_level, status FROM org.position ORDER BY id
@@ -52,7 +55,11 @@ public class OrgService {
                 "departments", count("public.md_department"),
                 "positions", count("org.position"),
                 "titles", count("org.title"),
-                "employees", count("org.employee")
+                "employees", count("org.employee"),
+                "managers", jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM public.md_department WHERE leader_employee_id IS NOT NULL", Long.class),
+                "activeEmployees", jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) FROM org.employee WHERE status = 'ACTIVE'", Long.class)
         ));
         return result;
     }
@@ -60,9 +67,11 @@ public class OrgService {
     public List<Map<String, Object>> employees(String keyword) {
         String sql = """
                 SELECT e.id, e.employee_no, e.name, e.user_id, e.hire_date, e.leave_date, e.status,
-                       e.company_id, e.region_id, e.department_id, e.position_id, e.title_id,
+                       e.company_id, e.region_id, e.department_id, e.position_id, e.title_id, e.manager_id,
+                       e.email, e.phone, e.job_level, e.employment_type, e.work_location,
                        c.name AS company_name, r.name AS region_name, d.name AS department_name,
-                       p.name AS position_name, t.name AS title_name, u.username AS login_name
+                       d.code AS department_code, p.name AS position_name, t.name AS title_name,
+                       u.username AS login_name, m.name AS manager_name, m.employee_no AS manager_no
                 FROM org.employee e
                 LEFT JOIN org.company c ON c.id = e.company_id
                 LEFT JOIN org.region r ON r.id = e.region_id
@@ -70,6 +79,7 @@ public class OrgService {
                 LEFT JOIN org.position p ON p.id = e.position_id
                 LEFT JOIN org.title t ON t.id = e.title_id
                 LEFT JOIN public.sys_user u ON u.id = e.user_id
+                LEFT JOIN org.employee m ON m.id = e.manager_id
                 """;
         if (keyword == null || keyword.isBlank()) {
             return jdbcTemplate.queryForList(sql + " ORDER BY e.id");
@@ -90,13 +100,16 @@ public class OrgService {
         jdbcTemplate.update("""
                 INSERT INTO org.employee
                 (employee_no, name, user_id, company_id, region_id, department_id, position_id, title_id,
-                 manager_id, hire_date, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 manager_id, hire_date, status, email, phone, job_level, employment_type, work_location)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 employeeNo, name, num(body.get("userId")), num(body.get("companyId")),
                 num(body.get("regionId")), num(body.get("departmentId")), num(body.get("positionId")),
                 num(body.get("titleId")), num(body.get("managerId")), date(body.get("hireDate")),
-                body.get("status") == null ? "ACTIVE" : text(body.get("status")));
+                body.get("status") == null ? "ACTIVE" : text(body.get("status")),
+                body.get("email"), body.get("phone"), body.get("jobLevel"),
+                body.get("employmentType") == null ? "FULL_TIME" : text(body.get("employmentType")),
+                body.get("workLocation"));
         return employees(employeeNo).stream().findFirst().orElse(Map.of("employeeNo", employeeNo));
     }
 

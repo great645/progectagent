@@ -33,7 +33,8 @@ public class OaRequestController {
         StpUtil.checkLogin();
         String role = String.valueOf(StpUtil.getSession().get("role"));
         if (!"ADMIN".equals(role) && !"MANAGEMENT".equals(role) && !"SALES_MANAGER".equals(role)
-                && !"FINANCE".equals(role) && !"SUPPLY_CHAIN".equals(role)) {
+                && !"FINANCE".equals(role) && !"SUPPLY_CHAIN".equals(role)
+                && !"DEPT_MANAGER".equals(role) && !"HR".equals(role)) {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.FORBIDDEN, "仅部门主管/管理层可审批 OA");
         }
