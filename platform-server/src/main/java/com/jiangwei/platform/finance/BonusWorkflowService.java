@@ -1,6 +1,7 @@
 package com.jiangwei.platform.finance;
 
 import lombok.RequiredArgsConstructor;
+import com.jiangwei.platform.audit.AuditLogService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,6 +28,7 @@ public class BonusWorkflowService {
     private static final BigDecimal ANNUAL_PROFIT_RATE = new BigDecimal("0.0100");
 
     private final JdbcTemplate jdbcTemplate;
+    private final AuditLogService auditLogService;
 
     public Map<String, Object> overview(String month, int year) {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -36,6 +38,8 @@ public class BonusWorkflowService {
         result.put("annual", annualRows(year));
         result.put("ratings", ratings());
         result.put("annualRows", annualBonusRows(year));
+        result.put("departmentBonus", departmentBonus(month));
+        result.put("departmentFormula", "部门奖金 = 岗位绩效基数 × 部门 KPI 系数；适用于财务、供应链、研发、管理层等非销售部门");
         result.put("formula", Map.of(
                 "monthly", "月度奖金 = 销售额 × 0.5% × 回款系数 × 评级系数（回款率<80%时回款系数=0；≥80%时=min(1.2,回款率/80%)）",
                 "annual", "年终奖 =（年度销售额 × 0.2% + 年度毛利 × 1%）× 年度评级系数 × 在职月数 ÷ 12",
@@ -135,6 +139,14 @@ public class BonusWorkflowService {
                 """);
     }
 
+    public List<Map<String, Object>> departmentBonus(String month) {
+        return jdbcTemplate.queryForList("""
+                SELECT * FROM perf.department_bonus
+                WHERE to_char(period_month, 'YYYY-MM') = ?
+                ORDER BY id
+                """, month);
+    }
+
     @Transactional
     public Map<String, Object> createRating(Map<String, Object> body) {
         String period = String.valueOf(body.getOrDefault("periodMonth", "2026-11"));
@@ -153,6 +165,7 @@ public class BonusWorkflowService {
                     SET status = 'PENDING_FINANCE', dept_approved_by = 'dept', dept_approved_at = now()
                     WHERE id = ? AND status = 'PENDING_DEPT'
                     """, id);
+            auditLogService.log("RATING_DEPT_APPROVE", "perf.rating_adjustment", id, "部门主管通过绩效评级调整");
             return Map.of("id", id, "status", "PENDING_FINANCE");
         }
         jdbcTemplate.update("""
@@ -160,6 +173,7 @@ public class BonusWorkflowService {
                 SET status = 'APPROVED', finance_approved_by = 'finance', finance_approved_at = now()
                 WHERE id = ? AND status = 'PENDING_FINANCE'
                 """, id);
+        auditLogService.log("RATING_FINANCE_APPROVE", "perf.rating_adjustment", id, "财务主管批准绩效评级调整");
         return Map.of("id", id, "status", "APPROVED");
     }
 
@@ -177,9 +191,10 @@ public class BonusWorkflowService {
                     r.get("grossMargin"), r.get("grade"), r.get("baseRate"), r.get("collectionFactor"),
                     r.get("gradeFactor"), r.get("bonusAmount"));
         }
+        auditLogService.log("BONUS_MONTHLY_GENERATE", "perf.monthly_bonus", month,
+                "生成 " + month + " 月度奖金 " + rows.size() + " 条");
         return Map.of("generated", rows.size(), "month", month);
     }
-
     @Transactional
     public Map<String, Object> generateAnnual(int year) {
         List<Map<String, Object>> rows = annualRows(year);
@@ -192,6 +207,8 @@ public class BonusWorkflowService {
                     """, year, r.get("repId"), r.get("salesAmount"), r.get("grossProfit"),
                     r.get("annualGrade"), 12, r.get("amount"));
         }
+        auditLogService.log("BONUS_ANNUAL_GENERATE", "perf.annual_bonus", year,
+                "生成 " + year + " 年终奖 " + rows.size() + " 条");
         return Map.of("generated", rows.size(), "year", year);
     }
 
@@ -214,6 +231,7 @@ public class BonusWorkflowService {
                 UPDATE perf.annual_bonus SET management_status = 'APPROVED', status = 'APPROVED'
                 WHERE id = ? AND status = 'PENDING_MANAGEMENT'
                 """, id);
+        auditLogService.log("ANNUAL_BONUS_APPROVE", "perf.annual_bonus", id, "管理层批准年终奖");
         return Map.of("id", id, "status", "APPROVED");
     }
 

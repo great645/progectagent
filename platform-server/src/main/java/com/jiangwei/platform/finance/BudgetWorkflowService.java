@@ -1,6 +1,7 @@
 package com.jiangwei.platform.finance;
 
 import lombok.RequiredArgsConstructor;
+import com.jiangwei.platform.audit.AuditLogService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +22,7 @@ public class BudgetWorkflowService {
 
     private final JdbcTemplate jdbcTemplate;
     private final IncomeStatementService incomeStatementService;
+    private final AuditLogService auditLogService;
 
     public Map<String, Object> overview(int budgetYear) {
         Map<String, Object> prior = incomeStatementService.overview(budgetYear - 1);
@@ -75,9 +77,10 @@ public class BudgetWorkflowService {
                     """, id, departments[i], proposed.multiply(ratios[i]).setScale(2, RoundingMode.HALF_UP),
                     "按部门预算占比 " + ratios[i].multiply(BigDecimal.valueOf(100)) + "% 拆分");
         }
+        auditLogService.log("BUDGET_PROPOSE", "fin.budget_proposal", id,
+                "生成 " + budgetYear + " 年度预算建议：" + proposed);
         return Map.of("proposalId", id, "proposedBudget", proposed, "formula", formula);
     }
-
     public List<Map<String, Object>> proposals(int budgetYear) {
         return jdbcTemplate.queryForList("""
                 SELECT * FROM fin.budget_proposal WHERE budget_year = ? ORDER BY id DESC
@@ -123,6 +126,7 @@ public class BudgetWorkflowService {
                 UPDATE fin.budget_proposal SET status = 'APPROVED', shareholder_ceo_approved_by = 'shareholder_ceo'
                 WHERE id = ? AND status = 'PENDING_SHAREHOLDER_CEO'
                 """, id);
+        auditLogService.log("BUDGET_FINAL_APPROVE", "fin.budget_proposal", id, "股东会+CEO确认年度预算");
         return Map.of("id", id, "status", "APPROVED");
     }
 

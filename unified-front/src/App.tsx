@@ -23,10 +23,9 @@ import FinancePayrollAdjustmentPage from '@/pages/FinancePayrollAdjustmentPage';
 import PayrollPaymentPage from '@/pages/PayrollPaymentPage';
 import BonusPage from '@/pages/BonusPage';
 import BudgetPage from '@/pages/BudgetPage';
-import IncomeStatementPage from '@/pages/IncomeStatementPage';
 import SalesPerformancePage from '@/pages/SalesPerformancePage';
-import AcceptancePage from '@/pages/AcceptancePage';
-import ApprovalPage from '@/pages/ApprovalPage';
+import AuditLogPage from '@/pages/AuditLogPage';
+import ApprovalCenterPage from '@/pages/ApprovalCenterPage';
 
 export function homeForRole(_role?: string | null): string {
   return '/terminal-warning';
@@ -149,10 +148,12 @@ export default function App() {
         <Route path="finance/payroll-payments" element={<PrivateRoute><PayrollPaymentPage /></PrivateRoute>} />
         <Route path="finance/bonus" element={<PrivateRoute><BonusPage /></PrivateRoute>} />
         <Route path="finance/budget" element={<PrivateRoute><BudgetPage /></PrivateRoute>} />
-        <Route path="finance/income-statement" element={<PrivateRoute><IncomeStatementPage /></PrivateRoute>} />
+        <Route path="finance/income-statement" element={<Navigate to="/finance" replace />} />
         <Route path="sales-performance" element={<PrivateRoute><SalesPerformancePage /></PrivateRoute>} />
-        <Route path="acceptance" element={<PrivateRoute><AcceptancePage /></PrivateRoute>} />
-        <Route path="approvals" element={<PrivateRoute><ApprovalPage /></PrivateRoute>} />
+        <Route path="approval-center" element={<PrivateRoute><ApprovalCenterPage /></PrivateRoute>} />
+        <Route path="approvals" element={<Navigate to="/approval-center" replace />} />
+        <Route path="audit" element={<PrivateRoute><AuditLogPage /></PrivateRoute>} />
+        <Route path="acceptance" element={<Navigate to="/audit" replace />} />
         <Route path="management" element={<Navigate to="/master-data" replace />} />
         <Route path="sales" element={<Navigate to="/sales-performance" replace />} />
       </Route>

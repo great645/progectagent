@@ -138,16 +138,6 @@ export default function TerminalReviewPage() {
         <Col xs={12} lg={4}><MetricCard label="不适用" value={summary.exempt} tone="violet" hint="不进入风险队列" /></Col>
       </Row>
 
-      <Alert
-        className="!mt-4"
-        type="info"
-        showIcon
-        icon={<SafetyCertificateOutlined />}
-        message="两票制是什么：药品从生产企业到公立医院，原则上只允许“生产→流通、流通→医院”两道购销发票。"
-        description="本系统计算范围：终端类型 + 政策上限 + 实际发票链；只统计销售发票，物流/委托配送和集团内部调拨不计层；证据不足输出 DATA_GAP；99 层是兜底不适用规则，不进入风险队列。"
-        action={<Button size="small" onClick={() => setHelpOpen(true)}>完整口径</Button>}
-      />
-
       <Card className="!mt-4" styles={{ body: { padding: 12 } }}>
         <Row gutter={[14, 14]}>
           <Col xs={24} lg={8}>

@@ -1,6 +1,7 @@
 package com.jiangwei.platform.finance;
 
 import lombok.RequiredArgsConstructor;
+import com.jiangwei.platform.audit.AuditLogService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +21,7 @@ import java.util.Map;
 public class PayrollWorkflowService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final AuditLogService auditLogService;
 
     public Map<String, Object> overview(String month) {
         String m = month == null || month.isBlank() ? "2026-11" : month;
@@ -90,6 +92,7 @@ public class PayrollWorkflowService {
                 body.getOrDefault("reason", ""));
         Long id = jdbcTemplate.queryForObject(
                 "SELECT id FROM fin.payroll_adjustment WHERE adjustment_no = ?", Long.class, no);
+        auditLogService.log("PAYROLL_CREATE", "fin.payroll_adjustment", id, "创建工资调整单 " + no);
         return Map.of("id", id, "adjustmentNo", no, "status", "PENDING_FINANCE");
     }
 
@@ -100,6 +103,7 @@ public class PayrollWorkflowService {
                 SET status = 'PENDING_MANAGEMENT', finance_approved_by = 'finance', finance_approved_at = now()
                 WHERE id = ? AND status IN ('DRAFT','PENDING','PENDING_FINANCE')
                 """, id);
+        auditLogService.log("PAYROLL_FINANCE_APPROVE", "fin.payroll_adjustment", id, "财务主管审批工资调整");
         return Map.of("id", id, "status", "PENDING_MANAGEMENT");
     }
 
@@ -110,6 +114,7 @@ public class PayrollWorkflowService {
                 SET status = 'APPROVED', management_approved_by = 'management', management_approved_at = now()
                 WHERE id = ? AND status = 'PENDING_MANAGEMENT'
                 """, id);
+        auditLogService.log("PAYROLL_MANAGEMENT_APPROVE", "fin.payroll_adjustment", id, "管理层批准工资调整");
         return Map.of("id", id, "status", "APPROVED");
     }
 
@@ -138,6 +143,8 @@ public class PayrollWorkflowService {
                     item.get("department_id"), item.get("amount"), item.get("employee_name"),
                     item.get("adjustment_id"));
         }
+        auditLogService.log("PAYROLL_BATCH_CREATE", "fin.payroll_batch", batchId,
+                "创建工资支付批次 " + batchNo + "，金额 " + total);
         return Map.of("created", true, "batchId", batchId, "batchNo", batchNo,
                 "total", total, "lineCount", items.size(), "status", "DRAFT");
     }
@@ -172,6 +179,7 @@ public class PayrollWorkflowService {
                 UPDATE fin.payroll_batch SET status = 'PENDING_FINANCE', submitted_at = now()
                 WHERE id = ? AND status = 'DRAFT'
                 """, id);
+        auditLogService.log("PAYROLL_BATCH_SUBMIT", "fin.payroll_batch", id, "提交工资支付批次");
         return Map.of("id", id, "status", "PENDING_FINANCE");
     }
 
@@ -181,6 +189,7 @@ public class PayrollWorkflowService {
                        finance_approved_at = now()
                 WHERE id = ? AND status = 'PENDING_FINANCE'
                 """, id);
+        auditLogService.log("PAYROLL_BATCH_FINANCE_APPROVE", "fin.payroll_batch", id, "财务主管批准工资支付批次");
         return Map.of("id", id, "status", "APPROVED");
     }
 
@@ -189,6 +198,7 @@ public class PayrollWorkflowService {
                 UPDATE fin.payroll_batch SET status = 'DISPATCHED', dispatched_at = now()
                 WHERE id = ? AND status = 'APPROVED'
                 """, id);
+        auditLogService.log("PAYROLL_BATCH_DISPATCH", "fin.payroll_batch", id, "投送财会统一发放工资");
         return Map.of("id", id, "status", "DISPATCHED");
     }
 

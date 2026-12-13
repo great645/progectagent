@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { App, Button, Card, Col, Row, Table, Tabs, Tag } from 'antd';
 import { financeApi } from '@/api/financeApi';
+import { incomeStatementApi } from '@/api/financeWorkflowApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
 
 function money(v: any) {
@@ -11,6 +12,7 @@ function money(v: any) {
 export default function FinancePage() {
   const { message } = App.useApp();
   const [data, setData] = useState<any>(null);
+  const [income, setIncome] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
   const load = () => {
@@ -22,6 +24,11 @@ export default function FinancePage() {
   };
 
   useEffect(() => { load(); }, []);
+  useEffect(() => {
+    incomeStatementApi.overview(2026)
+      .then((res) => setIncome(res.data.data))
+      .catch(() => message.error('收支总览加载失败'));
+  }, [message]);
 
   const approvePayroll = async (id: number) => {
     try {
@@ -229,6 +236,32 @@ export default function FinancePage() {
                 />
               ),
             },
+          ]}
+        />
+      </Card>
+
+      <Card className="!mt-4" title="收支总览（与财务总览合并）" styles={{ body: { padding: 14 } }}>
+        <Row gutter={[12, 12]} className="mb-3">
+          <Col span={6}><MetricCard label="营业收入" value={money(income?.revenue)} tone="green" /></Col>
+          <Col span={6}><MetricCard label="药品/原材料成本" value={money(income?.cogs)} tone="amber" /></Col>
+          <Col span={6}><MetricCard label="研发成本" value={money(income?.rndCost)} tone="violet" /></Col>
+          <Col span={6}><MetricCard label="净利润（含研发）" value={money(income?.netProfitWithRnd)} tone="green" /></Col>
+        </Row>
+        <Row gutter={[12, 12]} className="mb-3">
+          <Col span={6}><MetricCard label="工资成本" value={money(income?.salaryCost)} /></Col>
+          <Col span={6}><MetricCard label="奖金成本" value={money(income?.bonusCost)} tone="violet" /></Col>
+          <Col span={6}><MetricCard label="所得税费用" value={money(income?.incomeTax)} tone="red" /></Col>
+          <Col span={6}><MetricCard label="净利润（不含研发）" value={money(income?.netProfitWithoutRnd)} tone="green" /></Col>
+        </Row>
+        <Table
+          size="small"
+          rowKey="name"
+          dataSource={income?.lines || []}
+          pagination={false}
+          columns={[
+            { title: '项目', dataIndex: 'name', width: 260 },
+            { title: '金额', dataIndex: 'amount', align: 'right', width: 160, render: (v: any) => <span className={Number(v) < 0 ? 'text-red-600' : ''}>{money(v)}</span> },
+            { title: '口径 / 说明', dataIndex: 'note' },
           ]}
         />
       </Card>

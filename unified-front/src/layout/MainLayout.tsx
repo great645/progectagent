@@ -47,8 +47,10 @@ const ROUTE_TAGS: Record<string, string> = {
   '/finance/budget': '费用与预算',
   '/finance/income-statement': '收支总表',
   '/sales-performance': '销售绩效',
-  '/acceptance': '全局验收',
-  '/approvals': '统一审批',
+  '/acceptance': '操作日志',
+  '/approvals': '审批中心',
+  '/audit': '操作日志',
+  '/approval-center': '审批中心',
   '/chat': '智能体',
   '/kb': '知识库',
   '/eval': '效果评估',
@@ -108,7 +110,6 @@ export default function MainLayout() {
                 { key: '/finance/payroll-payments', icon: <AccountBookOutlined />, label: '工资支付' },
                 { key: '/finance/bonus', icon: <CalculatorOutlined />, label: '绩效奖金' },
                 { key: '/finance/budget', icon: <LineChartOutlined />, label: '费用与预算' },
-                { key: '/finance/income-statement', icon: <AuditOutlined />, label: '收支总表' },
               ]
             : canBonus
               ? [{ key: '/finance/bonus', icon: <CalculatorOutlined />, label: '绩效奖金' }]
@@ -119,8 +120,8 @@ export default function MainLayout() {
     ...(canApprovals
       ? [
           { type: 'group' as const, label: '平台治理', key: 'group-governance' },
-          { key: '/approvals', icon: <AuditOutlined />, label: '统一审批' },
-          ...(canGovernance ? [{ key: '/acceptance', icon: <DashboardOutlined />, label: '全局验收' }] : []),
+          { key: '/approval-center', icon: <AuditOutlined />, label: '审批中心' },
+          ...(canGovernance ? [{ key: '/audit', icon: <DashboardOutlined />, label: '操作日志' }] : []),
         ]
       : []),
     { type: 'group' as const, label: '智能助手', key: 'group-chat' },
@@ -204,18 +205,6 @@ export default function MainLayout() {
           style={{ background: 'transparent' }}
         />
 
-        <div className="absolute bottom-4 left-0 right-0 px-4">
-          {!collapsed && (
-            <div className="glass-card p-3 text-center">
-              <div className="text-xs text-gray-500">文档 + 数据 · 统一问答</div>
-              <div className="flex justify-center mt-1">
-                <Tag color={isSalesUser ? 'cyan' : 'purple'} className="!text-[10px] !m-0 !py-0">
-                  {roleLabel || '未登录'}
-                </Tag>
-              </div>
-            </div>
-          )}
-        </div>
       </Sider>
 
       <Layout>

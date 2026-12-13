@@ -1,6 +1,7 @@
 package com.jiangwei.platform.masterdata;
 
 import cn.dev33.satoken.stp.StpUtil;
+import com.jiangwei.platform.audit.AuditLogService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -19,9 +20,11 @@ import java.util.Map;
 public class TerminalTwoInvoiceService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final AuditLogService auditLogService;
 
-    public TerminalTwoInvoiceService(JdbcTemplate jdbcTemplate) {
+    public TerminalTwoInvoiceService(JdbcTemplate jdbcTemplate, AuditLogService auditLogService) {
         this.jdbcTemplate = jdbcTemplate;
+        this.auditLogService = auditLogService;
     }
 
     public List<Map<String, Object>> list() {
@@ -57,6 +60,8 @@ public class TerminalTwoInvoiceService {
                     VALUES (?, ?, ?, 'OPEN', ?)
                     """, id, assigneeRole, reviewer, note);
         }
+        auditLogService.log("TWO_INVOICE_REVIEW", "terminal_warning_record", id,
+                "复核两票制预警：" + status + "，" + note);
         return evaluateById(id);
     }
 

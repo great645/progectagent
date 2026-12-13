@@ -17,6 +17,7 @@ export default function PayrollPaymentPage() {
   const [loading, setLoading] = useState(true);
   const [checked, setChecked] = useState(false);
   const [detail, setDetail] = useState<any>(null);
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -32,10 +33,10 @@ export default function PayrollPaymentPage() {
     const map = new Map<string, any>();
     for (const item of data?.candidates || []) {
       const key = `${item.region_name || '未分配大区'} / ${item.department_name || '未分配部门'}`;
-      if (!map.has(key)) map.set(key, { key, region: item.region_name || '未分配大区', department: item.department_name || '未分配部门', amount: 0, children: [] });
+      if (!map.has(key)) map.set(key, { key, region: item.region_name || '未分配大区', department: item.department_name || '未分配部门', amount: 0, people: [] });
       const group = map.get(key);
       group.amount += Number(item.amount || 0);
-      group.children.push({
+      group.people.push({
         key: `person-${item.adjustment_id}`,
         person: item.employee_name || '未绑定员工',
         employeeNo: item.employee_no,
@@ -48,6 +49,11 @@ export default function PayrollPaymentPage() {
   }, [data]);
 
   const total = groups.reduce((s, g) => s + g.amount, 0);
+  const selectedGroup = groups.find((g) => g.key === selectedGroupKey) || groups[0];
+
+  useEffect(() => {
+    if (groups.length > 0 && !selectedGroupKey) setSelectedGroupKey(groups[0].key);
+  }, [groups, selectedGroupKey]);
 
   const createAndSubmit = async () => {
     if (!checked) {
@@ -125,31 +131,36 @@ export default function PayrollPaymentPage() {
           loading={loading}
           dataSource={groups}
           pagination={false}
-          expandable={{
-            childrenColumnName: 'children',
-            expandedRowRender: (group: any) => (
-              <Table
-                size="small"
-                rowKey="key"
-                pagination={false}
-                dataSource={group.children}
-                columns={[
-                  { title: '人员', dataIndex: 'person', width: 120 },
-                  { title: '工号', dataIndex: 'employeeNo', width: 120 },
-                  { title: '调整单', dataIndex: 'adjustmentNo', width: 180 },
-                  { title: '金额', dataIndex: 'amount', width: 100, align: 'right', render: (v: any) => `¥${Number(v || 0).toLocaleString()}` },
-                  { title: '原因', dataIndex: 'reason' },
-                ]}
-              />
-            ),
-          }}
+          rowClassName={(r: any) => r.key === selectedGroup?.key ? 'bg-blue-50' : ''}
+          onRow={(r: any) => ({ onClick: () => setSelectedGroupKey(r.key) })}
           columns={[
             { title: '大区', dataIndex: 'region', width: 130 },
             { title: '部门', dataIndex: 'department', width: 140 },
-            { title: '人数', width: 80, render: (_v, r: any) => r.children.length },
+            { title: '人数', width: 80, render: (_v, r: any) => r.people?.length || 0 },
             { title: '待支付金额', dataIndex: 'amount', align: 'right', render: (v: any) => `¥${Number(v || 0).toLocaleString()}` },
+            { title: '操作', width: 100, render: (_v, r: any) => <Button size="small" onClick={(e) => { e.stopPropagation(); setSelectedGroupKey(r.key); }}>查看人员</Button> },
           ]}
         />
+        {selectedGroup && (
+          <div className="mt-3 rounded border border-slate-200">
+            <div className="border-b border-slate-100 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-600">
+              {selectedGroup.region} / {selectedGroup.department} · 人员明细
+            </div>
+            <Table
+              size="small"
+              rowKey="key"
+              pagination={false}
+              dataSource={selectedGroup.people}
+              columns={[
+                { title: '人员', dataIndex: 'person', width: 120 },
+                { title: '工号', dataIndex: 'employeeNo', width: 120 },
+                { title: '调整单', dataIndex: 'adjustmentNo', width: 180 },
+                { title: '金额', dataIndex: 'amount', width: 100, align: 'right', render: (v: any) => `¥${Number(v || 0).toLocaleString()}` },
+                { title: '原因', dataIndex: 'reason' },
+              ]}
+            />
+          </div>
+        )}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
           <Checkbox checked={checked} onChange={(e) => setChecked(e.target.checked)}>
             我已核对本月待支付明细、人员和金额

@@ -1,6 +1,7 @@
 package com.jiangwei.platform.finance;
 
 import lombok.RequiredArgsConstructor;
+import com.jiangwei.platform.audit.AuditLogService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +20,7 @@ public class ApprovalService {
 
     private final JdbcTemplate jdbcTemplate;
     private final FinanceService financeService;
+    private final AuditLogService auditLogService;
 
     public List<Map<String, Object>> pending() {
         return jdbcTemplate.queryForList("""
@@ -98,6 +100,8 @@ public class ApprovalService {
         result.put("currentStep", resultStatus.equals("PENDING") ? currentStep + 1 : currentStep);
         result.put("totalSteps", totalSteps);
         result.put("nextStepRole", nextStepRole);
+        auditLogService.log("APPROVAL_ACTION", "biz_approval", id,
+                "审批 " + row.get("approval_no") + "：" + resultStatus + "，意见：" + comment);
         return result;
     }
 }

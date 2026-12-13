@@ -60,7 +60,7 @@ export default function BonusPage() {
       />
       <div className="report-page-kpis">
         <MetricCard label="本月月度奖金" value={money(monthly.reduce((s: number, r: any) => s + Number(r.bonusAmount || 0), 0))} tone="violet" />
-        <MetricCard label="年度奖金试算" value={money(annual.reduce((s: number, r: any) => s + Number(r.amount || 0), 0))} tone="green" />
+        <MetricCard label="非销售部门奖金" value={money((data?.departmentBonus || []).reduce((s: number, r: any) => s + Number(r.amount || 0), 0))} tone="blue" />
         <MetricCard label="待审批评级" value={ratings.filter((r: any) => r.status !== 'APPROVED').length} tone="amber" />
         <MetricCard label="年终奖待审批" value={annualRows.filter((r: any) => r.status !== 'APPROVED').length} tone="red" />
       </div>
@@ -107,6 +107,37 @@ export default function BonusPage() {
                       { title: '回款系数', dataIndex: 'collectionFactor', width: 90, align: 'right' },
                       { title: '评级系数', dataIndex: 'gradeFactor', width: 90, align: 'right' },
                       { title: '月度奖金', dataIndex: 'bonusAmount', width: 110, align: 'right', render: money },
+                    ]}
+                  />
+                </>
+              ),
+            },
+            {
+              key: 'department',
+              label: '部门绩效奖金',
+              children: (
+                <>
+                  <Alert
+                    className="!mb-3"
+                    type="info"
+                    showIcon
+                    message={data?.departmentFormula}
+                    description="销售代表按月度销售额/回款/毛利计算；财务、供应链、研发、管理层按岗位绩效基数和部门 KPI 计算，不走 ToB 销售额公式。"
+                  />
+                  <Table
+                    size="small"
+                    rowKey="id"
+                    dataSource={data?.departmentBonus || []}
+                    pagination={false}
+                    locale={{ emptyText: '本月暂无部门奖金记录' }}
+                    columns={[
+                      { title: '部门', dataIndex: 'department_name', width: 130 },
+                      { title: '人员/团队', dataIndex: 'employee_name', width: 120 },
+                      { title: 'KPI 得分', dataIndex: 'kpi_score', width: 100, align: 'right' },
+                      { title: '岗位基数', dataIndex: 'base_amount', width: 110, align: 'right', render: money },
+                      { title: '系数', dataIndex: 'coefficient', width: 80, align: 'right' },
+                      { title: '部门奖金', dataIndex: 'amount', width: 110, align: 'right', render: money },
+                      { title: '状态', dataIndex: 'status', width: 100, render: (v: string) => <Tag color="blue">{v}</Tag> },
                     ]}
                   />
                 </>
