@@ -215,20 +215,23 @@ public class BonusWorkflowService {
     public Map<String, Object> approveAnnual(long id, String stage) {
         if ("DEPT".equalsIgnoreCase(stage)) {
             jdbcTemplate.update("""
-                    UPDATE perf.annual_bonus SET dept_status = 'APPROVED', status = 'PENDING_FINANCE'
+                    UPDATE perf.annual_bonus SET dept_status = 'APPROVED', status = 'PENDING_FINANCE',
+                           dept_approved_by = '部门主管', dept_approved_at = now()
                     WHERE id = ? AND status = 'PENDING_DEPT'
                     """, id);
             return Map.of("id", id, "status", "PENDING_FINANCE");
         }
         if ("FINANCE".equalsIgnoreCase(stage)) {
             jdbcTemplate.update("""
-                    UPDATE perf.annual_bonus SET finance_status = 'APPROVED', status = 'PENDING_MANAGEMENT'
+                    UPDATE perf.annual_bonus SET finance_status = 'APPROVED', status = 'PENDING_MANAGEMENT',
+                           finance_approved_by = '财务主管', finance_approved_at = now()
                     WHERE id = ? AND status = 'PENDING_FINANCE'
                     """, id);
             return Map.of("id", id, "status", "PENDING_MANAGEMENT");
         }
         jdbcTemplate.update("""
-                UPDATE perf.annual_bonus SET management_status = 'APPROVED', status = 'APPROVED'
+                UPDATE perf.annual_bonus SET management_status = 'APPROVED', status = 'APPROVED',
+                       management_approved_by = '管理层', management_approved_at = now()
                 WHERE id = ? AND status = 'PENDING_MANAGEMENT'
                 """, id);
         auditLogService.log("ANNUAL_BONUS_APPROVE", "perf.annual_bonus", id, "管理层批准年终奖");

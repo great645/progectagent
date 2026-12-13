@@ -1,50 +1,71 @@
-import { useCallback, useEffect, useState } from 'react';
-import { App, Button, Card, Col, Input, Row, Table, Tabs, Tag } from 'antd';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { App, Button, Card, Input, Segmented, Table, Tag } from 'antd';
 import { CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import { approvalApi } from '@/api/approvalApi';
 import { payrollApi, bonusApi, budgetApi } from '@/api/financeWorkflowApi';
+import { oaApi } from '@/api/oaApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
 
-function money(v: any) {
-  return `¥${Number(v || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
-}
-
-const STATUS: Record<string, string> = {
-  PENDING_FINANCE: '待财务主管',
-  PENDING_MANAGEMENT: '待管理层',
-  PENDING_DEPT: '待部门主管',
-  PENDING_SHAREHOLDER_CEO: '待股东会+CEO',
-  PENDING: '待审批',
+const STATUS: Record<string, { color: string; label: string }> = {
+  PENDING: { color: 'orange', label: '审批中' },
+  PENDING_FINANCE: { color: 'orange', label: '审批中' },
+  PENDING_MANAGEMENT: { color: 'blue', label: '审批中' },
+  PENDING_DEPT: { color: 'orange', label: '审批中' },
+  PENDING_SHAREHOLDER_CEO: { color: 'purple', label: '审批中' },
+  APPROVED: { color: 'green', label: '已通过' },
+  DISPATCHED: { color: 'green', label: '已通过' },
+  REJECTED: { color: 'red', label: '已驳回' },
 };
 
-export default function ApprovalCenterPage() {
+const CATEGORY: Record<string, string> = {
+  FINANCE: '财务审批',
+  PERFORMANCE: '业务审批',
+  BUSINESS: '业务审批',
+  OA: 'OA审批',
+};
+
+function money(v: any) {
+  if (v === null || v === undefined || v === '') return '—';
+  return `¥${Number(v).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
+}
+
+function time(v: any) {
+  return v ? String(v).replace('T', ' ').slice(0, 19) : '—';
+}
+
+export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'finance' }) {
   const { message } = App.useApp();
-  const [generic, setGeneric] = useState<any[]>([]);
-  const [payroll, setPayroll] = useState<any[]>([]);
-  const [ratings, setRatings] = useState<any[]>([]);
-  const [annual, setAnnual] = useState<any[]>([]);
-  const [budget, setBudget] = useState<any[]>([]);
-  const [comment, setComment] = useState('');
+  const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [status, setStatus] = useState('ALL');
+  const [category, setCategory] = useState(mode === 'finance' ? 'FINANCE' : 'ALL');
+  const [keyword, setKeyword] = useState('');
+  const [comment, setComment] = useState('');
 
   const load = useCallback(() => {
     setLoading(true);
-    Promise.all([
-      approvalApi.pending(),
-      payrollApi.adjustments(),
-      bonusApi.overview('2026-11', 2026),
-      budgetApi.overview(2027),
-    ]).then(([g, p, b, bu]) => {
-      setGeneric(g.data.data || []);
-      setPayroll((p.data.data || []).filter((x: any) => ['PENDING_FINANCE', 'PENDING_MANAGEMENT'].includes(x.status)));
-      setRatings((b.data.data?.ratings || []).filter((x: any) => ['PENDING_DEPT', 'PENDING_FINANCE'].includes(x.status)));
-      setAnnual((b.data.data?.annualRows || []).filter((x: any) => x.status !== 'APPROVED'));
-      setBudget((bu.data.data?.proposals || []).filter((x: any) => x.status !== 'APPROVED'));
-    }).catch(() => message.error('审批中心数据加载失败'))
-      .finally(() => setLoading(false));
+    approvalApi.center().then((res) => setRows(res.data.data || []))
+      .catch(() => message.error('审批中心加载失败')).finally(() => setLoading(false));
   }, [message]);
 
   useEffect(() => { load(); }, [load]);
+
+  const filtered = useMemo(() => rows.filter((r) => {
+    const categoryOk = category === 'ALL' || r.category === category;
+    if (!categoryOk) return false;
+    const statusOk = status === 'ALL' || (status === 'PENDING' ? String(r.status).startsWith('PENDING') : r.status === status);
+    const k = keyword.trim().toLowerCase();
+    const text = `${r.approvalNo} ${r.typeLabel} ${r.title} ${r.applicant} ${r.approver} ${r.info}`.toLowerCase();
+    return statusOk && (!k || text.includes(k));
+  }), [rows, status, category, keyword]);
+
+  const categoryRows = useMemo(
+    () => rows.filter((r) => category === 'ALL' || r.category === category),
+    [rows, category],
+  );
+  const pending = categoryRows.filter((r) => String(r.status).startsWith('PENDING')).length;
+  const approved = categoryRows.filter((r) => ['APPROVED', 'DISPATCHED'].includes(r.status)).length;
+  const rejected = categoryRows.filter((r) => r.status === 'REJECTED').length;
 
   const run = async (fn: () => Promise<any>, ok: string) => {
     try {
@@ -56,135 +77,99 @@ export default function ApprovalCenterPage() {
     }
   };
 
-  const total = generic.length + payroll.length + ratings.length + annual.length + budget.length;
+  const approveAction = (r: any, decision: 'APPROVED' | 'REJECTED') => {
+    const id = r.sourceId;
+    if (r.source === 'GENERIC') return run(() => approvalApi.act(id, decision, comment), decision === 'APPROVED' ? '已通过当前节点' : '已驳回');
+    if (r.source === 'PAYROLL') {
+      if (r.status === 'PENDING_FINANCE') return run(() => payrollApi.financeApproveAdjustment(id), '财务主管已通过');
+      if (r.status === 'PENDING_MANAGEMENT') return run(() => payrollApi.managementApproveAdjustment(id), '管理层已批准');
+    }
+    if (r.source === 'RATING') {
+      if (r.status === 'PENDING_DEPT') return run(() => bonusApi.deptApproveRating(id), '部门主管已通过');
+      if (r.status === 'PENDING_FINANCE') return run(() => bonusApi.financeApproveRating(id), '财务主管已批准');
+    }
+    if (r.source === 'ANNUAL_BONUS') {
+      if (r.status === 'PENDING_DEPT') return run(() => bonusApi.deptApproveAnnual(id), '部门主管已通过');
+      if (r.status === 'PENDING_FINANCE') return run(() => bonusApi.financeApproveAnnual(id), '财务主管已通过');
+      if (r.status === 'PENDING_MANAGEMENT') return run(() => bonusApi.managementApproveAnnual(id), '管理层已批准');
+    }
+    if (r.source === 'BUDGET') {
+      if (r.status === 'PENDING_FINANCE') return run(() => budgetApi.approve(id, 'FINANCE'), '财务主管已通过');
+      if (r.status === 'PENDING_MANAGEMENT') return run(() => budgetApi.approve(id, 'MANAGEMENT'), '管理层已通过');
+      if (r.status === 'PENDING_SHAREHOLDER_CEO') return run(() => budgetApi.approve(id, 'SHAREHOLDER_CEO'), '股东会+CEO已确认');
+    }
+    if (r.source === 'OA') return run(() => oaApi.approve(id, decision, comment), decision === 'APPROVED' ? '已通过当前节点' : '已驳回');
+    return Promise.resolve();
+  };
+
+  const tabs = mode === 'finance'
+    ? [{ label: '财务审批', value: 'FINANCE' }]
+    : [
+        { label: '全部', value: 'ALL' },
+        { label: 'OA审批', value: 'OA' },
+        { label: '财务审批', value: 'FINANCE' },
+        { label: '业务审批', value: 'BUSINESS' },
+      ];
 
   return (
     <div>
       <PageHeader
-        title="审批中心"
-        subtitle="统一查看通用审批、工资调整、绩效评级、年终奖和年度预算，按节点转交对应角色"
-        extra={<Tag color="blue">多级审批</Tag>}
+        title={mode === 'finance' ? '财务审批' : '审批中心'}
+        subtitle="全部审批事件：审批中、已通过、已驳回；展示申请人、审批人、审批信息和审批时间"
+        extra={<Tag color="blue">全量审批</Tag>}
       />
       <div className="report-page-kpis">
-        <MetricCard label="待办总数" value={total} tone="amber" />
-        <MetricCard label="通用审批" value={generic.length} />
-        <MetricCard label="工资调整" value={payroll.length} tone="violet" />
-        <MetricCard label="绩效/年终/预算" value={ratings.length + annual.length + budget.length} tone="blue" />
+        <MetricCard label="全部事件" value={categoryRows.length} />
+        <MetricCard label="审批中" value={pending} tone="amber" />
+        <MetricCard label="已通过" value={approved} tone="green" />
+        <MetricCard label="已驳回" value={rejected} tone="red" />
       </div>
 
       <Card className="!mt-4" styles={{ body: { padding: 12 } }}>
-        <div className="mb-3">
-          <Input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="审批意见（通用审批使用）" style={{ width: 360 }} />
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <Segmented
+            value={status}
+            onChange={(v) => setStatus(String(v))}
+            options={[
+              { label: '全部状态', value: 'ALL' },
+              { label: '审批中', value: 'PENDING' },
+              { label: '已通过', value: 'APPROVED' },
+              { label: '已驳回', value: 'REJECTED' },
+            ]}
+          />
+          <Input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="审批意见（通用/OA 使用）" style={{ width: 280 }} />
+          <Input allowClear value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="搜索审批单/申请人/审批人" style={{ width: 280 }} />
         </div>
-        <Tabs
-          items={[
+        {mode !== 'finance' && (
+          <Segmented className="!mb-3" value={category} onChange={(v) => setCategory(String(v))} options={tabs} />
+        )}
+        <Table
+          size="small"
+          rowKey={(r: any) => `${r.source}-${r.sourceId}`}
+          loading={loading}
+          dataSource={filtered}
+          pagination={{ pageSize: 12, showSizeChanger: false }}
+          columns={[
+            { title: '提交时间', dataIndex: 'submittedAt', width: 160, render: time },
+            { title: '审批单', dataIndex: 'approvalNo', width: 170 },
+            { title: '类型', dataIndex: 'typeLabel', width: 170, render: (v: string, r: any) => <Tag>{v} · {CATEGORY[r.category] || r.category}</Tag> },
+            { title: '事件/标题', dataIndex: 'title', ellipsis: true },
+            { title: '申请人', dataIndex: 'applicant', width: 100 },
+            { title: '审批人', dataIndex: 'approver', width: 100 },
+            { title: '金额', dataIndex: 'amount', width: 110, align: 'right', render: money },
+            { title: '状态', dataIndex: 'status', width: 90, render: (v: string) => <Tag color={STATUS[v]?.color}>{STATUS[v]?.label || v}</Tag> },
+            { title: '审批信息', dataIndex: 'info', ellipsis: true },
+            { title: '审批时间', dataIndex: 'approvedAt', width: 160, render: time },
             {
-              key: 'generic',
-              label: `通用审批 ${generic.length}`,
-              children: (
-                <Table
-                  size="small" rowKey="id" loading={loading} dataSource={generic} pagination={false}
-                  columns={[
-                    { title: '审批单', dataIndex: 'approval_no', width: 190 },
-                    { title: '类型', dataIndex: 'type', width: 130 },
-                    { title: '标题', dataIndex: 'title', ellipsis: true },
-                    { title: '金额', dataIndex: 'amount', width: 110, align: 'right', render: money },
-                    { title: '状态', dataIndex: 'status', width: 100, render: (v: string) => <Tag color="orange">{STATUS[v] || v}</Tag> },
-                    { title: '操作', width: 160, render: (_v, r: any) => (
-                      <div className="flex gap-1">
-                        <Button size="small" type="primary" icon={<CheckOutlined />} onClick={() => run(() => approvalApi.act(r.id, 'APPROVED', comment), '已通过当前节点')}>通过</Button>
-                        <Button size="small" danger icon={<CloseOutlined />} onClick={() => run(() => approvalApi.act(r.id, 'REJECTED', comment), '已驳回')}>驳回</Button>
-                      </div>
-                    ) },
-                  ]}
-                />
-              ),
-            },
-            {
-              key: 'payroll',
-              label: `工资调整 ${payroll.length}`,
-              children: (
-                <Table
-                  size="small" rowKey="id" loading={loading} dataSource={payroll} pagination={false}
-                  columns={[
-                    { title: '调整单', dataIndex: 'adjustment_no', width: 180 },
-                    { title: '员工', dataIndex: 'employee_name', width: 100 },
-                    { title: '金额', dataIndex: 'amount', width: 100, align: 'right', render: money },
-                    { title: '状态', dataIndex: 'status', width: 130, render: (v: string) => <Tag color="orange">{STATUS[v] || v}</Tag> },
-                    { title: '操作', width: 180, render: (_v, r: any) => (
-                      <div className="flex gap-1">
-                        {r.status === 'PENDING_FINANCE' && <Button size="small" onClick={() => run(() => payrollApi.financeApproveAdjustment(r.id), '财务主管已通过')}>财务主管</Button>}
-                        {r.status === 'PENDING_MANAGEMENT' && <Button size="small" type="primary" onClick={() => run(() => payrollApi.managementApproveAdjustment(r.id), '管理层已批准')}>管理层</Button>}
-                      </div>
-                    ) },
-                  ]}
-                />
-              ),
-            },
-            {
-              key: 'rating',
-              label: `绩效评级 ${ratings.length}`,
-              children: (
-                <Table
-                  size="small" rowKey="id" loading={loading} dataSource={ratings} pagination={false}
-                  columns={[
-                    { title: '销售代表', dataIndex: 'rep_name', width: 110 },
-                    { title: '原评级', dataIndex: 'old_grade', width: 80 },
-                    { title: '新评级', dataIndex: 'new_grade', width: 80 },
-                    { title: '原因', dataIndex: 'reason', ellipsis: true },
-                    { title: '状态', dataIndex: 'status', width: 130, render: (v: string) => <Tag color="orange">{STATUS[v] || v}</Tag> },
-                    { title: '操作', width: 180, render: (_v, r: any) => (
-                      <div className="flex gap-1">
-                        {r.status === 'PENDING_DEPT' && <Button size="small" onClick={() => run(() => bonusApi.deptApproveRating(r.id), '部门主管已通过')}>部门主管</Button>}
-                        {r.status === 'PENDING_FINANCE' && <Button size="small" type="primary" onClick={() => run(() => bonusApi.financeApproveRating(r.id), '财务主管已批准')}>财务主管</Button>}
-                      </div>
-                    ) },
-                  ]}
-                />
-              ),
-            },
-            {
-              key: 'annual',
-              label: `年终奖 ${annual.length}`,
-              children: (
-                <Table
-                  size="small" rowKey="id" loading={loading} dataSource={annual} pagination={false}
-                  columns={[
-                    { title: '销售代表', dataIndex: 'rep_name', width: 110 },
-                    { title: '年度', dataIndex: 'year', width: 80 },
-                    { title: '金额', dataIndex: 'amount', width: 110, align: 'right', render: money },
-                    { title: '状态', dataIndex: 'status', width: 130, render: (v: string) => <Tag color="orange">{STATUS[v] || v}</Tag> },
-                    { title: '操作', width: 260, render: (_v, r: any) => (
-                      <div className="flex flex-wrap gap-1">
-                        {r.status === 'PENDING_DEPT' && <Button size="small" onClick={() => run(() => bonusApi.deptApproveAnnual(r.id), '部门主管已通过')}>部门主管</Button>}
-                        {r.status === 'PENDING_FINANCE' && <Button size="small" onClick={() => run(() => bonusApi.financeApproveAnnual(r.id), '财务主管已通过')}>财务主管</Button>}
-                        {r.status === 'PENDING_MANAGEMENT' && <Button size="small" type="primary" onClick={() => run(() => bonusApi.managementApproveAnnual(r.id), '管理层已批准')}>管理层</Button>}
-                      </div>
-                    ) },
-                  ]}
-                />
-              ),
-            },
-            {
-              key: 'budget',
-              label: `年度预算 ${budget.length}`,
-              children: (
-                <Table
-                  size="small" rowKey="id" loading={loading} dataSource={budget} pagination={false}
-                  columns={[
-                    { title: '年度', dataIndex: 'budget_year', width: 80 },
-                    { title: '建议预算', dataIndex: 'proposed_budget', width: 130, align: 'right', render: money },
-                    { title: '状态', dataIndex: 'status', width: 160, render: (v: string) => <Tag color="orange">{STATUS[v] || v}</Tag> },
-                    { title: '操作', width: 260, render: (_v, r: any) => (
-                      <div className="flex flex-wrap gap-1">
-                        {r.status === 'PENDING_FINANCE' && <Button size="small" onClick={() => run(() => budgetApi.approve(r.id, 'FINANCE'), '财务主管已通过')}>财务主管</Button>}
-                        {r.status === 'PENDING_MANAGEMENT' && <Button size="small" onClick={() => run(() => budgetApi.approve(r.id, 'MANAGEMENT'), '管理层已通过')}>管理层</Button>}
-                        {r.status === 'PENDING_SHAREHOLDER_CEO' && <Button size="small" type="primary" onClick={() => run(() => budgetApi.approve(r.id, 'SHAREHOLDER_CEO'), '股东会+CEO已确认')}>股东会+CEO</Button>}
-                      </div>
-                    ) },
-                  ]}
-                />
-              ),
+              title: '操作', width: 150, render: (_v, r: any) => {
+                if (!String(r.status).startsWith('PENDING')) return <span className="text-slate-400">已处理</span>;
+                return (
+                  <div className="flex gap-1">
+                    <Button size="small" type="primary" icon={<CheckOutlined />} onClick={() => approveAction(r, 'APPROVED')}>通过</Button>
+                    <Button size="small" danger icon={<CloseOutlined />} onClick={() => approveAction(r, 'REJECTED')}>驳回</Button>
+                  </div>
+                );
+              },
             },
           ]}
         />

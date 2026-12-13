@@ -26,6 +26,7 @@ import BudgetPage from '@/pages/BudgetPage';
 import SalesPerformancePage from '@/pages/SalesPerformancePage';
 import AuditLogPage from '@/pages/AuditLogPage';
 import ApprovalCenterPage from '@/pages/ApprovalCenterPage';
+import OaRequestPage from '@/pages/OaRequestPage';
 
 export function homeForRole(_role?: string | null): string {
   return '/terminal-warning';
@@ -151,6 +152,8 @@ export default function App() {
         <Route path="finance/income-statement" element={<Navigate to="/finance" replace />} />
         <Route path="sales-performance" element={<PrivateRoute><SalesPerformancePage /></PrivateRoute>} />
         <Route path="approval-center" element={<PrivateRoute><ApprovalCenterPage /></PrivateRoute>} />
+        <Route path="finance-approvals" element={<PrivateRoute><ApprovalCenterPage mode="finance" /></PrivateRoute>} />
+        <Route path="oa" element={<PrivateRoute><OaRequestPage /></PrivateRoute>} />
         <Route path="approvals" element={<Navigate to="/approval-center" replace />} />
         <Route path="audit" element={<PrivateRoute><AuditLogPage /></PrivateRoute>} />
         <Route path="acceptance" element={<Navigate to="/audit" replace />} />

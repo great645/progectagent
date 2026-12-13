@@ -110,20 +110,23 @@ public class BudgetWorkflowService {
     public Map<String, Object> approve(long id, String stage) {
         if ("FINANCE".equalsIgnoreCase(stage)) {
             jdbcTemplate.update("""
-                    UPDATE fin.budget_proposal SET status = 'PENDING_MANAGEMENT', finance_approved_by = 'finance'
+                    UPDATE fin.budget_proposal SET status = 'PENDING_MANAGEMENT',
+                           finance_approved_by = '财务主管', finance_approved_at = now()
                     WHERE id = ? AND status = 'PENDING_FINANCE'
                     """, id);
             return Map.of("id", id, "status", "PENDING_MANAGEMENT");
         }
         if ("MANAGEMENT".equalsIgnoreCase(stage)) {
             jdbcTemplate.update("""
-                    UPDATE fin.budget_proposal SET status = 'PENDING_SHAREHOLDER_CEO', management_approved_by = 'management'
+                    UPDATE fin.budget_proposal SET status = 'PENDING_SHAREHOLDER_CEO',
+                           management_approved_by = '管理层', management_approved_at = now()
                     WHERE id = ? AND status = 'PENDING_MANAGEMENT'
                     """, id);
             return Map.of("id", id, "status", "PENDING_SHAREHOLDER_CEO");
         }
         jdbcTemplate.update("""
-                UPDATE fin.budget_proposal SET status = 'APPROVED', shareholder_ceo_approved_by = 'shareholder_ceo'
+                UPDATE fin.budget_proposal SET status = 'APPROVED',
+                       shareholder_ceo_approved_by = '股东会+CEO', shareholder_ceo_approved_at = now()
                 WHERE id = ? AND status = 'PENDING_SHAREHOLDER_CEO'
                 """, id);
         auditLogService.log("BUDGET_FINAL_APPROVE", "fin.budget_proposal", id, "股东会+CEO确认年度预算");

@@ -51,6 +51,8 @@ const ROUTE_TAGS: Record<string, string> = {
   '/approvals': '审批中心',
   '/audit': '操作日志',
   '/approval-center': '审批中心',
+  '/finance-approvals': '财务审批',
+  '/oa': 'OA 申请',
   '/chat': '智能体',
   '/kb': '知识库',
   '/eval': '效果评估',
@@ -94,6 +96,8 @@ export default function MainLayout() {
     { type: 'group' as const, label: '数据资产', key: 'group-md' },
     { key: '/master-data', icon: <ApartmentOutlined />, label: '主数据管理中心' },
     { key: '/org', icon: <TeamOutlined />, label: '组织与员工' },
+    { type: 'group' as const, label: '协同办公', key: 'group-oa' },
+    { key: '/oa', icon: <AuditOutlined />, label: 'OA 申请' },
     ...(canSupply
       ? [
           { type: 'group' as const, label: '供应链', key: 'group-sc' },
@@ -110,6 +114,7 @@ export default function MainLayout() {
                 { key: '/finance/payroll-payments', icon: <AccountBookOutlined />, label: '工资支付' },
                 { key: '/finance/bonus', icon: <CalculatorOutlined />, label: '绩效奖金' },
                 { key: '/finance/budget', icon: <LineChartOutlined />, label: '费用与预算' },
+                { key: '/finance-approvals', icon: <AuditOutlined />, label: '财务审批' },
               ]
             : canBonus
               ? [{ key: '/finance/bonus', icon: <CalculatorOutlined />, label: '绩效奖金' }]
