@@ -6,6 +6,7 @@ import com.jiangwei.ragkb.entity.SysUser;
 import com.jiangwei.ragkb.repository.SysUserRepository;
 import com.jiangwei.ragkb.security.PasswordEncoder;
 import com.jiangwei.ragkb.security.RegisterRateLimiter;
+import com.jiangwei.ragkb.security.RegistrationAuthorizationService;
 import com.jiangwei.salesAgent.entity.SalesRep;
 import com.jiangwei.salesAgent.repository.SalesRepRepository;
 import jakarta.servlet.http.HttpServletRequest;
@@ -36,13 +37,24 @@ public class AuthController {
     private final SysUserRepository sysUserRepository;
     private final SalesRepRepository salesRepRepository;
     private final RegisterRateLimiter rateLimiter;
+    private final RegistrationAuthorizationService registrationAuthorizationService;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public AuthController(SysUserRepository sysUserRepository,
                           SalesRepRepository salesRepRepository,
-                          RegisterRateLimiter rateLimiter) {
+                          RegisterRateLimiter rateLimiter,
+                          RegistrationAuthorizationService registrationAuthorizationService) {
         this.sysUserRepository = sysUserRepository;
         this.salesRepRepository = salesRepRepository;
         this.rateLimiter = rateLimiter;
+        this.registrationAuthorizationService = registrationAuthorizationService;
+    }
+
+    /** 兼容既有单元测试的手工构造。 */
+    public AuthController(SysUserRepository sysUserRepository,
+                          SalesRepRepository salesRepRepository,
+                          RegisterRateLimiter rateLimiter) {
+        this(sysUserRepository, salesRepRepository, rateLimiter, null);
     }
 
     private static final Map<String, UserProfile> DEMO_USERS = Map.of(
@@ -94,6 +106,12 @@ public class AuthController {
     @PostMapping("/register")
     @Transactional
     public ApiResponse<Map<String, Object>> register(HttpServletRequest request, @RequestBody RegisterRequest req) {
+        if (registrationAuthorizationService != null) {
+            String permission = registrationAuthorizationService.check(req.getDepartmentId());
+            if (permission != null) {
+                return ApiResponse.error(403, permission);
+            }
+        }
         // 0) 限流（P0 修复 REG-2）
         String clientIp = getClientIp(request);
         if (!rateLimiter.tryAcquire(clientIp)) {
@@ -214,10 +232,11 @@ public class AuthController {
             return "两次输入的密码不一致";
         }
         if (req.getDepartmentId() == null
-                || !(req.getDepartmentId().equals("HR")
-                  || req.getDepartmentId().equals("TECH")
-                  || req.getDepartmentId().equals("ALL"))) {
-            return "请选择正确的所属部门(HR/TECH/ALL)";
+                || !java.util.Set.of("HR", "TECH", "ALL", "FIN", "IT", "SCM", "SLS", "EXEC", "HQ",
+                        "RND", "QA", "MKT", "ADMIN", "MFG", "WMS", "MED", "LEGAL", "PROC",
+                        "SALES-EAST", "SALES-SOUTH", "SALES-NORTH", "SALES-SW")
+                .contains(req.getDepartmentId())) {
+            return "请选择正确的所属部门";
         }
         return null;
     }

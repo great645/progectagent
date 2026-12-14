@@ -184,7 +184,7 @@ curl.exe https://opencode.ai/inference/go/openai/v1/chat/completions `
 ### 4.3 验证项目对话
 
 1. 启动前端：`cd unified-front && npm run dev`
-2. 登录 `liming / demo123`
+2. 登录 `liming / limingdemo123`
 3. 在“数据问数”里提问，例如：`本月销售额`
 4. 正常应返回文字 + 图表（需要真实 key）
 
