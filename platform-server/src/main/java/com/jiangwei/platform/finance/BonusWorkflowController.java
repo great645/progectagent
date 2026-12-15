@@ -1,6 +1,5 @@
 package com.jiangwei.platform.finance;
 
-import cn.dev33.satoken.stp.StpUtil;
 import com.jiangwei.ragkb.dto.ApiResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -16,62 +15,103 @@ public class BonusWorkflowController {
 
     @GetMapping("/overview")
     public ApiResponse<Map<String, Object>> overview(
-            @RequestParam(defaultValue = "2026-11") String month,
-            @RequestParam(defaultValue = "2026") int year) {
+            @RequestParam(required = false) String month,
+            @RequestParam(required = false) Integer year) {
         requireBusiness();
-        return ApiResponse.ok(service.overview(month, year));
+        CurrentActor.Actor actor = CurrentActor.current();
+        Long scopeRepId = "SALES_REP".equalsIgnoreCase(actor.role()) ? actor.userId() : null;
+        int resolvedYear = service.resolveYear(year);
+        return ApiResponse.ok(service.overview(month, resolvedYear, scopeRepId));
     }
 
     @PostMapping("/monthly/generate")
-    public ApiResponse<Map<String, Object>> generateMonthly(@RequestParam(defaultValue = "2026-11") String month) {
+    public ApiResponse<Map<String, Object>> generateMonthly(@RequestParam(required = false) String month) {
         requireFinance();
         return ApiResponse.ok(service.generateMonthly(month));
     }
 
-    @PostMapping("/annual/generate")
-    public ApiResponse<Map<String, Object>> generateAnnual(@RequestParam(defaultValue = "2026") int year) {
+    @PostMapping("/monthly/push-payroll")
+    public ApiResponse<Map<String, Object>> pushMonthlyToPayroll(@RequestParam(required = false) String month) {
         requireFinance();
-        return ApiResponse.ok(service.generateAnnual(year));
+        return ApiResponse.ok(service.pushMonthlyToPayroll(month));
+    }
+
+    @PostMapping("/annual/generate")
+    public ApiResponse<Map<String, Object>> generateAnnual(@RequestParam(required = false) Integer year) {
+        requireFinance();
+        return ApiResponse.ok(service.generateAnnual(year == null ? service.resolveYear(null) : year));
     }
 
     @PostMapping("/ratings")
     public ApiResponse<Map<String, Object>> createRating(@RequestBody Map<String, Object> body) {
-        requireBusiness();
+        requireRatingWrite();
         return ApiResponse.ok(service.createRating(body));
     }
 
     @PostMapping("/ratings/{id}/dept-approve")
-    public ApiResponse<Map<String, Object>> deptApproveRating(@PathVariable long id) {
+    public ApiResponse<Map<String, Object>> deptApproveRating(@PathVariable long id,
+                                                              @RequestBody(required = false) Map<String, Object> body) {
         requireDeptManager();
-        return ApiResponse.ok(service.approveRating(id, "DEPT"));
+        return ApiResponse.ok(service.approveRating(id, "DEPT", comment(body)));
     }
 
     @PostMapping("/ratings/{id}/finance-approve")
-    public ApiResponse<Map<String, Object>> financeApproveRating(@PathVariable long id) {
+    public ApiResponse<Map<String, Object>> financeApproveRating(@PathVariable long id,
+                                                                 @RequestBody(required = false) Map<String, Object> body) {
         requireFinance();
-        return ApiResponse.ok(service.approveRating(id, "FINANCE"));
+        return ApiResponse.ok(service.approveRating(id, "FINANCE", comment(body)));
+    }
+
+    @PostMapping("/ratings/{id}/reject")
+    public ApiResponse<Map<String, Object>> rejectRating(@PathVariable long id,
+                                                         @RequestBody(required = false) Map<String, Object> body) {
+        requireDeptOrFinance();
+        return ApiResponse.ok(service.rejectRating(id, reason(body)));
     }
 
     @PostMapping("/annual/{id}/dept-approve")
-    public ApiResponse<Map<String, Object>> deptApproveAnnual(@PathVariable long id) {
+    public ApiResponse<Map<String, Object>> deptApproveAnnual(@PathVariable long id,
+                                                              @RequestBody(required = false) Map<String, Object> body) {
         requireDeptManager();
-        return ApiResponse.ok(service.approveAnnual(id, "DEPT"));
+        return ApiResponse.ok(service.approveAnnual(id, "DEPT", comment(body)));
     }
 
     @PostMapping("/annual/{id}/finance-approve")
-    public ApiResponse<Map<String, Object>> financeApproveAnnual(@PathVariable long id) {
+    public ApiResponse<Map<String, Object>> financeApproveAnnual(@PathVariable long id,
+                                                                 @RequestBody(required = false) Map<String, Object> body) {
         requireFinance();
-        return ApiResponse.ok(service.approveAnnual(id, "FINANCE"));
+        return ApiResponse.ok(service.approveAnnual(id, "FINANCE", comment(body)));
     }
 
     @PostMapping("/annual/{id}/management-approve")
-    public ApiResponse<Map<String, Object>> managementApproveAnnual(@PathVariable long id) {
+    public ApiResponse<Map<String, Object>> managementApproveAnnual(@PathVariable long id,
+                                                                    @RequestBody(required = false) Map<String, Object> body) {
         requireManagement();
-        return ApiResponse.ok(service.approveAnnual(id, "MANAGEMENT"));
+        return ApiResponse.ok(service.approveAnnual(id, "MANAGEMENT", comment(body)));
+    }
+
+    @PostMapping("/annual/{id}/reject")
+    public ApiResponse<Map<String, Object>> rejectAnnual(@PathVariable long id,
+                                                         @RequestBody(required = false) Map<String, Object> body) {
+        requireDeptOrFinance();
+        return ApiResponse.ok(service.rejectAnnual(id, reason(body)));
+    }
+
+    private String comment(Map<String, Object> body) {
+        if (body == null) return null;
+        Object c = body.get("comment");
+        return c == null ? null : String.valueOf(c);
+    }
+
+    private String reason(Map<String, Object> body) {
+        if (body == null) return null;
+        Object c = body.get("reason");
+        if (c == null) c = body.get("comment");
+        return c == null ? null : String.valueOf(c);
     }
 
     private void requireBusiness() {
-        String role = String.valueOf(StpUtil.getSession().get("role"));
+        String role = FinanceRoles.role();
         if (!"FINANCE".equals(role) && !"MANAGEMENT".equals(role) && !"ADMIN".equals(role)
                 && !role.startsWith("SALES_")) {
             throw new org.springframework.web.server.ResponseStatusException(
@@ -80,26 +120,23 @@ public class BonusWorkflowController {
     }
 
     private void requireFinance() {
-        String role = String.valueOf(StpUtil.getSession().get("role"));
-        if (!"FINANCE".equals(role) && !"ADMIN".equals(role)) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.FORBIDDEN, "仅财务可执行该操作");
-        }
+        FinanceRoles.require("仅财务可执行该操作", "FINANCE", "ADMIN");
     }
 
     private void requireDeptManager() {
-        String role = String.valueOf(StpUtil.getSession().get("role"));
-        if (!"SALES_MANAGER".equals(role) && !"MANAGEMENT".equals(role) && !"ADMIN".equals(role)) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.FORBIDDEN, "仅部门主管可审批");
-        }
+        FinanceRoles.require("仅部门主管/管理层可审批", "SALES_MANAGER", "SALES_DIRECTOR", "MANAGEMENT", "ADMIN");
     }
 
     private void requireManagement() {
-        String role = String.valueOf(StpUtil.getSession().get("role"));
-        if (!"MANAGEMENT".equals(role) && !"ADMIN".equals(role)) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.FORBIDDEN, "仅管理层可审批");
-        }
+        FinanceRoles.require("仅管理层可审批", "MANAGEMENT", "ADMIN");
+    }
+
+    private void requireRatingWrite() {
+        FinanceRoles.require("仅部门主管/财务/管理层可发起评级调整",
+                "SALES_MANAGER", "SALES_DIRECTOR", "MANAGEMENT", "FINANCE", "ADMIN");
+    }
+
+    private void requireDeptOrFinance() {
+        FinanceRoles.require("当前角色不可驳回", "SALES_MANAGER", "SALES_DIRECTOR", "MANAGEMENT", "FINANCE", "ADMIN");
     }
 }

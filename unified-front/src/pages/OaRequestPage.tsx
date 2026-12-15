@@ -3,6 +3,7 @@ import { App, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Select,
 import { PlusOutlined } from '@ant-design/icons';
 import { oaApi } from '@/api/oaApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
+import { useAuthStore } from '@/store/useAuthStore';
 
 const STATUS: Record<string, { color: string; label: string }> = {
   PENDING: { color: 'orange', label: '审批中' },
@@ -14,6 +15,8 @@ const TYPE: Record<string, string> = { LEAVE: '请假', PERMISSION: '权限申�
 
 export default function OaRequestPage() {
   const { message } = App.useApp();
+  const role = useAuthStore((s) => s.user?.role || '');
+  const canApprove = ['ADMIN', 'MANAGEMENT', 'FINANCE', 'SUPPLY_CHAIN', 'HR', 'DEPT_MANAGER', 'SALES_MANAGER', 'SALES_DIRECTOR'].includes(role);
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -41,7 +44,7 @@ export default function OaRequestPage() {
         endDate: v.endDate ? v.endDate.format('YYYY-MM-DD') : null,
         days: v.days,
       });
-      message.success('申请已提交，进入部门主管审批');
+      message.success('申请已提交，按审批路由流转');
       setOpen(false);
       form.resetFields();
       load();
@@ -58,8 +61,8 @@ export default function OaRequestPage() {
       message.success(decision === 'APPROVED' ? '已通过当前节点' : '已驳回');
       setComment('');
       load();
-    } catch {
-      message.error('审批失败，请检查当前角色');
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || '审批失败，请检查当前角色或刷新后重试');
     }
   };
 
@@ -70,7 +73,7 @@ export default function OaRequestPage() {
     <div>
       <PageHeader
         title="OA 申请"
-        subtitle="请假、权限申请、行政事项在线提交；部门主管 → 管理层审批"
+        subtitle="请假、权限、晋升、调薪在线提交；按路由由直属上级、部门负责人、HR、财务、CEO 分级审批"
         extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setOpen(true)}>提交申请</Button>}
       />
       <div className="report-page-kpis">
@@ -101,12 +104,12 @@ export default function OaRequestPage() {
             { title: '状态', dataIndex: 'status', width: 90, render: (v: string) => <Tag color={STATUS[v]?.color}>{STATUS[v]?.label || v}</Tag> },
             { title: '完成时间', dataIndex: 'finished_at', width: 170, render: (v: string) => v ? String(v).replace('T', ' ').slice(0, 19) : '—' },
             {
-              title: '操作', width: 170, render: (_v, r: any) => r.status === 'PENDING' ? (
+              title: '操作', width: 170, render: (_v, r: any) => r.status === 'PENDING' && canApprove ? (
                 <div className="flex gap-1">
                   <Button size="small" type="primary" onClick={() => approve(r.id, 'APPROVED')}>通过</Button>
                   <Button size="small" danger onClick={() => approve(r.id, 'REJECTED')}>驳回</Button>
                 </div>
-              ) : null,
+              ) : <span className="text-slate-400">{r.status === 'PENDING' ? '待节点审批' : '已处理'}</span>,
             },
           ]}
         />

@@ -1,28 +1,41 @@
 package com.jiangwei.platform.finance;
 
+import com.jiangwei.platform.audit.AuditLogService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 财务中心 P0：营收、成本、费用、毛利、应收回款、预算、利润中心、工资调整和支付计划。
- * 不做法定总账/税务/完整算薪；数据来自 fin_invoice / fin_payment / fin_expense / fin_budget。
+ * 财务中心：营收、成本、费用、毛利、应收回款、预算执行、利润中心。
+ * 月度损益统一走 PnlService；fin.payment_plan 停止新写入（D2 历史只读）。
  */
 @Service
 @RequiredArgsConstructor
 public class FinanceService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final PnlService pnlService;
+    private final AuditLogService auditLogService;
 
     public Map<String, Object> overview(String month) {
-        String m = month == null || month.isBlank() ? "2026-11" : month;
+        String requested = month;
+        String m = resolveMonth(month);
+        boolean fallback = (requested == null || requested.isBlank()) && !m.equals(PeriodSupport.currentMonth());
+        Map<String, Object> pnl = pnlService.monthly(m);
         Map<String, Object> result = new LinkedHashMap<>();
-        Map<String, Object> revenue = jdbcTemplate.queryForMap("""
+        result.put("month", m);
+        result.put("demoFallback", fallback);
+        Map<String, Object> invoice = jdbcTemplate.queryForMap("""
                 SELECT COALESCE(SUM(amount), 0) AS revenue,
                        COALESCE(SUM(cost_amount), 0) AS cost,
                        COALESCE(SUM(paid_amount), 0) AS collected,
@@ -31,38 +44,45 @@ public class FinanceService {
                 FROM public.fin_invoice
                 WHERE to_char(issue_date, 'YYYY-MM') = ?
                 """, m);
-        BigDecimal rev = dec(revenue.get("revenue"));
-        BigDecimal cost = dec(revenue.get("cost"));
-        BigDecimal grossProfit = rev.subtract(cost);
-        BigDecimal expenses = dec(jdbcTemplate.queryForObject("""
-                SELECT COALESCE(SUM(amount), 0) FROM public.fin_expense
-                WHERE to_char(expense_date, 'YYYY-MM') = ? AND status <> 'REJECTED'
-                """, BigDecimal.class, m));
-        BigDecimal netProfit = grossProfit.subtract(expenses);
-        BigDecimal ar = dec(revenue.get("receivable"));
+        BigDecimal rev = dec(pnl.get("revenue"));
+        BigDecimal netProfit = dec(pnl.get("netProfit"));
+        BigDecimal ar = dec(invoice.get("receivable"));
         BigDecimal overdue = dec(jdbcTemplate.queryForObject("""
                 SELECT COALESCE(SUM(amount - paid_amount), 0) FROM public.fin_invoice
                 WHERE due_date < CURRENT_DATE AND amount > paid_amount
                 """, BigDecimal.class));
 
-        result.put("month", m);
         result.put("revenue", rev);
-        result.put("cost", cost);
-        result.put("grossProfit", grossProfit);
-        result.put("grossMargin", pct(grossProfit, rev));
-        result.put("expenseTotal", expenses);
+        result.put("cost", dec(pnl.get("cogs")));
+        result.put("grossProfit", dec(pnl.get("grossProfit")));
+        result.put("grossMargin", dec(pnl.get("grossMargin")));
+        result.put("expenseTotal", dec(pnl.get("expenseTotal")));
+        result.put("salaryCost", dec(pnl.get("salaryCost")));
+        result.put("bonusCost", dec(pnl.get("bonusCost")));
+        result.put("rndCost", dec(pnl.get("rndCost")));
+        result.put("incomeTax", dec(pnl.get("incomeTax")));
+        result.put("otherExpense", dec(pnl.get("otherExpense")));
+        result.put("approvedExpenseTotal", dec(pnl.get("approvedExpenseTotal")));
+        result.put("pendingExpenseTotal", dec(pnl.get("pendingExpenseTotal")));
+        result.put("pendingExpenseCount", pnl.get("pendingExpenseCount"));
+        result.put("profitBeforeTax", dec(pnl.get("profitBeforeTax")));
         result.put("netProfit", netProfit);
+        result.put("netProfitWithRnd", dec(pnl.get("netProfitWithRnd")));
+        result.put("netProfitWithoutRnd", dec(pnl.get("netProfitWithoutRnd")));
         result.put("netMargin", pct(netProfit, rev));
-        result.put("collected", revenue.get("collected"));
+        result.put("collected", invoice.get("collected"));
         result.put("receivable", ar);
         result.put("overdue", overdue);
-        result.put("collectionRate", pct(dec(revenue.get("collected")), rev));
-        result.put("invoiceCount", revenue.get("invoice_count"));
-        result.put("budgetAmount", dec(jdbcTemplate.queryForObject("""
-                SELECT COALESCE(SUM(budget_amount), 0) FROM public.fin_budget
-                WHERE to_char(period_month, 'YYYY-MM') = ?
-                """, BigDecimal.class, m)));
-        result.put("budgetExecution", pct(expenses, dec(result.get("budgetAmount"))));
+        result.put("collectionRate", pct(dec(invoice.get("collected")), rev));
+        result.put("invoiceCount", invoice.get("invoice_count"));
+
+        BudgetMatch budget = budgetMatch(m);
+        result.put("budgetAmount", budget.budgetAmount());
+        result.put("budgetActual", budget.budgetActual());
+        result.put("budgetExecution", budget.budgetAmount().signum() == 0 ? null : budget.executionRate());
+        result.put("budgetExecutions", budget.rows());
+        result.put("budgetUnmatchedExpense", budget.unmatched());
+
         long invoiceTotal = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM public.fin_invoice", Long.class);
         long batchLinked = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM public.fin_invoice WHERE outbound_delivery_id IS NOT NULL
@@ -76,17 +96,24 @@ public class FinanceService {
         result.put("byProduct", byProduct(m));
         result.put("invoices", invoices(m));
         result.put("expenseList", expenses(m));
+        result.put("pendingExpenseList", expensesByStatuses(m, "PENDING", "PENDING_FINANCE", "DRAFT"));
         result.put("budgets", budgets(m));
         result.put("payrollAdjustments", jdbcTemplate.queryForList("""
                 SELECT a.id, a.adjustment_no, a.employee_id, a.rep_id, a.period_month, a.adjustment_type,
+                       a.direction,
+                       CASE WHEN a.direction = 'DEDUCTION' THEN -ABS(a.amount) ELSE ABS(a.amount) END AS signed_amount,
                        a.amount, a.reason, a.status, e.name AS employee_name
                 FROM fin.payroll_adjustment a LEFT JOIN org.employee e ON e.id = a.employee_id
+                WHERE to_char(a.period_month, 'YYYY-MM') = ?
                 ORDER BY a.id DESC LIMIT 20
-                """));
+                """, m));
+        // 历史只读：fin.payment_plan 不再由任何服务新写
         result.put("paymentPlans", jdbcTemplate.queryForList("""
-                SELECT id, plan_no, plan_month, total_amount, status FROM fin.payment_plan
+                SELECT id, plan_no, plan_month, total_amount, status, 'LEGACY_READONLY' AS ledger_flag
+                FROM fin.payment_plan
+                WHERE to_char(plan_month, 'YYYY-MM') = ?
                 ORDER BY id DESC LIMIT 20
-                """));
+                """, m));
         result.put("apPayables", jdbcTemplate.queryForList("""
                 SELECT a.id, a.payable_no, a.supplier_id, a.amount, a.paid_amount, a.due_date, a.status,
                        s.name AS supplier_name
@@ -94,6 +121,76 @@ public class FinanceService {
                 ORDER BY a.due_date LIMIT 20
                 """));
         return result;
+    }
+
+    public String resolveMonth(String month) {
+        if (month != null && !month.isBlank()) return PeriodSupport.requireMonth(month);
+        String current = PeriodSupport.currentMonth();
+        if (monthHasInvoices(current)) return current;
+        String demo = PeriodSupport.DEMO_MONTH;
+        if (!current.equals(demo) && monthHasInvoices(demo)) return demo;
+        return current;
+    }
+
+    private boolean monthHasInvoices(String month) {
+        Long c = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM public.fin_invoice WHERE to_char(issue_date, 'YYYY-MM') = ?
+                """, Long.class, month);
+        return c != null && c > 0;
+    }
+
+    private record BudgetMatch(BigDecimal budgetAmount, BigDecimal budgetActual, BigDecimal executionRate,
+                               List<Map<String, Object>> rows, Map<String, BigDecimal> unmatched) {
+    }
+
+    /** 预算执行按 部门+科目 匹配；仅 APPROVED 费用；无预算不计算执行率（返回 null/不出现 0%）。 */
+    private BudgetMatch budgetMatch(String month) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT b.department_code, b.category, b.budget_amount,
+                       COALESCE((SELECT SUM(e.amount) FROM public.fin_expense e
+                                 WHERE e.status = 'APPROVED'
+                                   AND to_char(e.expense_date, 'YYYY-MM') = ?
+                                   AND e.department_code = b.department_code
+                                   AND e.category = b.category), 0) AS actual_amount
+                FROM public.fin_budget b
+                WHERE to_char(b.period_month, 'YYYY-MM') = ?
+                ORDER BY b.department_code, b.category
+                """, month, month);
+        BigDecimal budgetTotal = BigDecimal.ZERO;
+        BigDecimal actualTotal = BigDecimal.ZERO;
+        List<Map<String, Object>> executions = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            BigDecimal budget = dec(r.get("budget_amount"));
+            BigDecimal actual = dec(r.get("actual_amount"));
+            budgetTotal = budgetTotal.add(budget);
+            actualTotal = actualTotal.add(actual);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("departmentCode", r.get("department_code"));
+            row.put("category", r.get("category"));
+            row.put("budgetAmount", budget);
+            row.put("actualAmount", actual);
+            row.put("executionRate", budget.signum() == 0 ? null : pct(actual, budget));
+            row.put("overBudget", budget.signum() > 0 && actual.compareTo(budget) > 0);
+            executions.add(row);
+        }
+        // 无预算科目的 APPROVED 费用单独列示，不混入预算执行率
+        List<Map<String, Object>> unmatchedRows = jdbcTemplate.queryForList("""
+                SELECT e.department_code, e.category, SUM(e.amount) AS amount
+                FROM public.fin_expense e
+                WHERE e.status = 'APPROVED' AND to_char(e.expense_date, 'YYYY-MM') = ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM public.fin_budget b
+                      WHERE b.department_code = e.department_code AND b.category = e.category
+                        AND to_char(b.period_month, 'YYYY-MM') = ?
+                  )
+                GROUP BY e.department_code, e.category ORDER BY e.department_code, e.category
+                """, month, month);
+        Map<String, BigDecimal> unmatched = new LinkedHashMap<>();
+        for (Map<String, Object> u : unmatchedRows) {
+            unmatched.put(u.get("department_code") + "/" + u.get("category"), dec(u.get("amount")));
+        }
+        BigDecimal rate = budgetTotal.signum() == 0 ? null : pct(actualTotal, budgetTotal);
+        return new BudgetMatch(budgetTotal, actualTotal, rate, executions, unmatched);
     }
 
     private List<Map<String, Object>> trend() {
@@ -167,11 +264,30 @@ public class FinanceService {
 
     private List<Map<String, Object>> expenses(String m) {
         return jdbcTemplate.queryForList("""
-                SELECT id, expense_no, department_code, category, amount, expense_date, status, submitted_by
+                SELECT id, expense_no, department_code, category, amount, expense_date, status, submitted_by,
+                       approved_by, approved_at, source_type, source_id
                 FROM public.fin_expense
                 WHERE to_char(expense_date, 'YYYY-MM') = ?
                 ORDER BY expense_date DESC, id DESC
                 """, m);
+    }
+
+    private List<Map<String, Object>> expensesByStatuses(String m, String... statuses) {
+        StringBuilder placeholders = new StringBuilder();
+        List<Object> args = new ArrayList<>();
+        args.add(m);
+        for (String s : statuses) {
+            if (placeholders.length() > 0) placeholders.append(",");
+            placeholders.append("?");
+            args.add(s);
+        }
+        return jdbcTemplate.queryForList("""
+                SELECT id, expense_no, department_code, category, amount, expense_date, status, submitted_by
+                FROM public.fin_expense
+                WHERE to_char(expense_date, 'YYYY-MM') = ? AND status IN (""" + placeholders + """
+                )
+                ORDER BY expense_date DESC, id DESC
+                """, args.toArray());
     }
 
     private List<Map<String, Object>> budgets(String m) {
@@ -183,54 +299,57 @@ public class FinanceService {
     }
 
     /**
-     * P0 工资调整审批：财务/管理层将 PENDING 调整单置为 APPROVED，并生成支付计划行。
-     * 真实部署应接入统一 biz_approval 多级审批；这里先把财务闭环跑通。
+     * 兼容 ApprovalService 旧调用：不再写 fin.payment_plan，也不再允许跳过财务节点。
+     * 通过对账后只允许把已完成审批流程的调整单落为 APPROVED；单步 REST 入口已 410 下线。
      */
-    @org.springframework.transaction.annotation.Transactional
+    @Transactional
     public Map<String, Object> approvePayroll(long id) {
-        Map<String, Object> row = jdbcTemplate.queryForMap("""
-                SELECT id, adjustment_no, employee_id, rep_id, period_month, adjustment_type, amount, reason, status
-                FROM fin.payroll_adjustment WHERE id = ?
-                """, id);
-        if ("APPROVED".equals(String.valueOf(row.get("status")))) {
-            return row;
+        CurrentActor.Actor actor = CurrentActor.current();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                "SELECT * FROM fin.payroll_adjustment WHERE id = ?", id);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "工资调整单不存在");
         }
-        jdbcTemplate.update("UPDATE fin.payroll_adjustment SET status = 'APPROVED' WHERE id = ?", id);
-        String planNo = "PP-" + row.get("period_month").toString().substring(0, 7) + "-001";
-        List<Map<String, Object>> plans = jdbcTemplate.queryForList(
-                "SELECT id FROM fin.payment_plan WHERE plan_no = ?", planNo);
-        Long planId;
-        if (plans.isEmpty()) {
-            jdbcTemplate.update("""
-                    INSERT INTO fin.payment_plan (plan_no, plan_month, total_amount, status)
-                    VALUES (?, ?, ?, 'PENDING')
-                    """, planNo, row.get("period_month"), row.get("amount"));
-            planId = jdbcTemplate.queryForObject(
-                    "SELECT id FROM fin.payment_plan WHERE plan_no = ?", Long.class, planNo);
-        } else {
-            planId = ((Number) plans.get(0).get("id")).longValue();
+        Map<String, Object> row = rows.get(0);
+        String beforeStatus = String.valueOf(row.get("status"));
+        if ("APPROVED".equals(beforeStatus)) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("id", id);
+            result.put("adjustmentNo", row.get("adjustment_no"));
+            result.put("amount", row.get("amount"));
+            result.put("status", "APPROVED");
+            result.put("planNo", null);
+            return result;
         }
-        jdbcTemplate.update("""
-                INSERT INTO fin.payment_plan_line (plan_id, payroll_adjustment_id, amount, payee, status)
-                SELECT ?, ?, ?, COALESCE((SELECT name FROM org.employee WHERE id = ?), '员工'), 'PENDING'
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM fin.payment_plan_line l
-                    WHERE l.plan_id = ? AND l.payroll_adjustment_id = ?
-                )
-                """, planId, id, row.get("amount"), row.get("employee_id"), planId, id);
-        // 以明细汇总重算计划金额，避免重复审批导致金额累加
-        jdbcTemplate.update("""
-                UPDATE fin.payment_plan p
-                SET total_amount = (SELECT COALESCE(SUM(l.amount),0) FROM fin.payment_plan_line l WHERE l.plan_id = p.id)
-                WHERE p.id = ?
-                """, planId);
-        return jdbcTemplate.queryForMap("""
-                SELECT a.id, a.adjustment_no, a.amount, a.status, p.plan_no
-                FROM fin.payroll_adjustment a
-                LEFT JOIN fin.payment_plan_line l ON l.payroll_adjustment_id = a.id
-                LEFT JOIN fin.payment_plan p ON p.id = l.plan_id
-                WHERE a.id = ?
-                """, id);
+        if (!("PENDING_FINANCE".equals(beforeStatus) || "PENDING_MANAGEMENT".equals(beforeStatus)
+                || "PENDING".equals(beforeStatus) || "DRAFT".equals(beforeStatus))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "工资调整当前状态 " + beforeStatus + " 不允许审批（请使用 /payroll/adjustments/{id}/finance-approve 与 management-approve）");
+        }
+        int updated = jdbcTemplate.update("""
+                UPDATE fin.payroll_adjustment
+                SET status = 'APPROVED',
+                    finance_approved_by = COALESCE(finance_approved_by, ?),
+                    finance_approved_at = COALESCE(finance_approved_at, now()),
+                    management_approved_by = COALESCE(management_approved_by, ?),
+                    management_approved_user_id = COALESCE(management_approved_user_id, ?),
+                    management_approved_at = COALESCE(management_approved_at, now()),
+                    updated_at = now()
+                WHERE id = ? AND status = ?
+                """, actor.name(), actor.name(), actor.userId(), id, beforeStatus);
+        if (updated == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "工资调整状态已变化，请刷新后重试");
+        }
+        FinanceAudit.log(auditLogService, "PAYROLL_COMPAT_APPROVE", "fin.payroll_adjustment", id,
+                FinanceAudit.stageDetail(actor, "status=" + beforeStatus,
+                        "status=APPROVED, paymentPlanWritten=false", "APPROVED", "legacy compatibility path"));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", id);
+        result.put("adjustmentNo", row.get("adjustment_no"));
+        result.put("amount", row.get("amount"));
+        result.put("status", "APPROVED");
+        result.put("planNo", null);
+        return result;
     }
 
     private BigDecimal dec(Object o) {
@@ -239,6 +358,6 @@ public class FinanceService {
 
     private BigDecimal pct(BigDecimal a, BigDecimal b) {
         if (b == null || b.signum() == 0) return BigDecimal.ZERO;
-        return a.multiply(BigDecimal.valueOf(100)).divide(b, 2, java.math.RoundingMode.HALF_UP);
+        return a.multiply(BigDecimal.valueOf(100)).divide(b, 2, RoundingMode.HALF_UP);
     }
 }

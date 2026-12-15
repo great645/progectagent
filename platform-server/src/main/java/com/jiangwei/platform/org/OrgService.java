@@ -1,23 +1,54 @@
 package com.jiangwei.platform.org;
 
+import com.jiangwei.platform.audit.AuditLogService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 组织管理基础服务：公司/大区/部门/岗位/职称/员工。
- * P0 先提供可用的组织总览、员工查询和新增/调整；复杂变更审批后续迭代。
+ * 员工新增/更新：事务 + 引用校验 + 工号唯一 + 直属上级环检测 + 审计。
  */
 @Service
 @RequiredArgsConstructor
 public class OrgService {
 
+    private static final Set<String> EMPLOYEE_STATUSES = Set.of("ACTIVE", "INACTIVE", "LEFT", "RESIGNED");
+
+    private static final String EMPLOYEE_SELECT = """
+            SELECT e.id, e.employee_no, e.name, e.user_id, e.hire_date, e.leave_date, e.status,
+                   e.company_id, e.region_id, e.department_id, e.position_id, e.title_id, e.manager_id,
+                   e.email, e.phone, e.job_level, e.employment_type, e.work_location,
+                   c.name AS company_name, r.name AS region_name, d.name AS department_name,
+                   d.code AS department_code, p.name AS position_name, t.name AS title_name,
+                   u.username AS login_name, m.name AS manager_name, m.employee_no AS manager_no
+            FROM org.employee e
+            LEFT JOIN org.company c ON c.id = e.company_id
+            LEFT JOIN org.region r ON r.id = e.region_id
+            LEFT JOIN public.md_department d ON d.id = e.department_id
+            LEFT JOIN org.position p ON p.id = e.position_id
+            LEFT JOIN org.title t ON t.id = e.title_id
+            LEFT JOIN public.sys_user u ON u.id = e.user_id
+            LEFT JOIN org.employee m ON m.id = e.manager_id
+            """;
+
     private final JdbcTemplate jdbcTemplate;
+    private final AuditLogService auditLogService;
 
     public Map<String, Object> overview() {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -65,73 +96,318 @@ public class OrgService {
     }
 
     public List<Map<String, Object>> employees(String keyword) {
-        String sql = """
-                SELECT e.id, e.employee_no, e.name, e.user_id, e.hire_date, e.leave_date, e.status,
-                       e.company_id, e.region_id, e.department_id, e.position_id, e.title_id, e.manager_id,
-                       e.email, e.phone, e.job_level, e.employment_type, e.work_location,
-                       c.name AS company_name, r.name AS region_name, d.name AS department_name,
-                       d.code AS department_code, p.name AS position_name, t.name AS title_name,
-                       u.username AS login_name, m.name AS manager_name, m.employee_no AS manager_no
-                FROM org.employee e
-                LEFT JOIN org.company c ON c.id = e.company_id
-                LEFT JOIN org.region r ON r.id = e.region_id
-                LEFT JOIN public.md_department d ON d.id = e.department_id
-                LEFT JOIN org.position p ON p.id = e.position_id
-                LEFT JOIN org.title t ON t.id = e.title_id
-                LEFT JOIN public.sys_user u ON u.id = e.user_id
-                LEFT JOIN org.employee m ON m.id = e.manager_id
-                """;
         if (keyword == null || keyword.isBlank()) {
-            return jdbcTemplate.queryForList(sql + " ORDER BY e.id");
+            return jdbcTemplate.queryForList(EMPLOYEE_SELECT + " ORDER BY e.id");
         }
         String k = "%" + keyword.trim() + "%";
-        return jdbcTemplate.queryForList(sql + """
+        return jdbcTemplate.queryForList(EMPLOYEE_SELECT + """
                  WHERE e.name LIKE ? OR e.employee_no LIKE ? OR d.name LIKE ? OR p.name LIKE ?
                  ORDER BY e.id
                 """, k, k, k, k);
     }
 
+    public Map<String, Object> employeeById(long id) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(EMPLOYEE_SELECT + " WHERE e.id = ?", id);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "员工不存在");
+        }
+        return rows.get(0);
+    }
+
+    @Transactional
     public Map<String, Object> createEmployee(Map<String, Object> body) {
+        if (body == null) {
+            throw bad("请求体不能为空");
+        }
         String employeeNo = text(body.get("employeeNo"));
         String name = text(body.get("name"));
         if (employeeNo.isBlank() || name.isBlank()) {
-            throw new IllegalArgumentException("工号和姓名不能为空");
+            throw bad("工号和姓名不能为空");
         }
-        jdbcTemplate.update("""
-                INSERT INTO org.employee
-                (employee_no, name, user_id, company_id, region_id, department_id, position_id, title_id,
-                 manager_id, hire_date, status, email, phone, job_level, employment_type, work_location)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                employeeNo, name, num(body.get("userId")), num(body.get("companyId")),
-                num(body.get("regionId")), num(body.get("departmentId")), num(body.get("positionId")),
-                num(body.get("titleId")), num(body.get("managerId")), date(body.get("hireDate")),
-                body.get("status") == null ? "ACTIVE" : text(body.get("status")),
-                body.get("email"), body.get("phone"), body.get("jobLevel"),
-                body.get("employmentType") == null ? "FULL_TIME" : text(body.get("employmentType")),
-                body.get("workLocation"));
-        return employees(employeeNo).stream().findFirst().orElse(Map.of("employeeNo", employeeNo));
+        Integer dup = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM org.employee WHERE employee_no = ?", Integer.class, employeeNo);
+        if (dup != null && dup > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "工号已存在");
+        }
+        String status = body.get("status") == null || text(body.get("status")).isBlank()
+                ? "ACTIVE" : normalizeStatus(body.get("status"));
+        LocalDate hireDate = date(body.get("hireDate"), "入职日期");
+        LocalDate leaveDate = date(body.get("leaveDate"), "离职日期");
+        validateLeaveDates(hireDate, leaveDate, status);
+
+        Long companyId = num(body.get("companyId"), "公司");
+        Long regionId = num(body.get("regionId"), "大区");
+        Long departmentId = num(body.get("departmentId"), "部门");
+        Long positionId = num(body.get("positionId"), "岗位");
+        Long titleId = num(body.get("titleId"), "职称");
+        validateReference("org.company", companyId, "公司");
+        validateReference("org.region", regionId, "大区");
+        validateReference("public.md_department", departmentId, "部门");
+        validateReference("org.position", positionId, "岗位");
+        validateReference("org.title", titleId, "职称");
+
+        Long managerId = num(body.get("managerId"), "直属上级");
+        if (managerId != null) {
+            validateEmployeeExists(managerId);
+        }
+        Long userId = num(body.get("userId"), "系统账号");
+        validateUserId(userId, null);
+
+        String jobLevel = nullableText(body.get("jobLevel"));
+        if (jobLevel == null && positionId != null) {
+            jobLevel = positionJobLevel(positionId);
+        }
+        String employmentType = nullableText(body.get("employmentType"));
+        if (employmentType == null) {
+            employmentType = "FULL_TIME";
+        }
+
+        try {
+            jdbcTemplate.update("""
+                    INSERT INTO org.employee
+                    (employee_no, name, user_id, company_id, region_id, department_id, position_id, title_id,
+                     manager_id, hire_date, leave_date, status, email, phone, job_level, employment_type, work_location)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    employeeNo, name, userId, companyId, regionId, departmentId, positionId, titleId,
+                    managerId, hireDate, leaveDate, status,
+                    nullableText(body.get("email")), nullableText(body.get("phone")), jobLevel,
+                    employmentType, nullableText(body.get("workLocation")));
+        } catch (DataIntegrityViolationException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "工号或账号绑定冲突，请检查后重试");
+        }
+        Long id = jdbcTemplate.queryForObject(
+                "SELECT id FROM org.employee WHERE employee_no = ?", Long.class, employeeNo);
+        auditLogService.log("ORG_EMPLOYEE_CREATE", "org.employee", id,
+                "新增员工 " + employeeNo + " " + name);
+        return employeeById(id);
     }
 
+    @Transactional
     public Map<String, Object> updateEmployee(long id, Map<String, Object> body) {
-        jdbcTemplate.update("""
-                UPDATE org.employee SET
-                    name = COALESCE(?, name),
-                    region_id = COALESCE(?, region_id),
-                    department_id = COALESCE(?, department_id),
-                    position_id = COALESCE(?, position_id),
-                    title_id = COALESCE(?, title_id),
-                    manager_id = COALESCE(?, manager_id),
-                    leave_date = COALESCE(?, leave_date),
-                    status = COALESCE(?, status),
-                    updated_at = now()
-                WHERE id = ?
-                """,
-                nullableText(body.get("name")), num(body.get("regionId")), num(body.get("departmentId")),
-                num(body.get("positionId")), num(body.get("titleId")), num(body.get("managerId")),
-                date(body.get("leaveDate")), nullableText(body.get("status")), id);
-        return employees(null).stream().filter(x -> String.valueOf(id).equals(String.valueOf(x.get("id"))))
-                .findFirst().orElse(Map.of("id", id));
+        if (body == null) {
+            throw bad("请求体不能为空");
+        }
+        List<Map<String, Object>> existingRows = jdbcTemplate.queryForList(
+                "SELECT * FROM org.employee WHERE id = ?", id);
+        if (existingRows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "员工不存在");
+        }
+        Map<String, Object> existing = existingRows.get(0);
+        Map<String, Object> sets = new LinkedHashMap<>();
+        List<Object> params = new ArrayList<>();
+
+        if (body.containsKey("employeeNo")) {
+            String employeeNo = text(body.get("employeeNo"));
+            if (employeeNo.isBlank()) {
+                throw bad("工号不能为空");
+            }
+            Integer dup = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM org.employee WHERE employee_no = ? AND id <> ?",
+                    Integer.class, employeeNo, id);
+            if (dup != null && dup > 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "工号已存在");
+            }
+            addSet(sets, params, "employee_no", employeeNo);
+        }
+        if (body.containsKey("name")) {
+            String name = text(body.get("name"));
+            if (name.isBlank()) {
+                throw bad("姓名不能为空");
+            }
+            addSet(sets, params, "name", name);
+        }
+        if (body.containsKey("userId")) {
+            Long userId = num(body.get("userId"), "系统账号");
+            validateUserId(userId, id);
+            addSet(sets, params, "user_id", userId);
+        }
+        if (body.containsKey("companyId")) {
+            Long companyId = num(body.get("companyId"), "公司");
+            validateReference("org.company", companyId, "公司");
+            addSet(sets, params, "company_id", companyId);
+        }
+        if (body.containsKey("regionId")) {
+            Long regionId = num(body.get("regionId"), "大区");
+            validateReference("org.region", regionId, "大区");
+            addSet(sets, params, "region_id", regionId);
+        }
+        if (body.containsKey("departmentId")) {
+            Long departmentId = num(body.get("departmentId"), "部门");
+            validateReference("public.md_department", departmentId, "部门");
+            addSet(sets, params, "department_id", departmentId);
+        }
+        if (body.containsKey("positionId")) {
+            Long positionId = num(body.get("positionId"), "岗位");
+            validateReference("org.position", positionId, "岗位");
+            addSet(sets, params, "position_id", positionId);
+            if (!body.containsKey("jobLevel") && positionId != null) {
+                addSet(sets, params, "job_level", positionJobLevel(positionId));
+            }
+        }
+        if (body.containsKey("titleId")) {
+            Long titleId = num(body.get("titleId"), "职称");
+            validateReference("org.title", titleId, "职称");
+            addSet(sets, params, "title_id", titleId);
+        }
+        if (body.containsKey("managerId")) {
+            Long managerId = num(body.get("managerId"), "直属上级");
+            if (managerId != null) {
+                if (managerId == id) {
+                    throw bad("直属上级不能是本人");
+                }
+                validateEmployeeExists(managerId);
+                ensureNoManagerCycle(id, managerId);
+            }
+            addSet(sets, params, "manager_id", managerId);
+        }
+        if (body.containsKey("hireDate")) {
+            addSet(sets, params, "hire_date", date(body.get("hireDate"), "入职日期"));
+        }
+        if (body.containsKey("leaveDate")) {
+            addSet(sets, params, "leave_date", date(body.get("leaveDate"), "离职日期"));
+        }
+        if (body.containsKey("status")) {
+            String status = normalizeStatus(body.get("status"));
+            addSet(sets, params, "status", status);
+        }
+        if (body.containsKey("email")) {
+            addSet(sets, params, "email", nullableText(body.get("email")));
+        }
+        if (body.containsKey("phone")) {
+            addSet(sets, params, "phone", nullableText(body.get("phone")));
+        }
+        if (body.containsKey("jobLevel")) {
+            addSet(sets, params, "job_level", nullableText(body.get("jobLevel")));
+        }
+        if (body.containsKey("employmentType")) {
+            addSet(sets, params, "employment_type", nullableText(body.get("employmentType")));
+        }
+        if (body.containsKey("workLocation")) {
+            addSet(sets, params, "work_location", nullableText(body.get("workLocation")));
+        }
+
+        if (sets.isEmpty()) {
+            throw bad("没有可更新的字段");
+        }
+
+        // 合并后校验状态与日期
+        String finalStatus = sets.containsKey("status")
+                ? String.valueOf(sets.get("status"))
+                : (existing.get("status") == null ? "ACTIVE" : String.valueOf(existing.get("status")));
+        normalizeStatus(finalStatus);
+        LocalDate finalHire = sets.containsKey("hire_date")
+                ? (LocalDate) sets.get("hire_date") : toDate(existing.get("hire_date"));
+        LocalDate finalLeave = sets.containsKey("leave_date")
+                ? (LocalDate) sets.get("leave_date") : toDate(existing.get("leave_date"));
+        validateLeaveDates(finalHire, finalLeave, finalStatus);
+
+        StringBuilder sql = new StringBuilder("UPDATE org.employee SET ");
+        int idx = 0;
+        for (String column : sets.keySet()) {
+            if (idx++ > 0) {
+                sql.append(", ");
+            }
+            sql.append(column).append(" = ?");
+            params.add(sets.get(column));
+        }
+        sql.append(", updated_at = now() WHERE id = ?");
+        params.add(id);
+        int updated;
+        try {
+            updated = jdbcTemplate.update(sql.toString(), params.toArray());
+        } catch (DataIntegrityViolationException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "工号或账号绑定冲突，请检查后重试");
+        }
+        if (updated != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "员工更新失败，请刷新后重试");
+        }
+        auditLogService.log("ORG_EMPLOYEE_UPDATE", "org.employee", id,
+                "更新员工 " + existing.get("employee_no") + " 字段：" + String.join(",", sets.keySet()));
+        return employeeById(id);
+    }
+
+    private void addSet(Map<String, Object> sets, List<Object> params, String column, Object value) {
+        sets.put(column, value);
+    }
+
+    private void validateReference(String table, Long id, String label) {
+        if (id == null) {
+            return;
+        }
+        Integer c = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM " + table + " WHERE id = ?", Integer.class, id);
+        if (c == null || c == 0) {
+            throw bad(label + "不存在");
+        }
+    }
+
+    private void validateEmployeeExists(Long id) {
+        Integer c = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM org.employee WHERE id = ?", Integer.class, id);
+        if (c == null || c == 0) {
+            throw bad("直属上级不存在");
+        }
+    }
+
+    private void validateUserId(Long userId, Long selfEmployeeId) {
+        if (userId == null) {
+            return;
+        }
+        Integer exists = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM public.sys_user WHERE id = ?", Integer.class, userId);
+        if (exists == null || exists == 0) {
+            throw bad("系统账号不存在");
+        }
+        long self = selfEmployeeId == null ? -1L : selfEmployeeId;
+        Integer bound = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM org.employee WHERE user_id = ? AND id <> ?",
+                Integer.class, userId, self);
+        if (bound != null && bound > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该账号已绑定其他员工");
+        }
+    }
+
+    private void ensureNoManagerCycle(long employeeId, long managerId) {
+        Set<Long> visited = new HashSet<>();
+        Long current = managerId;
+        while (current != null) {
+            if (current == employeeId) {
+                throw bad("直属上级关系存在环");
+            }
+            if (!visited.add(current)) {
+                throw bad("直属上级关系存在环");
+            }
+            List<Long> next = jdbcTemplate.queryForList(
+                    "SELECT manager_id FROM org.employee WHERE id = ?", Long.class, current);
+            if (next.isEmpty() || next.get(0) == null) {
+                break;
+            }
+            current = next.get(0);
+        }
+    }
+
+    private String positionJobLevel(Long positionId) {
+        List<String> levels = jdbcTemplate.queryForList(
+                "SELECT job_level FROM org.position WHERE id = ?", String.class, positionId);
+        return levels.isEmpty() ? null : levels.get(0);
+    }
+
+    private String normalizeStatus(Object raw) {
+        String status = text(raw).toUpperCase(Locale.ROOT);
+        if (!EMPLOYEE_STATUSES.contains(status)) {
+            throw bad("员工状态不合法，仅支持 ACTIVE/INACTIVE/LEFT/RESIGNED");
+        }
+        return status;
+    }
+
+    private void validateLeaveDates(LocalDate hireDate, LocalDate leaveDate, String status) {
+        if (leaveDate != null && hireDate != null && leaveDate.isBefore(hireDate)) {
+            throw bad("离职日期不能早于入职日期");
+        }
+        if ("ACTIVE".equals(status) && leaveDate != null && leaveDate.isBefore(LocalDate.now())) {
+            throw bad("在职员工不能设置已过去的离职日期");
+        }
     }
 
     private long count(String table) {
@@ -147,13 +423,43 @@ public class OrgService {
         return o == null || String.valueOf(o).isBlank() ? null : String.valueOf(o).trim();
     }
 
-    private Long num(Object o) {
-        if (o == null || String.valueOf(o).isBlank()) return null;
-        return Long.valueOf(String.valueOf(o));
+    private Long num(Object o, String label) {
+        if (o == null || String.valueOf(o).isBlank()) {
+            return null;
+        }
+        try {
+            return new BigDecimal(String.valueOf(o).trim()).longValueExact();
+        } catch (Exception e) {
+            throw bad(label + "ID 格式错误");
+        }
     }
 
-    private LocalDate date(Object o) {
-        if (o == null || String.valueOf(o).isBlank()) return null;
+    private LocalDate date(Object o, String label) {
+        if (o == null || String.valueOf(o).isBlank()) {
+            return null;
+        }
+        String s = String.valueOf(o).trim();
+        try {
+            return LocalDate.parse(s.length() >= 10 ? s.substring(0, 10) : s);
+        } catch (DateTimeParseException | StringIndexOutOfBoundsException e) {
+            throw bad(label + "格式错误，应为 yyyy-MM-dd");
+        }
+    }
+
+    private LocalDate toDate(Object o) {
+        if (o == null) {
+            return null;
+        }
+        if (o instanceof java.sql.Date d) {
+            return d.toLocalDate();
+        }
+        if (o instanceof LocalDate d) {
+            return d;
+        }
         return LocalDate.parse(String.valueOf(o).substring(0, 10));
+    }
+
+    private ResponseStatusException bad(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
     }
 }

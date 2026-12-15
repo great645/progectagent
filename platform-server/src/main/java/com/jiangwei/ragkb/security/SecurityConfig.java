@@ -17,10 +17,12 @@ public class SecurityConfig {
     public SaServletFilter saServletFilter() {
         return new SaServletFilter()
                 .addInclude("/**")
-                .addExclude("/actuator/**", "/api/v1/auth/**", "/auth/**", "/api/v1/dev/**", "/api/v1/ping", "/error")
+                .addExclude("/actuator/**", "/api/v1/auth/**", "/api/v1/dev/**", "/api/v1/ping", "/error")
                 .setAuth(obj -> {
                     // 所有 /api/** 接口都需要登录
                     SaRouter.match("/api/**", () -> StpUtil.checkLogin());
+                    // 终端报告等静态资源不得匿名访问（历史 public/reports/** 泄露修复）
+                    SaRouter.match("/reports/**", () -> StpUtil.checkLogin());
                 })
                 .setError(e -> {
                     SaHolder.getResponse().setStatus(HttpStatus.UNAUTHORIZED.value());

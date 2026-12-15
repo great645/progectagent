@@ -22,7 +22,16 @@ public class SalesPerformanceService {
     private final JdbcTemplate jdbcTemplate;
 
     public Map<String, Object> overview(String month) {
+        return overview(month, "ADMIN", null, null);
+    }
+
+    /**
+     * 销售绩效按角色数据范围：SALES_REP 本人、SALES_MANAGER 本大区、
+     * SALES_DIRECTOR/MANAGEMENT/ADMIN 全量。AI 工具与 REST 共用同一范围。
+     */
+    public Map<String, Object> overview(String month, String role, Long scopeRepId, Long scopeRegionId) {
         String m = month == null || month.isBlank() ? "2026-11" : month;
+        String normalizedRole = role == null ? "" : role.trim().toUpperCase();
         Map<String, Object> result = new LinkedHashMap<>();
         Map<String, Object> scheme = jdbcTemplate.queryForMap("""
                 SELECT sales_weight, collection_weight, profit_weight, compliance_weight
@@ -33,15 +42,26 @@ public class SalesPerformanceService {
                 FROM perf.bonus_rule WHERE status = 'ACTIVE' ORDER BY id LIMIT 1
                 """);
 
-        List<Map<String, Object>> targets = jdbcTemplate.queryForList("""
+        String targetSql = """
                 SELECT t.rep_id, t.region_id, t.target_revenue, t.target_profit, t.target_collection,
                        u.display_name AS rep_name, r.name AS region_name
                 FROM perf.sales_target_plan t
                 LEFT JOIN public.sys_user u ON u.id = t.rep_id
                 LEFT JOIN sales.sales_region r ON r.id = t.region_id
                 WHERE to_char(t.period_month, 'YYYY-MM') = ?
-                ORDER BY t.region_id, t.rep_id
-                """, m);
+                """;
+        List<Object> targetParams = new ArrayList<>();
+        targetParams.add(m);
+        if ("SALES_REP".equals(normalizedRole) && scopeRepId != null) {
+            targetSql += " AND t.rep_id = ?";
+            targetParams.add(scopeRepId);
+        } else if (("SALES_MANAGER".equals(normalizedRole) || "SALES_DIRECTOR".equals(normalizedRole))
+                && scopeRegionId != null) {
+            targetSql += " AND t.region_id = ?";
+            targetParams.add(scopeRegionId);
+        }
+        targetSql += " ORDER BY t.region_id, t.rep_id";
+        List<Map<String, Object>> targets = jdbcTemplate.queryForList(targetSql, targetParams.toArray());
 
         List<Map<String, Object>> rows = new ArrayList<>();
         BigDecimal totalSales = BigDecimal.ZERO;
@@ -124,10 +144,21 @@ public class SalesPerformanceService {
                 "bonusAmount", totalBonus,
                 "repCount", rows.size()
         ));
-        result.put("clawbacks", jdbcTemplate.queryForList("""
+        List<Map<String, Object>> clawbacks = jdbcTemplate.queryForList("""
                 SELECT id, rep_id, origin_period, clawback_amount, reason, status
                 FROM perf.bonus_clawback_ledger ORDER BY id DESC LIMIT 20
-                """));
+                """);
+        if ("SALES_REP".equals(normalizedRole) && scopeRepId != null) {
+            clawbacks = clawbacks.stream().filter(c -> c.get("rep_id") != null
+                    && ((Number) c.get("rep_id")).longValue() == scopeRepId).toList();
+        } else if (("SALES_MANAGER".equals(normalizedRole) || "SALES_DIRECTOR".equals(normalizedRole))
+                && scopeRegionId != null) {
+            java.util.Set<Long> visibleReps = targets.stream().map(t -> ((Number) t.get("rep_id")).longValue())
+                    .collect(java.util.stream.Collectors.toSet());
+            clawbacks = clawbacks.stream().filter(c -> c.get("rep_id") != null
+                    && visibleReps.contains(((Number) c.get("rep_id")).longValue())).toList();
+        }
+        result.put("clawbacks", clawbacks);
         return result;
     }
 

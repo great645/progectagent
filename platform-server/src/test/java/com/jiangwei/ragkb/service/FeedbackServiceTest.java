@@ -2,8 +2,10 @@ package com.jiangwei.ragkb.service;
 
 import com.jiangwei.ragkb.entity.AnswerFeedback;
 import com.jiangwei.ragkb.entity.ChatMessage;
+import com.jiangwei.ragkb.entity.ChatSession;
 import com.jiangwei.ragkb.repository.AnswerFeedbackRepository;
 import com.jiangwei.ragkb.repository.ChatMessageRepository;
+import com.jiangwei.ragkb.repository.ChatSessionRepository;
 import com.jiangwei.ragkb.repository.EvalDatasetRepository;
 import com.jiangwei.ragkb.security.UserContext;
 import org.junit.jupiter.api.AfterEach;
@@ -40,6 +42,8 @@ class FeedbackServiceTest {
     private ChatMessageRepository messageRepository;
     @Mock
     private EvalDatasetRepository datasetRepository;
+    @Mock
+    private ChatSessionRepository sessionRepository;
 
     @InjectMocks
     private FeedbackService feedbackService;
@@ -66,10 +70,8 @@ class FeedbackServiceTest {
     @Test
     @DisplayName("submitFeedback: 第一次提交正面反馈，新建记录")
     void testSubmitFeedback_FirstPositive() {
-        ChatMessage msg = new ChatMessage();
-        msg.setId(1L);
+        ChatMessage msg = ownedMessage(1L);
         msg.setRole("ASSISTANT");
-        when(messageRepository.findById(1L)).thenReturn(Optional.of(msg));
         when(feedbackRepository.findByMessageIdAndUserId(1L, 100L))
                 .thenReturn(Optional.empty());
 
@@ -85,9 +87,7 @@ class FeedbackServiceTest {
     @Test
     @DisplayName("submitFeedback: 第一次提交负面反馈，新建记录并写comment")
     void testSubmitFeedback_FirstNegative() {
-        ChatMessage msg = new ChatMessage();
-        msg.setId(2L);
-        when(messageRepository.findById(2L)).thenReturn(Optional.of(msg));
+        ChatMessage msg = ownedMessage(2L);
         when(feedbackRepository.findByMessageIdAndUserId(2L, 100L))
                 .thenReturn(Optional.empty());
 
@@ -102,14 +102,12 @@ class FeedbackServiceTest {
     @Test
     @DisplayName("submitFeedback: 重复提交覆盖原反馈")
     void testSubmitFeedback_Overwrite() {
-        ChatMessage msg = new ChatMessage();
-        msg.setId(3L);
+        ChatMessage msg = ownedMessage(3L);
         AnswerFeedback existing = new AnswerFeedback();
         existing.setId(50L);
         existing.setMessageId(3L);
         existing.setUserId(100L);
         existing.setFeedback((short) 1);
-        when(messageRepository.findById(3L)).thenReturn(Optional.of(msg));
         when(feedbackRepository.findByMessageIdAndUserId(3L, 100L))
                 .thenReturn(Optional.of(existing));
 
@@ -123,9 +121,7 @@ class FeedbackServiceTest {
     @Test
     @DisplayName("submitFeedback: 同时更新消息的 feedback 字段")
     void testSubmitFeedback_UpdateMessage() {
-        ChatMessage msg = new ChatMessage();
-        msg.setId(4L);
-        when(messageRepository.findById(4L)).thenReturn(Optional.of(msg));
+        ChatMessage msg = ownedMessage(4L);
         when(feedbackRepository.findByMessageIdAndUserId(4L, 100L))
                 .thenReturn(Optional.empty());
 
@@ -138,9 +134,7 @@ class FeedbackServiceTest {
     @Test
     @DisplayName("submitFeedback: feedback取值0合法")
     void testSubmitFeedback_Neutral() {
-        ChatMessage msg = new ChatMessage();
-        msg.setId(5L);
-        when(messageRepository.findById(5L)).thenReturn(Optional.of(msg));
+        ChatMessage msg = ownedMessage(5L);
         when(feedbackRepository.findByMessageIdAndUserId(5L, 100L))
                 .thenReturn(Optional.empty());
 
@@ -154,14 +148,44 @@ class FeedbackServiceTest {
     @Test
     @DisplayName("submitFeedback: 负评时记录日志但不写评估集")
     void testSubmitFeedback_NegativeNoEvalInsert() {
-        ChatMessage msg = new ChatMessage();
-        msg.setId(6L);
-        when(messageRepository.findById(6L)).thenReturn(Optional.of(msg));
+        ChatMessage msg = ownedMessage(6L);
         when(feedbackRepository.findByMessageIdAndUserId(6L, 100L))
                 .thenReturn(Optional.empty());
 
         feedbackService.submitFeedback(6L, -1, "不满意");
 
         verify(datasetRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("P0 submitFeedback: 不能评价他人会话中的消息")
+    void testSubmitFeedback_ForeignMessageForbidden() {
+        ChatMessage msg = new ChatMessage();
+        msg.setId(7L);
+        msg.setSessionId("s-foreign");
+        ChatSession foreign = new ChatSession();
+        foreign.setId("s-foreign");
+        foreign.setUserId(999L);
+        when(messageRepository.findById(7L)).thenReturn(Optional.of(msg));
+        when(sessionRepository.findById("s-foreign")).thenReturn(Optional.of(foreign));
+
+        com.jiangwei.ragkb.exception.BizException ex = assertThrows(
+                com.jiangwei.ragkb.exception.BizException.class,
+                () -> feedbackService.submitFeedback(7L, 1, "good"));
+        assertEquals(403, ex.getCode());
+        verify(feedbackRepository, never()).save(any(AnswerFeedback.class));
+        verify(messageRepository, never()).save(any());
+    }
+
+    private ChatMessage ownedMessage(Long id) {
+        ChatMessage msg = new ChatMessage();
+        msg.setId(id);
+        msg.setSessionId("s1");
+        ChatSession session = new ChatSession();
+        session.setId("s1");
+        session.setUserId(100L);
+        when(messageRepository.findById(id)).thenReturn(Optional.of(msg));
+        when(sessionRepository.findById("s1")).thenReturn(Optional.of(session));
+        return msg;
     }
 }

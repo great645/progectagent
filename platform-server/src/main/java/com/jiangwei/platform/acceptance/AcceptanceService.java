@@ -80,17 +80,35 @@ public class AcceptanceService {
     private Map<String, Object> checkFinanceReconcile() {
         Map<String, Object> row = jdbcTemplate.queryForMap("""
                 SELECT COALESCE(SUM(amount),0) revenue,
-                       COALESCE(SUM(cost_amount),0) cost,
-                       COALESCE(SUM(amount - cost_amount),0) gross
+                       COALESCE(SUM(cost_amount),0) cost
                 FROM public.fin_invoice WHERE to_char(issue_date,'YYYY-MM')='2026-11'
                 """);
         BigDecimal revenue = dec(row.get("revenue"));
         BigDecimal cost = dec(row.get("cost"));
-        BigDecimal gross = dec(row.get("gross"));
-        boolean ok = revenue.subtract(cost).subtract(gross).abs().compareTo(BigDecimal.valueOf(0.01)) <= 0;
+        BigDecimal gross = revenue.subtract(cost);
+        // 跨表勾稽：发票已收金额应等于回款流水合计，且状态与金额不得矛盾
+        Long ledgerMismatch = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM public.fin_invoice i
+                WHERE i.paid_amount <> COALESCE((
+                    SELECT SUM(p.amount) FROM public.fin_payment p WHERE p.invoice_id = i.id
+                ), 0)
+                """, Long.class);
+        Long statusMismatch = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM public.fin_invoice
+                WHERE paid_amount > amount
+                   OR (status = 'PAID' AND paid_amount < amount)
+                   OR (status = 'PARTIAL' AND (paid_amount <= 0 OR paid_amount >= amount))
+                   OR (status IN ('ISSUED','OVERDUE') AND paid_amount >= amount)
+                """, Long.class);
+        long ledgerBad = ledgerMismatch == null ? 0 : ledgerMismatch;
+        long statusBad = statusMismatch == null ? 0 : statusMismatch;
+        boolean ok = ledgerBad == 0 && statusBad == 0;
         return check("FIN_RECONCILE", "财务毛利勾稽",
-                ok ? "PASS" : "FAIL", revenue + " - " + cost + " = " + gross,
-                "营收 - 成本 = 毛利；用于防止页面汇总与明细不一致。");
+                ok ? "PASS" : "FAIL",
+                "收入 " + revenue + " - 成本 " + cost + " = 毛利 " + gross
+                        + "；回款账实不一致 " + ledgerBad + " 条；状态金额矛盾 " + statusBad + " 条",
+                "发票营收-成本=毛利；同时勾稽 fin_invoice.paid_amount 与 fin_payment 回款流水，"
+                        + "并校验发票状态与已收金额一致。存在差异时验收失败。");
     }
 
     private Map<String, Object> checkOutboundQuantity() {
@@ -122,21 +140,53 @@ public class AcceptanceService {
                 SELECT COALESCE(SUM(target_revenue),0) FROM perf.sales_target_plan
                 WHERE to_char(period_month,'YYYY-MM')='2026-11'
                 """, BigDecimal.class));
-        boolean ok = target.compareTo(BigDecimal.ZERO) > 0;
+        Long targetRows = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM perf.sales_target_plan
+                WHERE to_char(period_month,'YYYY-MM')='2026-11'
+                """, Long.class);
+        Long orphanInvoices = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM public.fin_invoice i
+                WHERE to_char(i.issue_date,'YYYY-MM')='2026-11'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM perf.sales_target_plan t
+                      WHERE to_char(t.period_month,'YYYY-MM')='2026-11'
+                        AND t.rep_id = i.rep_id
+                  )
+                """, Long.class);
+        BigDecimal covered = dec(jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(i.amount),0) FROM public.fin_invoice i
+                WHERE to_char(i.issue_date,'YYYY-MM')='2026-11'
+                  AND EXISTS (
+                      SELECT 1 FROM perf.sales_target_plan t
+                      WHERE to_char(t.period_month,'YYYY-MM')='2026-11'
+                        AND t.rep_id = i.rep_id
+                  )
+                """, BigDecimal.class));
+        long rows = targetRows == null ? 0 : targetRows;
+        long orphans = orphanInvoices == null ? 0 : orphanInvoices;
+        boolean ok = target.compareTo(BigDecimal.ZERO) > 0
+                && rows > 0
+                && finance.compareTo(BigDecimal.ZERO) > 0
+                && orphans == 0
+                && finance.subtract(covered).abs().compareTo(BigDecimal.valueOf(0.01)) <= 0;
         return check("PERF_FINANCE_ALIGN", "销售绩效目标与财务口径",
                 ok ? "PASS" : "FAIL",
-                "财务收入 " + finance + " / 目标 " + target,
-                "绩效使用财务开票收入作为销售额口径；目标应大于 0。");
+                "财务收入 " + finance + " / 目标 " + target + " / 目标行数 " + rows
+                        + " / 未被目标覆盖的发票 " + orphans + " / 目标覆盖收入 " + covered,
+                "绩效使用财务开票收入作为销售额口径；不仅要求目标>0，还要求财务收入>0、"
+                        + "当月每张发票的销售代表都能在目标计划中匹配，且目标覆盖收入等于当月财务收入。");
     }
 
     private Map<String, Object> checkTwoInvoiceEvidence() {
         List<Map<String, Object>> list = terminalTwoInvoiceService.list();
         long exceeded = list.stream().filter(x -> "EXCEEDED".equals(x.get("verdict"))).count();
         long gap = list.stream().filter(x -> "DATA_GAP".equals(x.get("verdict"))).count();
-        String status = gap == 0 ? "PASS" : "WARN";
+        long compliant = list.stream().filter(x -> "COMPLIANT".equals(x.get("verdict"))).count();
+        String status = exceeded > 0 ? "FAIL" : (gap == 0 ? "PASS" : "WARN");
         return check("TW_EVIDENCE", "两票制发票链证据",
-                status, "超限 " + exceeded + " / 证据缺口 " + gap,
-                "缺发票证据应转人工，不允许自动判三票；超限必须有政策依据。");
+                status, "超限(EXCEEDED) " + exceeded + " / 证据缺口(DATA_GAP) " + gap
+                        + " / 合规 " + compliant,
+                "缺发票证据应转人工，不允许自动判三票；EXCEEDED 必须有政策依据并阻断为 FAIL。");
     }
 
     private Map<String, Object> checkSupplierQualification() {

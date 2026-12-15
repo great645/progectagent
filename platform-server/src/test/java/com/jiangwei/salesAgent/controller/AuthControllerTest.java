@@ -32,8 +32,8 @@ import static org.mockito.Mockito.when;
  * 覆盖：
  * 1. 用户不存在时返回 400
  * 2. LoginRequest DTO 字段读写
- * 3. 注册参数校验、用户名重复 409、限流 429
- * 4. P0 角色审查：注册 SALES_DIRECTOR/SALES_MANAGER 降级为 SALES_REP
+ * 3. 旧销售端 /auth/register 已关闭：任何请求返回 403，不创建 SALES_REP、不自动登录
+ * 4. 注册接口不再执行限流/角色降级/保存
  * 5. 用户名+密码登录（含演示用户无密码场景）
  *
  * 注：登录成功路径需要 Sa-Token 框架初始化（StpUtil.login），
@@ -155,7 +155,7 @@ class AuthControllerTest {
     // ==================== 注册测试 ====================
 
     @Test
-    @DisplayName("register: 缺少用户名 → 400")
+    @DisplayName("register: 旧接口关闭 → 403 且不创建用户")
     void testRegister_BlankUsername() {
         AuthController.RegisterRequest req = new AuthController.RegisterRequest();
         req.setUsername("");
@@ -166,12 +166,13 @@ class AuthControllerTest {
         req.setRole("SALES_REP");
 
         ResponseEntity<?> response = authController.register(request, req);
-        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-        assertTrue(response.getBody().toString().contains("用户名"));
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        assertTrue(response.getBody().toString().contains("已关闭"));
+        verify(repRepository, never()).save(any());
     }
 
     @Test
-    @DisplayName("register: 密码过短 → 400")
+    @DisplayName("register: 旧接口关闭 → 403")
     void testRegister_WeakPassword() {
         AuthController.RegisterRequest req = new AuthController.RegisterRequest();
         req.setUsername("alice");
@@ -182,11 +183,11 @@ class AuthControllerTest {
         req.setRole("SALES_REP");
 
         ResponseEntity<?> response = authController.register(request, req);
-        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
     }
 
     @Test
-    @DisplayName("register: 两次密码不一致 → 400")
+    @DisplayName("register: 旧接口关闭 → 403")
     void testRegister_PasswordMismatch() {
         AuthController.RegisterRequest req = new AuthController.RegisterRequest();
         req.setUsername("alice");
@@ -197,12 +198,11 @@ class AuthControllerTest {
         req.setRole("SALES_REP");
 
         ResponseEntity<?> response = authController.register(request, req);
-        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-        assertTrue(response.getBody().toString().contains("不一致"));
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
     }
 
     @Test
-    @DisplayName("register: 角色非法 → 400")
+    @DisplayName("register: 旧接口关闭 → 403")
     void testRegister_InvalidRole() {
         AuthController.RegisterRequest req = new AuthController.RegisterRequest();
         req.setUsername("alice");
@@ -213,11 +213,11 @@ class AuthControllerTest {
         req.setRole("ADMIN");
 
         ResponseEntity<?> response = authController.register(request, req);
-        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
     }
 
     @Test
-    @DisplayName("register: 姓名格式错误 → 400")
+    @DisplayName("register: 旧接口关闭 → 403")
     void testRegister_InvalidName() {
         AuthController.RegisterRequest req = new AuthController.RegisterRequest();
         req.setUsername("alice");
@@ -228,11 +228,11 @@ class AuthControllerTest {
         req.setRole("SALES_REP");
 
         ResponseEntity<?> response = authController.register(request, req);
-        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
     }
 
     @Test
-    @DisplayName("register: 区域非法 → 400")
+    @DisplayName("register: 旧接口关闭 → 403")
     void testRegister_InvalidRegion() {
         AuthController.RegisterRequest req = new AuthController.RegisterRequest();
         req.setUsername("alice");
@@ -243,11 +243,11 @@ class AuthControllerTest {
         req.setRole("SALES_REP");
 
         ResponseEntity<?> response = authController.register(request, req);
-        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
     }
 
     @Test
-    @DisplayName("register: 用户名已存在 → 409")
+    @DisplayName("register: 旧接口关闭 → 403，不检查用户名/不落库")
     void testRegister_DuplicateUsername() {
         when(repRepository.existsByUsername("alice")).thenReturn(true);
         AuthController.RegisterRequest req = new AuthController.RegisterRequest();
@@ -259,15 +259,15 @@ class AuthControllerTest {
         req.setRole("SALES_REP");
 
         ResponseEntity<?> response = authController.register(request, req);
-        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
-        assertTrue(response.getBody().toString().contains("已被使用"));
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        verify(repRepository, never()).save(any());
     }
 
     @Test
-    @DisplayName("register: null 请求体 → 400")
+    @DisplayName("register: null 请求体也返回 403")
     void testRegister_NullBody() {
         ResponseEntity<?> response = authController.register(request, null);
-        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
     }
 
     // ==================== 用户名登录测试 ====================
@@ -329,7 +329,7 @@ class AuthControllerTest {
     // ==================== P0 修复：限流 ====================
 
     @Test
-    @DisplayName("P0 register: 限流超出 → 429 + Retry-After 头")
+    @DisplayName("P0 register: 旧接口直接关闭，不再进入限流逻辑")
     void testRegister_RateLimit_Exceed() {
         when(rateLimiter.tryAcquire(any())).thenReturn(false);
         when(rateLimiter.getRetryAfterSeconds(any())).thenReturn(1800L);
@@ -343,14 +343,13 @@ class AuthControllerTest {
         req.setRole("SALES_REP");
 
         ResponseEntity<?> response = authController.register(request, req);
-        assertEquals(HttpStatus.TOO_MANY_REQUESTS, response.getStatusCode());
-        assertEquals("1800", response.getHeaders().getFirst("Retry-After"));
-        assertTrue(response.getBody().toString().contains("注册过于频繁"));
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        verify(rateLimiter, never()).tryAcquire(any());
         verify(repRepository, never()).save(any());
     }
 
     @Test
-    @DisplayName("P0 register: 限流通过则进入参数校验")
+    @DisplayName("P0 register: 旧接口关闭，不保存任何用户")
     void testRegister_RateLimit_Allow() {
         when(rateLimiter.tryAcquire(any())).thenReturn(true);
 
@@ -364,14 +363,14 @@ class AuthControllerTest {
         req.setRole("SALES_REP");
 
         ResponseEntity<?> response = authController.register(request, req);
-        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
         verify(repRepository, never()).save(any());
     }
 
     // ==================== P0 修复：角色审查 ====================
 
     @Test
-    @DisplayName("P0 register: 用户注册 SALES_DIRECTOR 降级为 SALES_REP + pendingPromotion=true")
+    @DisplayName("P0 register: 匿名注册 SALES_DIRECTOR 被 403 拒绝")
     void testRegister_DowngradeDirector() {
         when(rateLimiter.tryAcquire(any())).thenReturn(true);
         when(repRepository.existsByUsername("director01")).thenReturn(false);
@@ -389,23 +388,13 @@ class AuthControllerTest {
         req.setRegionId(1L);
         req.setRole("SALES_DIRECTOR");   // ← 尝试注册为总监
 
-        // ⚠️ 实际调用会触发 StpUtil.login() → NPE
-        // 我们用 try-catch 验证：参数被降级（用 ArgumentCaptor 抓取）
-        try {
-            authController.register(request, req);
-        } catch (Exception ignored) {
-            // 期望进入 StpUtil.login() 后失败
-        }
-
-        ArgumentCaptor<SalesRep> captor = ArgumentCaptor.forClass(SalesRep.class);
-        verify(repRepository, times(1)).save(captor.capture());
-        SalesRep saved = captor.getValue();
-        assertEquals("SALES_REP", saved.getRole(), "高级角色必须降级为 SALES_REP");
-        assertEquals(Boolean.TRUE, saved.getPendingPromotion(), "必须标记待提权");
+        ResponseEntity<?> response = authController.register(request, req);
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        verify(repRepository, never()).save(any());
     }
 
     @Test
-    @DisplayName("P0 register: 用户注册 SALES_MANAGER 同样降级为 SALES_REP")
+    @DisplayName("P0 register: 匿名注册 SALES_MANAGER 被 403 拒绝")
     void testRegister_DowngradeManager() {
         when(rateLimiter.tryAcquire(any())).thenReturn(true);
         when(repRepository.existsByUsername("manager01")).thenReturn(false);
@@ -423,18 +412,13 @@ class AuthControllerTest {
         req.setRegionId(1L);
         req.setRole("SALES_MANAGER");
 
-        try {
-            authController.register(request, req);
-        } catch (Exception ignored) {}
-
-        ArgumentCaptor<SalesRep> captor = ArgumentCaptor.forClass(SalesRep.class);
-        verify(repRepository).save(captor.capture());
-        assertEquals("SALES_REP", captor.getValue().getRole());
-        assertEquals(Boolean.TRUE, captor.getValue().getPendingPromotion());
+        ResponseEntity<?> response = authController.register(request, req);
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        verify(repRepository, never()).save(any());
     }
 
     @Test
-    @DisplayName("P0 register: 普通 SALES_REP 不会被降级")
+    @DisplayName("P0 register: 匿名注册 SALES_REP 同样被 403 拒绝")
     void testRegister_NormalRole_NoDowngrade() {
         when(rateLimiter.tryAcquire(any())).thenReturn(true);
         when(repRepository.existsByUsername("repsales")).thenReturn(false);
@@ -452,14 +436,9 @@ class AuthControllerTest {
         req.setRegionId(1L);
         req.setRole("SALES_REP");
 
-        try {
-            authController.register(request, req);
-        } catch (Exception ignored) {}
-
-        ArgumentCaptor<SalesRep> captor = ArgumentCaptor.forClass(SalesRep.class);
-        verify(repRepository).save(captor.capture());
-        assertEquals("SALES_REP", captor.getValue().getRole());
-        assertEquals(Boolean.FALSE, captor.getValue().getPendingPromotion());
+        ResponseEntity<?> response = authController.register(request, req);
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        verify(repRepository, never()).save(any());
     }
 
     // ==================== P0 修复：/me 接口 ====================

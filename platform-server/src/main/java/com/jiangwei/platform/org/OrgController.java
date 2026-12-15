@@ -44,9 +44,10 @@ public class OrgController {
     private void requireWrite() {
         StpUtil.checkLogin();
         Object role = StpUtil.getSession().get("role");
-        if (!"ADMIN".equals(String.valueOf(role)) && !"MANAGEMENT".equals(String.valueOf(role))) {
+        if (!"ADMIN".equals(String.valueOf(role)) && !"MANAGEMENT".equals(String.valueOf(role))
+                && !"HR".equals(String.valueOf(role))) {
             throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.FORBIDDEN, "仅管理员或管理层可维护组织");
+                    org.springframework.http.HttpStatus.FORBIDDEN, "仅管理员、管理层或 HR 可维护组织");
         }
     }
 }

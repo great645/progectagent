@@ -23,7 +23,7 @@ public class DocumentUpdateController {
             @PathVariable Long docId,
             @RequestParam("file") MultipartFile file) {
         permissionService.requireWrite(kbId);
-        return ApiResponse.ok(documentUpdateService.replaceDocument(docId, file));
+        return ApiResponse.ok(documentUpdateService.replaceDocument(kbId, docId, file));
     }
 
     /**
@@ -35,7 +35,7 @@ public class DocumentUpdateController {
             @PathVariable Long kbId,
             @PathVariable Long docId) {
         permissionService.requireWrite(kbId);
-        documentUpdateService.forceReindexAndSubmit(docId);
+        documentUpdateService.forceReindexAndSubmit(kbId, docId);
         return ApiResponse.ok(null);
     }
 }

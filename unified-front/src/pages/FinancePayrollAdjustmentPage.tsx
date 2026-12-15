@@ -11,6 +11,7 @@ const STATUS: Record<string, { color: string; label: string }> = {
   PENDING_MANAGEMENT: { color: 'blue', label: '待管理层' },
   APPROVED: { color: 'green', label: '已批准' },
   REJECTED: { color: 'red', label: '已驳回' },
+  CANCELLED: { color: 'default', label: '已取消' },
 };
 
 export default function FinancePayrollAdjustmentPage() {
@@ -37,8 +38,19 @@ export default function FinancePayrollAdjustmentPage() {
       else await payrollApi.managementApproveAdjustment(id);
       message.success(stage === 'finance' ? '财务主管已通过，待管理层审批' : '管理层已批准');
       load();
-    } catch {
-      message.error('审批失败，请检查当前角色');
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || '审批失败，请检查当前角色或刷新后重试');
+    }
+  };
+
+  const reject = async (id: number, stage: 'finance' | 'management') => {
+    try {
+      if (stage === 'finance') await payrollApi.financeRejectAdjustment(id, '财务主管驳回');
+      else await payrollApi.managementRejectAdjustment(id, '管理层驳回');
+      message.success('已驳回');
+      load();
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || '驳回失败');
     }
   };
 
@@ -114,6 +126,8 @@ export default function FinancePayrollAdjustmentPage() {
                 <div className="flex gap-1">
                   {r.status === 'PENDING_FINANCE' && <Button size="small" onClick={() => approve(r.id, 'finance')}>财务通过</Button>}
                   {r.status === 'PENDING_MANAGEMENT' && <Button size="small" type="primary" onClick={() => approve(r.id, 'management')}>管理层批准</Button>}
+                  {r.status === 'PENDING_FINANCE' && <Button size="small" danger onClick={() => reject(r.id, 'finance')}>驳回</Button>}
+                  {r.status === 'PENDING_MANAGEMENT' && <Button size="small" danger onClick={() => reject(r.id, 'management')}>驳回</Button>}
                 </div>
               ),
             },

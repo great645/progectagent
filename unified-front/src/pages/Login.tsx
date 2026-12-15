@@ -4,6 +4,7 @@ import { App, Button, Card, Form, Input, Tag, Typography } from 'antd';
 import { LockOutlined, UserOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { authApi } from '@/api';
 import { useAuthStore } from '@/store/useAuthStore';
+import { homeForRole } from '@/utils/roleHome';
 
 const DEMO_ACCOUNTS = [
   { username: 'admin', password: 'demo123', role: '系统管理员', desc: '全部模块' },
@@ -13,11 +14,9 @@ const DEMO_ACCOUNTS = [
   { username: 'liming', password: 'limingdemo123', role: '销售主管', desc: '销售与预警' },
   { username: 'zhangming', password: 'zhangmingdemo123', role: 'IT 经理', desc: '部门审批' },
   { username: 'xiaoa', password: 'xiaoademo123', role: 'IT 员工', desc: 'OA/晋升申请' },
+  { username: 'wangmin', password: 'wangmindemo123', role: 'HR', desc: '组织/员工/审批' },
+  { username: 'huangzong', password: 'huangzongdemo123', role: '销售总监', desc: '销售与预警' },
 ];
-
-function homeForRole(_role?: string): string {
-  return '/terminal-warning';
-}
 
 export default function LoginPage() {
   const [loading, setLoading] = useState(false);

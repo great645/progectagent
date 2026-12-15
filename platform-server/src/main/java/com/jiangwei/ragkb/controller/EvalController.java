@@ -4,10 +4,12 @@ import com.jiangwei.ragkb.dto.ApiResponse;
 import com.jiangwei.ragkb.dto.EvalReport;
 import com.jiangwei.ragkb.entity.DocChunk;
 import com.jiangwei.ragkb.entity.EvalDataset;
+import com.jiangwei.ragkb.exception.BizException;
 import com.jiangwei.ragkb.repository.DocChunkRepository;
 import com.jiangwei.ragkb.repository.EvalDatasetRepository;
 import com.jiangwei.ragkb.security.UserContext;
 import com.jiangwei.ragkb.service.EvalService;
+import com.jiangwei.ragkb.service.PermissionService;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -22,6 +24,7 @@ public class EvalController {
     private final EvalService evalService;
     private final EvalDatasetRepository datasetRepository;
     private final DocChunkRepository chunkRepository;
+    private final PermissionService permissionService;
 
     /**
      * 触发评估（管理员专用）
@@ -30,6 +33,8 @@ public class EvalController {
     public ApiResponse<EvalReport> runEval(
             @PathVariable Long kbId,
             @RequestParam(defaultValue = "latest") String version) {
+        permissionService.requireAdmin();
+        permissionService.requireRead(kbId);
         EvalReport report = evalService.runEvaluation(kbId, version);
         return ApiResponse.ok(report);
     }
@@ -39,6 +44,7 @@ public class EvalController {
      */
     @GetMapping("/{kbId}/history")
     public ApiResponse<List<EvalReport>> getHistory(@PathVariable Long kbId) {
+        permissionService.requireRead(kbId);
         return ApiResponse.ok(evalService.compareVersions(kbId));
     }
 
@@ -49,6 +55,7 @@ public class EvalController {
      */
     @GetMapping("/{kbId}/dataset")
     public ApiResponse<List<EvalDataset>> listDataset(@PathVariable Long kbId) {
+        permissionService.requireRead(kbId);
         return ApiResponse.ok(datasetRepository.findByKbId(kbId));
     }
 
@@ -59,6 +66,7 @@ public class EvalController {
     public ApiResponse<EvalDataset> addQuestion(
             @PathVariable Long kbId,
             @RequestBody EvalDatasetRequest req) {
+        permissionService.requireWrite(kbId);
         EvalDataset item = new EvalDataset();
         item.setKbId(kbId);
         item.setQuestion(req.getQuestion());
@@ -76,8 +84,12 @@ public class EvalController {
             @PathVariable Long kbId,
             @PathVariable Long id,
             @RequestBody EvalDatasetRequest req) {
+        permissionService.requireWrite(kbId);
         EvalDataset item = datasetRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("评估数据不存在"));
+                .orElseThrow(() -> BizException.notFound("评估数据不存在"));
+        if (!java.util.Objects.equals(kbId, item.getKbId())) {
+            throw BizException.notFound("评估数据不存在");
+        }
         if (req.getQuestion() != null) item.setQuestion(req.getQuestion());
         if (req.getExpectedAnswer() != null) item.setExpectedAnswer(req.getExpectedAnswer());
         if (req.getExpectedChunkIds() != null) item.setExpectedChunkIds(req.getExpectedChunkIds());
@@ -91,6 +103,12 @@ public class EvalController {
     public ApiResponse<Void> deleteQuestion(
             @PathVariable Long kbId,
             @PathVariable Long id) {
+        permissionService.requireWrite(kbId);
+        EvalDataset item = datasetRepository.findById(id)
+                .orElseThrow(() -> BizException.notFound("评估数据不存在"));
+        if (!java.util.Objects.equals(kbId, item.getKbId())) {
+            throw BizException.notFound("评估数据不存在");
+        }
         datasetRepository.deleteById(id);
         return ApiResponse.ok(null);
     }
@@ -102,6 +120,7 @@ public class EvalController {
      */
     @GetMapping("/{kbId}/chunks")
     public ApiResponse<List<ChunkSummary>> listChunks(@PathVariable Long kbId) {
+        permissionService.requireRead(kbId);
         List<DocChunk> chunks = chunkRepository.findByKbId(kbId);
         List<ChunkSummary> summaries = chunks.stream().map(c -> {
             ChunkSummary s = new ChunkSummary();

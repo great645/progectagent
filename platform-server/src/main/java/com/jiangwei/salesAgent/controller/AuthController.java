@@ -61,7 +61,7 @@ public class AuthController {
         return issueToken(rep);
     }
 
-    // ====== 新增：用户名+密码 注册（P0 修复：限流 + 角色审查） ======
+    // ====== 旧销售端匿名注册已关闭（P0：禁止匿名自助注册 SALES_REP 并自动登录） ======
 
     @Data
     public static class RegisterRequest {
@@ -74,63 +74,9 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    @Transactional
     public ResponseEntity<?> register(HttpServletRequest request, @RequestBody RegisterRequest req) {
-        // 0) 限流（P0 修复 REG-2）
-        String clientIp = getClientIp(request);
-        if (!rateLimiter.tryAcquire(clientIp)) {
-            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                    .header("Retry-After", String.valueOf(rateLimiter.getRetryAfterSeconds(clientIp)))
-                    .body("注册过于频繁，请稍后再试");
-        }
-
-        // 1) 参数校验
-        String err = validateRegister(req);
-        if (err != null) {
-            return ResponseEntity.badRequest().body(err);
-        }
-        // 2) 唯一性校验
-        if (repRepository.existsByUsername(req.getUsername())) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body("该用户名已被使用");
-        }
-        // 3) P0 修复 REG-1：服务端角色审查
-        String requestedRole = req.getRole();
-        boolean pendingPromotion = false;
-        String downgradeReason = null;
-        if ("SALES_DIRECTOR".equals(requestedRole) || "SALES_MANAGER".equals(requestedRole)) {
-            requestedRole = "SALES_REP";
-            pendingPromotion = true;
-            downgradeReason = req.getRole();
-        }
-
-        // 4) 创建
-        SalesRep rep = new SalesRep();
-        rep.setName(req.getName());
-        rep.setRegionId(req.getRegionId());
-        rep.setRole(requestedRole);
-        rep.setPendingPromotion(pendingPromotion);
-        rep.setUsername(req.getUsername());
-        rep.setPasswordHash(PasswordEncoder.encode(req.getPassword()));
-        SalesRep saved = repRepository.save(rep);
-
-        // 5) 自动登录 + 构造响应
-        StpUtil.login(saved.getId());
-        StpUtil.getSession()
-                .set("username", saved.getName())
-                .set("role",     saved.getRole())
-                .set("regionId", saved.getRegionId())
-                .set("repId",    saved.getId())
-                .set("pendingPromotion", saved.getPendingPromotion());
-
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("token", StpUtil.getTokenValue());
-        body.put("username", saved.getName());
-        body.put("role", saved.getRole());
-        body.put("repId", saved.getId());
-        if (downgradeReason != null) {
-            body.put("warning", "您注册的角色 [" + downgradeReason + "] 需要管理员审核，已默认为销售代表");
-        }
-        return ResponseEntity.ok(body);
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(Map.of("error", "旧销售端匿名注册接口已关闭，请使用公司统一注册流程"));
     }
 
     // ====== 新增：用户名+密码 登录 ======

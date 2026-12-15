@@ -18,7 +18,7 @@ public class RawTableController {
     @GetMapping("/raw-tables")
     public ApiResponse<List<Map<String, Object>>> tables() {
         StpUtil.checkLogin();
-        return ApiResponse.ok(service.listTables());
+        return ApiResponse.ok(service.listTables(currentRole()));
     }
 
     @GetMapping("/raw/{key}")
@@ -27,6 +27,11 @@ public class RawTableController {
             @RequestParam(defaultValue = "100") int limit,
             @RequestParam(defaultValue = "0") int offset) {
         StpUtil.checkLogin();
-        return ApiResponse.ok(service.readTable(key, limit, offset));
+        return ApiResponse.ok(service.readTable(key, limit, offset, currentRole()));
+    }
+
+    private String currentRole() {
+        Object role = StpUtil.getSession().get("role");
+        return role == null ? null : String.valueOf(role);
     }
 }

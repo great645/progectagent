@@ -1,6 +1,7 @@
 package com.jiangwei.ragkb.controller;
 
 import cn.dev33.satoken.stp.StpUtil;
+import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.ragkb.dto.ApiResponse;
 import com.jiangwei.ragkb.entity.SysUser;
 import com.jiangwei.ragkb.repository.SysUserRepository;
@@ -12,7 +13,9 @@ import com.jiangwei.salesAgent.repository.SalesRepRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.LinkedHashMap;
@@ -24,10 +27,11 @@ import java.util.regex.Pattern;
  * 登录/注册接口。
  *
  * P0 安全修复：
- * - REG-2: 注册限流（RegisterRateLimiter）
- * - AUTH-1/2: 新增 /me 用于前端守卫主动验证
- *
- * RAG 端角色固定为 MEMBER，无需 REG-1 角色审查。
+ * - REG-2: 注册限流（RegisterRateLimiter），来源 IP 取真实 remoteAddr，不盲信 X-Forwarded-For；
+ * - AUTH-1/2: 新增 /me 用于前端守卫主动验证；
+ * - D10: 注册仅 HR/部门负责人/真实 P7+ 可操作，必须绑定在职员工；
+ *   授权服务缺失时 fail-closed；注册不再自动登录新账号（保留操作人会话）；
+ *   注册写审计；目标部门动态校验（去掉 TECH/ALL 硬编码白名单）。
  */
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -38,25 +42,39 @@ public class AuthController {
     private final SalesRepRepository salesRepRepository;
     private final RegisterRateLimiter rateLimiter;
     private final RegistrationAuthorizationService registrationAuthorizationService;
+    private final AuditLogService auditLogService;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @Autowired
     public AuthController(SysUserRepository sysUserRepository,
                           SalesRepRepository salesRepRepository,
                           RegisterRateLimiter rateLimiter,
-                          RegistrationAuthorizationService registrationAuthorizationService) {
+                          RegistrationAuthorizationService registrationAuthorizationService,
+                          AuditLogService auditLogService) {
         this.sysUserRepository = sysUserRepository;
         this.salesRepRepository = salesRepRepository;
         this.rateLimiter = rateLimiter;
         this.registrationAuthorizationService = registrationAuthorizationService;
+        this.auditLogService = auditLogService;
     }
 
-    /** 兼容既有单元测试的手工构造。 */
+    public AuthController(SysUserRepository sysUserRepository,
+                          SalesRepRepository salesRepRepository,
+                          RegisterRateLimiter rateLimiter,
+                          RegistrationAuthorizationService registrationAuthorizationService) {
+        this(sysUserRepository, salesRepRepository, rateLimiter, registrationAuthorizationService, null);
+    }
+
+    /** 兼容既有单元测试的手工构造（注册授权服务为 null 时按 fail-closed 处理）。 */
     public AuthController(SysUserRepository sysUserRepository,
                           SalesRepRepository salesRepRepository,
                           RegisterRateLimiter rateLimiter) {
-        this(sysUserRepository, salesRepRepository, rateLimiter, null);
+        this(sysUserRepository, salesRepRepository, rateLimiter, null, null);
     }
 
+    /**
+     * 演示账号兼容（仅 demo 环境使用；生产账号应由 sys_user + 组织员工闭环管理）。
+     * 保留以确保 admin/hr001/tech001 现有登录不被破坏。
+     */
     private static final Map<String, UserProfile> DEMO_USERS = Map.of(
             "hr001",   new UserProfile(1001L, "HR",   "MEMBER"),
             "tech001", new UserProfile(1002L, "TECH", "MEMBER"),
@@ -65,6 +83,7 @@ public class AuthController {
 
     private static final Pattern USERNAME_PATTERN = Pattern.compile("^[a-zA-Z][a-zA-Z0-9_]{3,19}$");
     private static final Pattern PASSWORD_PATTERN = Pattern.compile("^(?=.*[A-Za-z])(?=.*\\d)[A-Za-z\\d@$!%*#?&._-]{8,32}$");
+    private static final Pattern DEPARTMENT_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{1,20}$");
 
     @PostMapping("/login")
     public ApiResponse<Map<String, Object>> login(@RequestBody LoginRequest req) {
@@ -95,7 +114,7 @@ public class AuthController {
             return buildSalesLoginResponse(rep);
         }
 
-        // 3) 演示账号
+        // 3) 演示账号（demo 兼容）
         UserProfile profile = DEMO_USERS.get(req.getUsername());
         if (profile == null || !"demo123".equals(req.getPassword())) {
             return ApiResponse.error(401, "用户名或密码错误");
@@ -106,13 +125,19 @@ public class AuthController {
     @PostMapping("/register")
     @Transactional
     public ApiResponse<Map<String, Object>> register(HttpServletRequest request, @RequestBody RegisterRequest req) {
-        if (registrationAuthorizationService != null) {
-            String permission = registrationAuthorizationService.check(req.getDepartmentId());
-            if (permission != null) {
-                return ApiResponse.error(403, permission);
-            }
+        // fail-closed：授权服务缺失时关闭注册
+        if (registrationAuthorizationService == null) {
+            return ApiResponse.error(403, "注册授权服务不可用，注册已关闭");
         }
-        // 0) 限流（P0 修复 REG-2）
+        if (req == null) {
+            return ApiResponse.error(400, "请求体不能为空");
+        }
+        String permission = registrationAuthorizationService.check(req.getDepartmentId());
+        if (permission != null) {
+            audit("USER_REGISTER_DENIED", null, "注册被拒绝：" + permission);
+            return ApiResponse.error(403, permission);
+        }
+        // 限流（按真实来源 IP，不信任可伪造的 X-Forwarded-For）
         String clientIp = getClientIp(request);
         if (!rateLimiter.tryAcquire(clientIp)) {
             log.warn("[Auth] 注册被限流：ip={}", clientIp);
@@ -130,21 +155,46 @@ public class AuthController {
             return ApiResponse.error(409, "该用户名已被使用");
         }
 
-        // 3) 创建用户
+        // 3) 必须绑定在职员工（未绑定不允许注册）
+        RegistrationAuthorizationService.EmployeeBinding binding = registrationAuthorizationService
+                .validateEmployeeBinding(req.getEmployeeId(), req.getEmployeeNo(), req.getDepartmentId());
+        if (binding.error() != null) {
+            int code = binding.error().contains("已绑定") ? 409 : 400;
+            return ApiResponse.error(code, binding.error());
+        }
+
+        // 4) 创建用户（RAG 端注册仅授予 MEMBER 角色）
         SysUser user = new SysUser();
         user.setUsername(req.getUsername());
-        user.setDisplayName(req.getUsername());
+        user.setDisplayName(binding.employeeName() == null || binding.employeeName().isBlank()
+                ? req.getUsername() : binding.employeeName());
         user.setPasswordHash(PasswordEncoder.encode(req.getPassword()));
         user.setDepartmentId(req.getDepartmentId());
-        // 🔒 RAG 端注册仅授予 MEMBER 角色，ADMIN 角色必须由预置或管理员 SQL 提权
         user.setRole("MEMBER");
         SysUser saved = sysUserRepository.save(user);
 
-        log.info("[Auth] 注册成功：username={}，userId={}，dept={}",
-                saved.getUsername(), saved.getId(), saved.getDepartmentId());
+        boolean bound = registrationAuthorizationService.bindEmployee(saved.getId(), binding.employeeId());
+        if (!bound) {
+            rollbackCurrentTransaction();
+            return ApiResponse.error(409, "员工档案绑定失败（可能已被其他账号绑定），请刷新后重试");
+        }
 
-        return buildLoginResponse(saved.getId(), saved.getUsername(),
-                saved.getDepartmentId(), saved.getRole());
+        audit("USER_REGISTER", saved.getId(),
+                "注册账号 " + saved.getUsername() + " 并绑定员工 "
+                        + binding.employeeId() + "（" + binding.employeeName() + "）");
+        log.info("[Auth] 注册成功：username={}，userId={}，dept={}，employeeId={}",
+                saved.getUsername(), saved.getId(), saved.getDepartmentId(), binding.employeeId());
+
+        // 不自动登录新账号，保留操作人（HR/负责人）会话
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("userId", saved.getId());
+        data.put("username", saved.getUsername());
+        data.put("displayName", saved.getDisplayName());
+        data.put("departmentId", saved.getDepartmentId());
+        data.put("role", saved.getRole());
+        data.put("employeeId", binding.employeeId());
+        data.put("employeeName", binding.employeeName());
+        return ApiResponse.ok(data);
     }
 
     @GetMapping("/me")
@@ -231,26 +281,36 @@ public class AuthController {
         if (req.getConfirmPassword() == null || !req.getConfirmPassword().equals(req.getPassword())) {
             return "两次输入的密码不一致";
         }
-        if (req.getDepartmentId() == null
-                || !java.util.Set.of("HR", "TECH", "ALL", "FIN", "IT", "SCM", "SLS", "EXEC", "HQ",
-                        "RND", "QA", "MKT", "ADMIN", "MFG", "WMS", "MED", "LEGAL", "PROC",
-                        "SALES-EAST", "SALES-SOUTH", "SALES-NORTH", "SALES-SW")
-                .contains(req.getDepartmentId())) {
+        if (req.getDepartmentId() == null || !DEPARTMENT_PATTERN.matcher(req.getDepartmentId()).matches()) {
             return "请选择正确的所属部门";
         }
         return null;
     }
 
+    /**
+     * 取真实来源 IP：只使用容器/连接的对端地址，忽略客户端可伪造的 X-Forwarded-For / X-Real-IP。
+     * 如确需经反向代理，应在网关层覆盖 remoteAddr 或配置可信代理白名单后再解析转发头。
+     */
     private String getClientIp(HttpServletRequest request) {
-        String ip = request.getHeader("X-Forwarded-For");
-        if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-            return ip.split(",")[0].trim();
+        if (request == null) {
+            return "unknown";
         }
-        ip = request.getHeader("X-Real-IP");
-        if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-            return ip;
+        String remote = request.getRemoteAddr();
+        return remote == null || remote.isBlank() ? "unknown" : remote;
+    }
+
+    private void audit(String operation, Long resourceId, String message) {
+        if (auditLogService != null) {
+            auditLogService.log(operation, "sys_user", resourceId, message);
         }
-        return request.getRemoteAddr();
+    }
+
+    private void rollbackCurrentTransaction() {
+        try {
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+        } catch (Exception ignored) {
+            // 单元测试无事务上下文时忽略
+        }
     }
 
     @Data
@@ -265,6 +325,8 @@ public class AuthController {
         private String password;
         private String confirmPassword;
         private String departmentId;
+        private Long employeeId;
+        private String employeeNo;
     }
 
     record UserProfile(Long userId, String departmentId, String role) {}

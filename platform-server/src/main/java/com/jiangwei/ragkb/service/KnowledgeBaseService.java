@@ -3,6 +3,7 @@ package com.jiangwei.ragkb.service;
 import com.jiangwei.ragkb.dto.KnowledgeBaseCreateRequest;
 import com.jiangwei.ragkb.dto.KnowledgeBaseVO;
 import com.jiangwei.ragkb.entity.*;
+import com.jiangwei.ragkb.exception.BizException;
 import com.jiangwei.ragkb.repository.*;
 import com.jiangwei.ragkb.security.UserContext;
 import lombok.RequiredArgsConstructor;
@@ -151,12 +152,15 @@ public class KnowledgeBaseService {
     @Transactional
     public void deleteDocument(Long kbId, Long docId) {
         KbDocument doc = documentRepository.findById(docId)
-                .orElseThrow(() -> new RuntimeException("文档不存在：" + docId));
+                .orElseThrow(() -> BizException.notFound("文档不存在：" + docId));
+        if (Boolean.TRUE.equals(doc.getIsDeleted())) {
+            throw BizException.notFound("文档不存在：" + docId);
+        }
 
         // ★ IDOR 修复：docId 必须属于传入的 kbId
         if (!doc.getKbId().equals(kbId)) {
             log.warn("[KB] 越权删除尝试：docId={} 不属于 kbId={}", docId, kbId);
-            throw new RuntimeException("文档与知识库不匹配：" + docId);
+            throw BizException.notFound("文档不存在：" + docId);
         }
 
         // 软删除文档记录
@@ -179,12 +183,15 @@ public class KnowledgeBaseService {
     @Transactional
     public void reindex(Long kbId, Long docId) {
         KbDocument doc = documentRepository.findById(docId)
-                .orElseThrow(() -> new RuntimeException("文档不存在：" + docId));
+                .orElseThrow(() -> BizException.notFound("文档不存在：" + docId));
+        if (Boolean.TRUE.equals(doc.getIsDeleted())) {
+            throw BizException.notFound("文档不存在：" + docId);
+        }
 
         // ★ IDOR 修复：docId 必须属于传入的 kbId
         if (!doc.getKbId().equals(kbId)) {
             log.warn("[KB] 越权重建索引尝试：docId={} 不属于 kbId={}", docId, kbId);
-            throw new RuntimeException("文档与知识库不匹配：" + docId);
+            throw BizException.notFound("文档不存在：" + docId);
         }
 
         // 版本号递增，索引完成后旧版本分块会被清理

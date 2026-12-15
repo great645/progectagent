@@ -22,6 +22,13 @@ public class SalesPerformanceController {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.FORBIDDEN, "无权查看销售绩效");
         }
-        return ApiResponse.ok(service.overview(month));
+        Long repId = null;
+        Long regionId = null;
+        if (role.startsWith("SALES_")) {
+            repId = StpUtil.getLoginIdAsLong();
+            Object region = StpUtil.getSession().get("regionId");
+            if (region instanceof Number n) regionId = n.longValue();
+        }
+        return ApiResponse.ok(service.overview(month, role, repId, regionId));
     }
 }

@@ -7,12 +7,18 @@ export const payrollApi = {
   createAdjustment: (body: any) => request.post<ApiResponse<any>>('/finance/payroll/adjustments', body),
   financeApproveAdjustment: (id: number) => request.post<ApiResponse<any>>(`/finance/payroll/adjustments/${id}/finance-approve`),
   managementApproveAdjustment: (id: number) => request.post<ApiResponse<any>>(`/finance/payroll/adjustments/${id}/management-approve`),
+  financeRejectAdjustment: (id: number, reason?: string) =>
+    request.post<ApiResponse<any>>(`/finance/payroll/adjustments/${id}/finance-reject`, { reason }),
+  managementRejectAdjustment: (id: number, reason?: string) =>
+    request.post<ApiResponse<any>>(`/finance/payroll/adjustments/${id}/management-reject`, { reason }),
   candidates: () => request.get<ApiResponse<any[]>>('/finance/payroll/candidates'),
   createBatch: (month = '2026-11') => request.post<ApiResponse<any>>('/finance/payroll/batches', null, { params: { month } }),
   batches: () => request.get<ApiResponse<any[]>>('/finance/payroll/batches'),
   batch: (id: number) => request.get<ApiResponse<any>>(`/finance/payroll/batches/${id}`),
   submitBatch: (id: number) => request.post<ApiResponse<any>>(`/finance/payroll/batches/${id}/submit`),
   financeApproveBatch: (id: number) => request.post<ApiResponse<any>>(`/finance/payroll/batches/${id}/finance-approve`),
+  financeRejectBatch: (id: number, reason?: string) =>
+    request.post<ApiResponse<any>>(`/finance/payroll/batches/${id}/finance-reject`, { reason }),
   dispatchBatch: (id: number) => request.post<ApiResponse<any>>(`/finance/payroll/batches/${id}/dispatch`),
 };
 
@@ -24,9 +30,13 @@ export const bonusApi = {
   createRating: (body: any) => request.post<ApiResponse<any>>('/finance/bonus/ratings', body),
   deptApproveRating: (id: number) => request.post<ApiResponse<any>>(`/finance/bonus/ratings/${id}/dept-approve`),
   financeApproveRating: (id: number) => request.post<ApiResponse<any>>(`/finance/bonus/ratings/${id}/finance-approve`),
+  rejectRating: (id: number, reason?: string) =>
+    request.post<ApiResponse<any>>(`/finance/bonus/ratings/${id}/reject`, { reason }),
   deptApproveAnnual: (id: number) => request.post<ApiResponse<any>>(`/finance/bonus/annual/${id}/dept-approve`),
   financeApproveAnnual: (id: number) => request.post<ApiResponse<any>>(`/finance/bonus/annual/${id}/finance-approve`),
   managementApproveAnnual: (id: number) => request.post<ApiResponse<any>>(`/finance/bonus/annual/${id}/management-approve`),
+  rejectAnnual: (id: number, reason?: string) =>
+    request.post<ApiResponse<any>>(`/finance/bonus/annual/${id}/reject`, { reason }),
 };
 
 export const budgetApi = {
@@ -37,6 +47,8 @@ export const budgetApi = {
     request.put<ApiResponse<any>>(`/finance/budget/proposals/${id}/amount`, { amount }),
   approve: (id: number, stage: 'FINANCE' | 'MANAGEMENT' | 'SHAREHOLDER_CEO') =>
     request.post<ApiResponse<any>>(`/finance/budget/proposals/${id}/approve`, null, { params: { stage } }),
+  reject: (id: number, reason?: string) =>
+    request.post<ApiResponse<any>>(`/finance/budget/proposals/${id}/reject`, { reason }),
 };
 
 export const incomeStatementApi = {

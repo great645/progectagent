@@ -16,9 +16,10 @@ public class OaRequestController {
     private final OaRequestService service;
 
     @GetMapping("/requests")
-    public ApiResponse<List<Map<String, Object>>> list() {
+    public ApiResponse<List<Map<String, Object>>> list(
+            @RequestParam(required = false) String scope) {
         StpUtil.checkLogin();
-        return ApiResponse.ok(service.list());
+        return ApiResponse.ok(service.list(scope));
     }
 
     @PostMapping("/requests")
@@ -31,15 +32,8 @@ public class OaRequestController {
     public ApiResponse<Map<String, Object>> approve(@PathVariable long id,
                                                     @RequestBody Map<String, String> body) {
         StpUtil.checkLogin();
-        String role = String.valueOf(StpUtil.getSession().get("role"));
-        if (!"ADMIN".equals(role) && !"MANAGEMENT".equals(role) && !"SALES_MANAGER".equals(role)
-                && !"FINANCE".equals(role) && !"SUPPLY_CHAIN".equals(role)
-                && !"DEPT_MANAGER".equals(role) && !"HR".equals(role)) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.FORBIDDEN, "仅部门主管/管理层可审批 OA");
-        }
         return ApiResponse.ok(service.approve(id,
-                body.getOrDefault("decision", "APPROVED"),
-                body.getOrDefault("comment", "")));
+                body == null ? null : body.get("decision"),
+                body == null ? null : body.get("comment")));
     }
 }

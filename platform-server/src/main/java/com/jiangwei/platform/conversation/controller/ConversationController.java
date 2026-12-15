@@ -45,9 +45,10 @@ public class ConversationController {
     @PostMapping("/conversations/{id}/messages")
     public ApiResponse<ConversationMessage> append(@PathVariable UUID id,
                                                    @RequestBody AppendRequest request) {
+        // 客户端只能追加 USER 消息，禁止伪造 ASSISTANT 角色、sources 或 chart
         return ApiResponse.ok(conversationService.append(
-                id, currentUserId(), request.role(), request.content(),
-                request.sources(), request.chart(), request.latencyMs()));
+                id, currentUserId(), "USER", request.content(),
+                null, null, null));
     }
 
     @DeleteMapping("/conversations/{id}")

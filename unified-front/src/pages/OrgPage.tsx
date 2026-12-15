@@ -4,9 +4,12 @@ import { App, Button, Card, Col, Descriptions, Drawer, Form, Input, InputNumber,
 import { PlusOutlined, SearchOutlined, TeamOutlined } from '@ant-design/icons';
 import { orgApi } from '@/api/orgApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
+import { useAuthStore } from '@/store/useAuthStore';
 
 export default function OrgPage() {
   const { message } = App.useApp();
+  const role = useAuthStore((s) => s.user?.role || '');
+  const canManage = ['ADMIN', 'MANAGEMENT', 'HR'].includes(role);
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState('');
@@ -103,7 +106,7 @@ export default function OrgPage() {
       <PageHeader
         title="组织与员工管理"
         subtitle="集团—事业部—部门—岗位—员工；员工归属部门、岗位、直属上级和成本中心"
-        extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setOpen(true)}>新增员工</Button>}
+        extra={canManage ? <Button type="primary" icon={<PlusOutlined />} onClick={() => setOpen(true)}>新增员工</Button> : undefined}
       />
 
       <div className="report-page-kpis">
@@ -197,7 +200,7 @@ export default function OrgPage() {
         )}
       </Drawer>
 
-      <Modal title="新增员工" open={open} onCancel={() => setOpen(false)} onOk={submit} confirmLoading={saving} width={760}>
+      <Modal title="新增员工" open={open && canManage} onCancel={() => setOpen(false)} onOk={submit} confirmLoading={saving} width={760}>
         <Form form={form} layout="vertical" className="pt-2">
           <Row gutter={12}>
             <Col span={12}><Form.Item name="employeeNo" label="工号" rules={[{ required: true }]}><Input placeholder="E-2026-001" /></Form.Item></Col>

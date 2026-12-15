@@ -45,7 +45,10 @@ public class BusinessInsightTool {
         if (!hasAny("SALES_REP", "SALES_MANAGER", "SALES_DIRECTOR", "MANAGEMENT", "ADMIN")) {
             return "无权查看销售绩效：当前角色不是销售/管理层/管理员。";
         }
-        Map<String, Object> d = salesPerformanceService.overview(month);
+        UserContext.UserInfo principal = UserContext.get();
+        if (principal == null) return "缺少用户身份，无法查看销售绩效。";
+        Map<String, Object> d = salesPerformanceService.overview(month, principal.role(),
+                principal.repId(), principal.regionId());
         return "【销售绩效 " + d.get("month") + "】" + d.get("summary") + "\n" +
                 "明细已按评分排序，可在销售绩效页面查看；奖金为试算值，审批后进入财务工资调整。";
     }

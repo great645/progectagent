@@ -1,55 +1,145 @@
 package com.jiangwei.platform.finance;
 
-import lombok.RequiredArgsConstructor;
 import com.jiangwei.platform.audit.AuditLogService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
- * 绩效奖金：
- * 月度奖金 = 销售额 × 0.5% × 回款系数 × 评级系数
- * 年终奖 = (年度销售额 × 0.2% + 年度毛利 × 1%) × 年度评级系数 × 在职月数/12
- * 评级调整：部门主管 → 财务主管；年终奖：部门主管 → 财务主管 → 管理层。
+ * 绩效奖金（WP1.5）：唯一计算器 BonusCalculator；perf.monthly_bonus/annual_bonus 为持久化事实表；
+ * 评级按目标期间及之前最新 APPROVED 记录，生成时快照；已审批/已支付记录不删除不重算。
  */
 @Service
 @RequiredArgsConstructor
 public class BonusWorkflowService {
 
-    private static final BigDecimal BASE_RATE = new BigDecimal("0.0050");
-    private static final BigDecimal ANNUAL_SALES_RATE = new BigDecimal("0.0020");
-    private static final BigDecimal ANNUAL_PROFIT_RATE = new BigDecimal("0.0100");
+    private static final String PENDING_DEPT = "PENDING_DEPT";
+    private static final String PENDING_FINANCE = "PENDING_FINANCE";
+    private static final String PENDING_MANAGEMENT = "PENDING_MANAGEMENT";
+    private static final String APPROVED = "APPROVED";
+    private static final String REJECTED = "REJECTED";
 
     private final JdbcTemplate jdbcTemplate;
     private final AuditLogService auditLogService;
+    private final BonusCalculator calculator;
+    private final PayrollWorkflowService payrollWorkflowService;
+    private final FinExpenseService finExpenseService;
+
+    // ------------------------------------------------------------------ 期间
+
+    public String resolveMonth(String month) {
+        if (month != null && !month.isBlank()) return PeriodSupport.requireMonth(month);
+        String current = PeriodSupport.currentMonth();
+        if (monthHasInvoices(current)) return current;
+        String demo = PeriodSupport.DEMO_MONTH;
+        if (!current.equals(demo) && monthHasInvoices(demo)) return demo;
+        return current;
+    }
+
+    public int resolveYear(Integer year) {
+        if (year != null) return PeriodSupport.requireYear(year);
+        int current = PeriodSupport.currentYear();
+        if (yearHasInvoices(current)) return current;
+        if (current != PeriodSupport.DEMO_YEAR && yearHasInvoices(PeriodSupport.DEMO_YEAR)) {
+            return PeriodSupport.DEMO_YEAR;
+        }
+        return current;
+    }
+
+    private boolean monthHasInvoices(String month) {
+        Long c = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM public.fin_invoice WHERE to_char(issue_date, 'YYYY-MM') = ?
+                """, Long.class, month);
+        return c != null && c > 0;
+    }
+
+    private boolean yearHasInvoices(int year) {
+        Long c = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM public.fin_invoice WHERE to_char(issue_date, 'YYYY') = ?
+                """, Long.class, String.valueOf(year));
+        return c != null && c > 0;
+    }
+
+    // ------------------------------------------------------------------ 页面数据
 
     public Map<String, Object> overview(String month, int year) {
+        return overview(month, year, null);
+    }
+
+    public Map<String, Object> overview(String month, int year, Long scopeRepId) {
+        String requestedMonth = month;
+        Integer requestedYear = year <= 0 ? null : year;
+        String m = resolveMonth(month);
+        int y = resolveYear(requestedYear);
+        BonusCalculator.Rule rule = calculator.loadActiveRule();
+        BonusCalculator.Scheme scheme = calculator.loadActiveScheme();
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("month", month);
-        result.put("year", year);
-        result.put("monthly", monthlyRows(month));
-        result.put("annual", annualRows(year));
-        result.put("ratings", ratings());
-        result.put("annualRows", annualBonusRows(year));
-        result.put("departmentBonus", departmentBonus(month));
-        result.put("departmentFormula", "部门奖金 = 岗位绩效基数 × 部门 KPI 系数；适用于财务、供应链、研发、管理层等非销售部门");
+        result.put("month", m);
+        result.put("year", y);
+        result.put("demoFallback", (requestedMonth == null || requestedMonth.isBlank()) && !m.equals(PeriodSupport.currentMonth()));
+        result.put("monthly", monthlyRows(m, scopeRepId));
+        result.put("annual", annualRows(y, scopeRepId));
+        result.put("ratings", ratings(scopeRepId));
+        result.put("annualRows", annualBonusRows(y, scopeRepId));
+        result.put("departmentBonus", departmentBonus(m));
+        result.put("departmentFormula", "部门奖金 = 岗位绩效基数 × 部门 KPI 系数 × KPI 得分/100；适用于财务、供应链、研发、管理层等非销售部门");
+        result.put("clawbackLedger", clawbackLedger(scopeRepId));
+        Map<String, Object> ruleMap = new LinkedHashMap<>();
+        ruleMap.put("id", rule.id());
+        ruleMap.put("name", rule.name());
+        ruleMap.put("baseRate", rule.baseRate());
+        ruleMap.put("collectionThreshold", rule.collectionThreshold());
+        ruleMap.put("grossMarginFloor", rule.grossMarginFloor());
+        ruleMap.put("teamRate", rule.teamRate());
+        result.put("rule", ruleMap);
+        Map<String, Object> schemeMap = new LinkedHashMap<>();
+        schemeMap.put("id", scheme.id());
+        schemeMap.put("name", scheme.name());
+        schemeMap.put("salesWeight", scheme.salesWeight());
+        schemeMap.put("collectionWeight", scheme.collectionWeight());
+        schemeMap.put("profitWeight", scheme.profitWeight());
+        schemeMap.put("complianceWeight", scheme.complianceWeight());
+        result.put("scheme", schemeMap);
         result.put("formula", Map.of(
-                "monthly", "月度奖金 = 销售额 × 0.5% × 回款系数 × 评级系数（回款率<80%时回款系数=0；≥80%时=min(1.2,回款率/80%)）",
-                "annual", "年终奖 =（年度销售额 × 0.2% + 年度毛利 × 1%）× 年度评级系数 × 在职月数 ÷ 12",
+                "monthly", "月度奖金 = 销售额 × base_rate(" + rule.baseRate() + ") × 回款系数 × 评级系数；回款率 < "
+                        + rule.collectionThreshold() + "% 时回款系数=0，否则 min(回款率/" + rule.collectionThreshold()
+                        + "%, 1.2)；毛利率 < " + rule.grossMarginFloor() + "% 不发；评级取目标期间及之前最新已批准调整",
+                "annual", "年终奖 =（年度销售额 × 0.2% + 年度毛利 × 1%）× 年度评级系数 × 在职月数 ÷ 12；年度评级取该年度内最新已批准调整，无则取年度末前最新已批准调整",
                 "gradeFactor", "S=1.2，A=1.1，B=1.0，C=0.8，D=0.5"
         ));
         return result;
     }
 
     public List<Map<String, Object>> monthlyRows(String month) {
-        List<Map<String, Object>> facts = jdbcTemplate.queryForList("""
+        return monthlyRows(month, null);
+    }
+
+    public List<Map<String, Object>> monthlyRows(String month, Long scopeRepId) {
+        String m = resolveMonth(month);
+        BonusCalculator.Rule rule = calculator.loadActiveRule();
+        BonusCalculator.Scheme scheme = calculator.loadActiveScheme();
+        LocalDate monthStart = LocalDate.parse(m + "-01");
+        LocalDate monthEnd = YearMonth.parse(m).atEndOfMonth();
+        Map<Long, String> grades = approvedGradesAsOf(monthEnd);
+
+        List<Object> args = new ArrayList<>();
+        args.add(m);
+        String factSql = """
                 SELECT i.rep_id, u.display_name AS rep_name, r.name AS region_name,
                        SUM(i.amount) sales_amount, SUM(i.cost_amount) cost_amount,
                        SUM(i.paid_amount) collected
@@ -57,73 +147,254 @@ public class BonusWorkflowService {
                 LEFT JOIN public.sys_user u ON u.id = i.rep_id
                 LEFT JOIN sales.sales_region r ON r.id = i.region_id
                 WHERE to_char(i.issue_date, 'YYYY-MM') = ? AND i.rep_id IS NOT NULL
+                """ + (scopeRepId != null ? " AND i.rep_id = ? " : "") + """
                 GROUP BY i.rep_id, u.display_name, r.name
                 ORDER BY sales_amount DESC
-                """, month);
+                """;
+        if (scopeRepId != null) args.add(scopeRepId);
+        List<Map<String, Object>> facts = jdbcTemplate.queryForList(factSql, args.toArray());
+
+        List<Object> pArgs = new ArrayList<>();
+        pArgs.add(m);
+        String persistedSql = """
+                SELECT b.*, u.display_name AS rep_name, r.name AS region_name
+                FROM perf.monthly_bonus b
+                LEFT JOIN public.sys_user u ON u.id = b.rep_id
+                LEFT JOIN sales.sales_region r ON r.id = u.region_id
+                WHERE to_char(b.period_month, 'YYYY-MM') = ?
+                """ + (scopeRepId != null ? " AND b.rep_id = ? " : "") + " ORDER BY b.id";
+        if (scopeRepId != null) pArgs.add(scopeRepId);
+        List<Map<String, Object>> persistedRows = jdbcTemplate.queryForList(persistedSql, pArgs.toArray());
+        Map<Long, Map<String, Object>> persisted = new LinkedHashMap<>();
+        for (Map<String, Object> p : persistedRows) {
+            persisted.put(((Number) p.get("rep_id")).longValue(), p);
+        }
+
         List<Map<String, Object>> rows = new ArrayList<>();
+        java.util.Set<Long> seen = new java.util.HashSet<>();
         for (Map<String, Object> f : facts) {
+            long repId = ((Number) f.get("rep_id")).longValue();
+            seen.add(repId);
             BigDecimal sales = dec(f.get("sales_amount"));
             BigDecimal collected = dec(f.get("collected"));
             BigDecimal cost = dec(f.get("cost_amount"));
-            long repId = ((Number) f.get("rep_id")).longValue();
-            String grade = latestGrade(repId);
-            BigDecimal collectionRate = pct(collected, sales);
-            BigDecimal grossMargin = pct(sales.subtract(cost), sales);
-            BigDecimal collectionFactor = collectionRate.compareTo(BigDecimal.valueOf(80)) < 0
-                    ? BigDecimal.ZERO : min(collectionRate.divide(BigDecimal.valueOf(80), 4, RoundingMode.HALF_UP), BigDecimal.valueOf(1.2));
-            BigDecimal gradeFactor = gradeFactor(grade);
-            BigDecimal bonus = sales.multiply(BASE_RATE).multiply(collectionFactor).multiply(gradeFactor)
-                    .setScale(2, RoundingMode.HALF_UP);
+            String gradeAsOf = grades.getOrDefault(repId, "B");
+            BonusCalculator.MonthlyResult trial = calculator.calculateMonthly(rule, sales, collected, cost, gradeAsOf);
+            Map<String, Object> p = persisted.get(repId);
+            Map<String, Object> row;
+            if (p != null) {
+                row = persistedMonthlyRow(p, trial, f.get("rep_name"), f.get("region_name"));
+            } else {
+                row = trialMonthlyRow(repId, f.get("rep_name"), f.get("region_name"), trial, scheme);
+            }
+            rows.add(row);
+        }
+        for (Map.Entry<Long, Map<String, Object>> e : persisted.entrySet()) {
+            if (seen.contains(e.getKey())) continue;
+            Map<String, Object> p = e.getValue();
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("repId", repId);
-            row.put("repName", f.get("rep_name"));
-            row.put("regionName", f.get("region_name"));
-            row.put("salesAmount", sales);
-            row.put("collectionRate", collectionRate);
-            row.put("grossMargin", grossMargin);
-            row.put("grade", grade);
-            row.put("baseRate", BASE_RATE);
-            row.put("collectionFactor", collectionFactor);
-            row.put("gradeFactor", gradeFactor);
-            row.put("bonusAmount", bonus);
+            row.put("repId", e.getKey());
+            row.put("repName", p.get("rep_name"));
+            row.put("regionName", p.get("region_name"));
+            row.put("salesAmount", dec(p.get("sales_amount")));
+            row.put("collectionRate", dec(p.get("collection_rate")));
+            row.put("grossMargin", dec(p.get("gross_margin")));
+            row.put("grade", p.get("grade"));
+            row.put("baseRate", p.get("base_rate"));
+            row.put("collectionFactor", p.get("collection_factor"));
+            row.put("gradeFactor", p.get("grade_factor"));
+            row.put("bonusAmount", dec(p.get("bonus_amount")));
+            row.put("clawbackAmount", dec(p.get("clawback_amount")));
+            row.put("netAmount", p.get("net_amount") == null ? dec(p.get("bonus_amount")) : dec(p.get("net_amount")));
+            row.put("status", p.get("status"));
+            row.put("generated", true);
+            row.put("source", "PERSISTED");
+            row.put("payrollAdjustmentId", p.get("payroll_adjustment_id"));
             rows.add(row);
         }
         return rows;
     }
 
+    private Map<String, Object> persistedMonthlyRow(Map<String, Object> p, BonusCalculator.MonthlyResult trial,
+                                                    Object fallbackName, Object fallbackRegion) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        long repId = ((Number) p.get("rep_id")).longValue();
+        row.put("repId", repId);
+        row.put("repName", p.get("rep_name") != null ? p.get("rep_name") : fallbackName);
+        row.put("regionName", p.get("region_name") != null ? p.get("region_name") : fallbackRegion);
+        row.put("salesAmount", dec(p.get("sales_amount")));
+        row.put("collectionRate", dec(p.get("collection_rate")));
+        row.put("grossMargin", dec(p.get("gross_margin")));
+        row.put("grade", p.get("grade"));
+        row.put("baseRate", p.get("base_rate"));
+        row.put("collectionFactor", p.get("collection_factor"));
+        row.put("gradeFactor", p.get("grade_factor"));
+        row.put("bonusAmount", dec(p.get("bonus_amount")));
+        row.put("clawbackAmount", dec(p.get("clawback_amount")));
+        row.put("netAmount", p.get("net_amount") == null ? dec(p.get("bonus_amount")) : dec(p.get("net_amount")));
+        row.put("status", p.get("status"));
+        row.put("generated", true);
+        row.put("source", "PERSISTED");
+        row.put("payrollAdjustmentId", p.get("payroll_adjustment_id"));
+        // 已生成记录只读快照；trial 仅作为参考字段返回，不覆盖主金额
+        if (trial != null) row.put("trialBonusAmount", trial.bonusAmount());
+        return row;
+    }
+
+    private Map<String, Object> trialMonthlyRow(long repId, Object repName, Object regionName,
+                                                BonusCalculator.MonthlyResult trial,
+                                                BonusCalculator.Scheme scheme) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("repId", repId);
+        row.put("repName", repName);
+        row.put("regionName", regionName);
+        row.put("salesAmount", trial.salesAmount());
+        row.put("collectionRate", trial.collectionRate());
+        row.put("grossMargin", trial.grossMargin());
+        row.put("grade", trial.grade());
+        row.put("baseRate", trial.baseRate());
+        row.put("collectionFactor", trial.collectionFactor());
+        row.put("gradeFactor", trial.gradeFactor());
+        row.put("bonusAmount", trial.bonusAmount());
+        row.put("clawbackAmount", BigDecimal.ZERO);
+        row.put("netAmount", trial.bonusAmount());
+        row.put("status", "NOT_GENERATED");
+        row.put("generated", false);
+        row.put("source", "TRIAL");
+        row.put("trialBonusAmount", trial.bonusAmount());
+        row.put("grossMarginPass", trial.grossMarginPass());
+        row.put("eligible", trial.eligible());
+        row.put("ruleId", trial.ruleId());
+        row.put("schemeId", scheme.id());
+        return row;
+    }
+
     public List<Map<String, Object>> annualRows(int year) {
-        List<Map<String, Object>> facts = jdbcTemplate.queryForList("""
+        return annualRows(year, null);
+    }
+
+    public List<Map<String, Object>> annualRows(int year, Long scopeRepId) {
+        int y = resolveYear(year);
+        BonusCalculator.Rule rule = calculator.loadActiveRule();
+        BonusCalculator.Scheme scheme = calculator.loadActiveScheme();
+        Map<Long, String> yearGrades = approvedGradesInYear(y);
+        Map<Long, String> fallbackGrades = approvedGradesAsOf(LocalDate.of(y, 12, 31));
+
+        List<Object> args = new ArrayList<>();
+        args.add(String.valueOf(y));
+        String factSql = """
                 SELECT i.rep_id, u.display_name AS rep_name,
                        SUM(i.amount) sales_amount, SUM(i.cost_amount) cost_amount
                 FROM public.fin_invoice i
                 LEFT JOIN public.sys_user u ON u.id = i.rep_id
                 WHERE to_char(i.issue_date, 'YYYY') = ? AND i.rep_id IS NOT NULL
+                """ + (scopeRepId != null ? " AND i.rep_id = ? " : "") + """
                 GROUP BY i.rep_id, u.display_name
                 ORDER BY sales_amount DESC
-                """, String.valueOf(year));
+                """;
+        if (scopeRepId != null) args.add(scopeRepId);
+        List<Map<String, Object>> facts = jdbcTemplate.queryForList(factSql, args.toArray());
+
+        List<Object> pArgs = new ArrayList<>();
+        pArgs.add(y);
+        String persistedSql = """
+                SELECT a.*, u.display_name AS rep_name
+                FROM perf.annual_bonus a LEFT JOIN public.sys_user u ON u.id = a.rep_id
+                WHERE a.year = ?
+                """ + (scopeRepId != null ? " AND a.rep_id = ? " : "") + " ORDER BY a.id DESC";
+        if (scopeRepId != null) pArgs.add(scopeRepId);
+        List<Map<String, Object>> persistedRows = jdbcTemplate.queryForList(persistedSql, pArgs.toArray());
+        Map<Long, Map<String, Object>> persisted = new LinkedHashMap<>();
+        for (Map<String, Object> p : persistedRows) {
+            persisted.put(((Number) p.get("rep_id")).longValue(), p);
+        }
+
         List<Map<String, Object>> rows = new ArrayList<>();
+        java.util.Set<Long> seen = new java.util.HashSet<>();
         for (Map<String, Object> f : facts) {
-            BigDecimal sales = dec(f.get("sales_amount"));
-            BigDecimal cost = dec(f.get("cost_amount"));
-            BigDecimal gross = sales.subtract(cost);
             long repId = ((Number) f.get("rep_id")).longValue();
-            String grade = latestGrade(repId);
-            BigDecimal amount = sales.multiply(ANNUAL_SALES_RATE).add(gross.multiply(ANNUAL_PROFIT_RATE))
-                    .multiply(gradeFactor(grade)).setScale(2, RoundingMode.HALF_UP);
+            seen.add(repId);
+            BigDecimal sales = dec(f.get("sales_amount"));
+            BigDecimal gross = sales.subtract(dec(f.get("cost_amount")));
+            String grade = yearGrades.getOrDefault(repId, fallbackGrades.getOrDefault(repId, "B"));
+            int[] tenure = monthsInService(repId, y);
+            BonusCalculator.AnnualResult trial = calculator.calculateAnnual(rule, scheme, sales, gross, grade, tenure[0]);
+            Map<String, Object> p = persisted.get(repId);
+            Map<String, Object> row;
+            if (p != null) {
+                row = new LinkedHashMap<>();
+                row.put("repId", repId);
+                row.put("repName", p.get("rep_name") != null ? p.get("rep_name") : f.get("rep_name"));
+                row.put("salesAmount", dec(p.get("sales_amount")));
+                row.put("grossProfit", dec(p.get("gross_profit")));
+                row.put("annualGrade", p.get("annual_grade"));
+                row.put("gradeFactor", BonusCalculator.gradeFactor(String.valueOf(p.get("annual_grade"))));
+                row.put("months", p.get("months"));
+                row.put("salesRate", p.get("sales_rate"));
+                row.put("profitRate", p.get("profit_rate"));
+                row.put("amount", dec(p.get("amount")));
+                row.put("clawbackAmount", dec(p.get("clawback_amount")));
+                row.put("netAmount", p.get("net_amount") == null ? dec(p.get("amount")) : dec(p.get("net_amount")));
+                row.put("status", p.get("status"));
+                row.put("generated", true);
+                row.put("source", "PERSISTED");
+                row.put("trialAmount", trial.amount());
+                row.put("employeeMatched", tenure[1] == 1);
+            } else {
+                row = new LinkedHashMap<>();
+                row.put("repId", repId);
+                row.put("repName", f.get("rep_name"));
+                row.put("salesAmount", trial.salesAmount());
+                row.put("grossProfit", trial.grossProfit());
+                row.put("annualGrade", trial.grade());
+                row.put("gradeFactor", trial.gradeFactor());
+                row.put("months", trial.months());
+                row.put("salesRate", trial.salesRate());
+                row.put("profitRate", trial.profitRate());
+                row.put("amount", trial.amount());
+                row.put("clawbackAmount", BigDecimal.ZERO);
+                row.put("netAmount", trial.amount());
+                row.put("status", "NOT_GENERATED");
+                row.put("generated", false);
+                row.put("source", "TRIAL");
+                row.put("trialAmount", trial.amount());
+                row.put("employeeMatched", tenure[1] == 1);
+            }
+            rows.add(row);
+        }
+        for (Map.Entry<Long, Map<String, Object>> e : persisted.entrySet()) {
+            if (seen.contains(e.getKey())) continue;
+            Map<String, Object> p = e.getValue();
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("repId", repId);
-            row.put("repName", f.get("rep_name"));
-            row.put("salesAmount", sales);
-            row.put("grossProfit", gross);
-            row.put("annualGrade", grade);
-            row.put("months", 12);
-            row.put("amount", amount);
+            row.put("repId", e.getKey());
+            row.put("repName", p.get("rep_name"));
+            row.put("salesAmount", dec(p.get("sales_amount")));
+            row.put("grossProfit", dec(p.get("gross_profit")));
+            row.put("annualGrade", p.get("annual_grade"));
+            row.put("months", p.get("months"));
+            row.put("amount", dec(p.get("amount")));
+            row.put("clawbackAmount", dec(p.get("clawback_amount")));
+            row.put("netAmount", p.get("net_amount") == null ? dec(p.get("amount")) : dec(p.get("net_amount")));
+            row.put("status", p.get("status"));
+            row.put("generated", true);
+            row.put("source", "PERSISTED");
             rows.add(row);
         }
         return rows;
     }
 
     public List<Map<String, Object>> annualBonusRows(int year) {
+        return annualBonusRows(year, null);
+    }
+
+    public List<Map<String, Object>> annualBonusRows(int year, Long scopeRepId) {
+        if (scopeRepId != null) {
+            return jdbcTemplate.queryForList("""
+                    SELECT a.*, u.display_name AS rep_name
+                    FROM perf.annual_bonus a LEFT JOIN public.sys_user u ON u.id = a.rep_id
+                    WHERE a.year = ? AND a.rep_id = ? ORDER BY a.id DESC
+                    """, year, scopeRepId);
+        }
         return jdbcTemplate.queryForList("""
                 SELECT a.*, u.display_name AS rep_name
                 FROM perf.annual_bonus a LEFT JOIN public.sys_user u ON u.id = a.rep_id
@@ -132,6 +403,17 @@ public class BonusWorkflowService {
     }
 
     public List<Map<String, Object>> ratings() {
+        return ratings(null);
+    }
+
+    public List<Map<String, Object>> ratings(Long scopeRepId) {
+        if (scopeRepId != null) {
+            return jdbcTemplate.queryForList("""
+                    SELECT r.*, u.display_name AS rep_name
+                    FROM perf.rating_adjustment r LEFT JOIN public.sys_user u ON u.id = r.rep_id
+                    WHERE r.rep_id = ? ORDER BY r.id DESC
+                    """, scopeRepId);
+        }
         return jdbcTemplate.queryForList("""
                 SELECT r.*, u.display_name AS rep_name
                 FROM perf.rating_adjustment r LEFT JOIN public.sys_user u ON u.id = r.rep_id
@@ -140,137 +422,639 @@ public class BonusWorkflowService {
     }
 
     public List<Map<String, Object>> departmentBonus(String month) {
+        String m = resolveMonth(month);
         return jdbcTemplate.queryForList("""
                 SELECT * FROM perf.department_bonus
                 WHERE to_char(period_month, 'YYYY-MM') = ?
                 ORDER BY id
-                """, month);
+                """, m);
     }
+
+    public List<Map<String, Object>> clawbackLedger(Long scopeRepId) {
+        if (scopeRepId != null) {
+            return jdbcTemplate.queryForList("""
+                    SELECT * FROM perf.bonus_clawback_ledger WHERE rep_id = ? ORDER BY id DESC
+                    """, scopeRepId);
+        }
+        return jdbcTemplate.queryForList("SELECT * FROM perf.bonus_clawback_ledger ORDER BY id DESC");
+    }
+
+    // ------------------------------------------------------------------ 评级调整
 
     @Transactional
     public Map<String, Object> createRating(Map<String, Object> body) {
-        String period = String.valueOf(body.getOrDefault("periodMonth", "2026-11"));
-        jdbcTemplate.update("""
-                INSERT INTO perf.rating_adjustment (rep_id, period_month, old_grade, new_grade, reason, status)
-                VALUES (?, ?::date, ?, ?, ?, 'PENDING_DEPT')
-                """, num(body.get("repId")), period + "-01", body.getOrDefault("oldGrade", ""),
-                body.getOrDefault("newGrade", "B"), body.getOrDefault("reason", ""));
-        return Map.of("status", "PENDING_DEPT");
+        CurrentActor.Actor actor = CurrentActor.current();
+        Long repId = longVal(body.get("repId"), "repId");
+        if (repId == null) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "repId 不能为空");
+        }
+        Long userCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM public.sys_user WHERE id = ?", Long.class, repId);
+        if (userCount == null || userCount == 0) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "销售代表账号不存在");
+        }
+        String period = periodFromBody(body.get("periodMonth"));
+        String newGrade = BonusCalculator.normalizeGrade(str(body.get("newGrade")));
+        if (newGrade == null) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "newGrade 仅支持 S/A/B/C/D");
+        }
+        String oldGrade = str(body.get("oldGrade"));
+        if (oldGrade != null && !oldGrade.isBlank()) {
+            oldGrade = BonusCalculator.normalizeGrade(oldGrade);
+            if (oldGrade == null) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "oldGrade 仅支持 S/A/B/C/D");
+            }
+        } else {
+            oldGrade = previousGrade(repId, LocalDate.parse(period + "-01"));
+        }
+        String reason = str(body.get("reason"));
+        if (reason == null || reason.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "调整原因不能为空");
+        }
+        if (reason.length() > 300) reason = reason.substring(0, 300);
+        Long duplicate = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM perf.rating_adjustment
+                WHERE rep_id = ? AND to_char(period_month, 'YYYY-MM') = ?
+                  AND status NOT IN ('REJECTED', 'CANCELLED')
+                """, Long.class, repId, period);
+        if (duplicate != null && duplicate > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该员工该期间已存在生效中/待审批的评级调整");
+        }
+        try {
+            jdbcTemplate.update("""
+                    INSERT INTO perf.rating_adjustment
+                    (rep_id, period_month, old_grade, new_grade, reason, status, created_by, created_by_user_id, updated_at)
+                    VALUES (?, ?::date, ?, ?, ?, 'PENDING_DEPT', ?, ?, now())
+                    """, repId, period + "-01", oldGrade, newGrade, reason, actor.name(), actor.userId());
+        } catch (DuplicateKeyException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该员工该期间已存在评级调整");
+        }
+        Long id = jdbcTemplate.queryForObject("""
+                SELECT id FROM perf.rating_adjustment
+                WHERE rep_id = ? AND to_char(period_month, 'YYYY-MM') = ?
+                ORDER BY id DESC LIMIT 1
+                """, Long.class, repId, period);
+        FinanceAudit.log(auditLogService, "RATING_CREATE", "perf.rating_adjustment", id,
+                FinanceAudit.stageDetail(actor, "none",
+                        "repId=" + repId + ",period=" + period + ",oldGrade=" + oldGrade + ",newGrade=" + newGrade
+                                + ",status=PENDING_DEPT", "CREATE", reason));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", id);
+        result.put("status", PENDING_DEPT);
+        result.put("oldGrade", oldGrade);
+        result.put("newGrade", newGrade);
+        result.put("periodMonth", period);
+        return result;
     }
 
     public Map<String, Object> approveRating(long id, String stage) {
-        if ("DEPT".equalsIgnoreCase(stage)) {
-            jdbcTemplate.update("""
-                    UPDATE perf.rating_adjustment
-                    SET status = 'PENDING_FINANCE', dept_approved_by = 'dept', dept_approved_at = now()
-                    WHERE id = ? AND status = 'PENDING_DEPT'
-                    """, id);
-            auditLogService.log("RATING_DEPT_APPROVE", "perf.rating_adjustment", id, "部门主管通过绩效评级调整");
-            return Map.of("id", id, "status", "PENDING_FINANCE");
-        }
-        jdbcTemplate.update("""
-                UPDATE perf.rating_adjustment
-                SET status = 'APPROVED', finance_approved_by = 'finance', finance_approved_at = now()
-                WHERE id = ? AND status = 'PENDING_FINANCE'
-                """, id);
-        auditLogService.log("RATING_FINANCE_APPROVE", "perf.rating_adjustment", id, "财务主管批准绩效评级调整");
-        return Map.of("id", id, "status", "APPROVED");
+        return approveRating(id, stage, null);
     }
+
+    @Transactional
+    public Map<String, Object> approveRating(long id, String stage, String comment) {
+        CurrentActor.Actor actor = CurrentActor.current();
+        String st = stage == null ? "" : stage.trim().toUpperCase(Locale.ROOT);
+        if (!"DEPT".equals(st) && !"FINANCE".equals(st)) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "评级审批阶段仅支持 DEPT/FINANCE");
+        }
+        Map<String, Object> before = requireRating(id);
+        String beforeStatus = String.valueOf(before.get("status"));
+        int rows;
+        String afterStatus;
+        if ("DEPT".equals(st)) {
+            rows = jdbcTemplate.update("""
+                    UPDATE perf.rating_adjustment
+                    SET status = 'PENDING_FINANCE', dept_approved_by = ?, dept_approved_user_id = ?,
+                        dept_approved_at = now(), updated_at = now()
+                    WHERE id = ? AND status = 'PENDING_DEPT'
+                    """, actor.name(), actor.userId(), id);
+            afterStatus = PENDING_FINANCE;
+        } else {
+            rows = jdbcTemplate.update("""
+                    UPDATE perf.rating_adjustment
+                    SET status = 'APPROVED', finance_approved_by = ?, finance_approved_user_id = ?,
+                        finance_approved_at = now(), updated_at = now()
+                    WHERE id = ? AND status = 'PENDING_FINANCE'
+                    """, actor.name(), actor.userId(), id);
+            afterStatus = APPROVED;
+        }
+        if (rows == 0) throw conflict("绩效评级调整", beforeStatus, st + " 审批");
+        FinanceAudit.log(auditLogService, "RATING_" + st + "_APPROVE", "perf.rating_adjustment", id,
+                FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=" + afterStatus, "APPROVED", comment));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", id);
+        result.put("status", afterStatus);
+        result.put("approvedBy", actor.name());
+        return result;
+    }
+
+    @Transactional
+    public Map<String, Object> rejectRating(long id, String reason) {
+        CurrentActor.Actor actor = CurrentActor.current();
+        Map<String, Object> before = requireRating(id);
+        String beforeStatus = String.valueOf(before.get("status"));
+        int rows = jdbcTemplate.update("""
+                UPDATE perf.rating_adjustment
+                SET status = 'REJECTED', rejected_by = ?, rejected_by_user_id = ?, rejected_at = now(),
+                    reject_reason = ?, updated_at = now()
+                WHERE id = ? AND status IN ('PENDING_DEPT', 'PENDING_FINANCE')
+                """, actor.name(), actor.userId(), reason == null ? "" : reason, id);
+        if (rows == 0) throw conflict("绩效评级调整", beforeStatus, "驳回");
+        FinanceAudit.log(auditLogService, "RATING_REJECT", "perf.rating_adjustment", id,
+                FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=REJECTED", "REJECTED", reason));
+        return Map.of("id", id, "status", REJECTED);
+    }
+
+    // ------------------------------------------------------------------ 奖金生成
 
     @Transactional
     public Map<String, Object> generateMonthly(String month) {
-        List<Map<String, Object>> rows = monthlyRows(month);
-        jdbcTemplate.update("DELETE FROM perf.monthly_bonus WHERE to_char(period_month,'YYYY-MM') = ?", month);
-        for (Map<String, Object> r : rows) {
+        String m = resolveMonth(month);
+        CurrentActor.Actor actor = CurrentActor.current();
+        BonusCalculator.Rule rule = calculator.loadActiveRule();
+        BonusCalculator.Scheme scheme = calculator.loadActiveScheme();
+        LocalDate monthStart = LocalDate.parse(m + "-01");
+        LocalDate monthEnd = YearMonth.parse(m).atEndOfMonth();
+        Map<Long, String> grades = approvedGradesAsOf(monthEnd);
+
+        List<Map<String, Object>> facts = jdbcTemplate.queryForList("""
+                SELECT i.rep_id,
+                       SUM(i.amount) sales_amount, SUM(i.cost_amount) cost_amount,
+                       SUM(i.paid_amount) collected
+                FROM public.fin_invoice i
+                WHERE to_char(i.issue_date, 'YYYY-MM') = ? AND i.rep_id IS NOT NULL
+                GROUP BY i.rep_id
+                """, m);
+        Map<Long, Map<String, Object>> existing = new LinkedHashMap<>();
+        for (Map<String, Object> p : jdbcTemplate.queryForList("""
+                SELECT id, rep_id, status FROM perf.monthly_bonus WHERE to_char(period_month, 'YYYY-MM') = ?
+                """, m)) {
+            existing.put(((Number) p.get("rep_id")).longValue(), p);
+        }
+
+        int generated = 0;
+        int skipped = 0;
+        BigDecimal totalAmount = BigDecimal.ZERO;
+        for (Map<String, Object> f : facts) {
+            long repId = ((Number) f.get("rep_id")).longValue();
+            Map<String, Object> ex = existing.get(repId);
+            if (ex != null && !"CALCULATED".equalsIgnoreCase(String.valueOf(ex.get("status")))) {
+                skipped++;
+                continue;
+            }
+            String grade = grades.getOrDefault(repId, "B");
+            BonusCalculator.MonthlyResult r = calculator.calculateMonthly(rule, dec(f.get("sales_amount")),
+                    dec(f.get("collected")), dec(f.get("cost_amount")), grade);
+            // 追回台账抵扣：先撤销本期已抵扣的台账再重算，避免重复生成时丢失/重复抵扣
+            jdbcTemplate.update("""
+                    UPDATE perf.bonus_clawback_ledger
+                    SET status = 'PENDING', applied_amount = 0, applied_period = NULL, updated_at = now()
+                    WHERE rep_id = ? AND status = 'APPLIED' AND applied_period = ?
+                    """, repId, monthStart);
+            BigDecimal outstanding = dec(jdbcTemplate.queryForObject("""
+                    SELECT COALESCE(SUM(clawback_amount), 0) FROM perf.bonus_clawback_ledger
+                    WHERE rep_id = ? AND status = 'PENDING'
+                      AND (origin_period IS NULL OR origin_period <= ?)
+                    """, BigDecimal.class, repId, monthEnd));
+            BigDecimal[] applied = BonusCalculator.applyClawback(r.bonusAmount(), outstanding);
+            BigDecimal clawback = applied[0];
+            BigDecimal net = applied[1];
+
             jdbcTemplate.update("""
                     INSERT INTO perf.monthly_bonus
-                    (period_month, rep_id, sales_amount, collection_rate, gross_margin, grade,
-                     base_rate, collection_factor, grade_factor, bonus_amount)
-                    VALUES (?::date, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, month + "-01", r.get("repId"), r.get("salesAmount"), r.get("collectionRate"),
-                    r.get("grossMargin"), r.get("grade"), r.get("baseRate"), r.get("collectionFactor"),
-                    r.get("gradeFactor"), r.get("bonusAmount"));
+                    (period_month, rep_id, sales_amount, collection_rate, gross_margin, grade, base_rate,
+                     collection_factor, grade_factor, bonus_amount, status, rule_id, scheme_id,
+                     collection_threshold, gross_margin_floor, clawback_amount, net_amount,
+                     generated_by, generated_at, updated_at)
+                    VALUES (?::date, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CALCULATED', ?, ?, ?, ?, ?, ?, ?, now(), now())
+                    ON CONFLICT (period_month, rep_id) DO UPDATE SET
+                        sales_amount = EXCLUDED.sales_amount,
+                        collection_rate = EXCLUDED.collection_rate,
+                        gross_margin = EXCLUDED.gross_margin,
+                        grade = EXCLUDED.grade,
+                        base_rate = EXCLUDED.base_rate,
+                        collection_factor = EXCLUDED.collection_factor,
+                        grade_factor = EXCLUDED.grade_factor,
+                        bonus_amount = EXCLUDED.bonus_amount,
+                        status = 'CALCULATED',
+                        rule_id = EXCLUDED.rule_id,
+                        scheme_id = EXCLUDED.scheme_id,
+                        collection_threshold = EXCLUDED.collection_threshold,
+                        gross_margin_floor = EXCLUDED.gross_margin_floor,
+                        clawback_amount = EXCLUDED.clawback_amount,
+                        net_amount = EXCLUDED.net_amount,
+                        generated_by = EXCLUDED.generated_by,
+                        generated_at = now(),
+                        updated_at = now()
+                    WHERE perf.monthly_bonus.status = 'CALCULATED'
+                    """, m + "-01", repId, r.salesAmount(), r.collectionRate(), r.grossMargin(), r.grade(),
+                    r.baseRate(), r.collectionFactor(), r.gradeFactor(), r.bonusAmount(),
+                    r.ruleId(), scheme.id(), r.threshold(), r.floor(), clawback, net, actor.name());
+            // 分摊并标记追回台账
+            BigDecimal remaining = clawback;
+            if (remaining.signum() > 0) {
+                List<Map<String, Object>> ledger = jdbcTemplate.queryForList("""
+                        SELECT id, clawback_amount FROM perf.bonus_clawback_ledger
+                        WHERE rep_id = ? AND status = 'PENDING'
+                          AND (origin_period IS NULL OR origin_period <= ?)
+                        ORDER BY id
+                        """, repId, monthEnd);
+                for (Map<String, Object> l : ledger) {
+                    if (remaining.signum() <= 0) break;
+                    BigDecimal rowAmount = dec(l.get("clawback_amount"));
+                    BigDecimal allocate = rowAmount.min(remaining);
+                    jdbcTemplate.update("""
+                            UPDATE perf.bonus_clawback_ledger
+                            SET status = 'APPLIED', applied_period = ?, applied_amount = ?, updated_at = now()
+                            WHERE id = ?
+                            """, monthStart, allocate, ((Number) l.get("id")).longValue());
+                    remaining = remaining.subtract(allocate);
+                }
+            }
+            generated++;
+            totalAmount = totalAmount.add(net);
         }
-        auditLogService.log("BONUS_MONTHLY_GENERATE", "perf.monthly_bonus", month,
-                "生成 " + month + " 月度奖金 " + rows.size() + " 条");
-        return Map.of("generated", rows.size(), "month", month);
+        FinanceAudit.log(auditLogService, "BONUS_MONTHLY_GENERATE", "perf.monthly_bonus", m,
+                FinanceAudit.stageDetail(actor, "existingCount=" + existing.size(),
+                        "month=" + m + ",generated=" + generated + ",skippedLocked=" + skipped
+                                + ",netTotal=" + totalAmount, "GENERATE", null));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("generated", generated);
+        result.put("skipped", skipped);
+        result.put("month", m);
+        result.put("totalNetAmount", totalAmount);
+        return result;
     }
+
     @Transactional
     public Map<String, Object> generateAnnual(int year) {
-        List<Map<String, Object>> rows = annualRows(year);
-        jdbcTemplate.update("DELETE FROM perf.annual_bonus WHERE year = ?", year);
-        for (Map<String, Object> r : rows) {
+        int y = resolveYear(year);
+        CurrentActor.Actor actor = CurrentActor.current();
+        BonusCalculator.Rule rule = calculator.loadActiveRule();
+        BonusCalculator.Scheme scheme = calculator.loadActiveScheme();
+        LocalDate yearStart = LocalDate.of(y, 1, 1);
+        LocalDate yearEnd = LocalDate.of(y, 12, 31);
+        Map<Long, String> yearGrades = approvedGradesInYear(y);
+        Map<Long, String> fallbackGrades = approvedGradesAsOf(yearEnd);
+
+        List<Map<String, Object>> facts = jdbcTemplate.queryForList("""
+                SELECT i.rep_id, SUM(i.amount) sales_amount, SUM(i.cost_amount) cost_amount
+                FROM public.fin_invoice i
+                WHERE to_char(i.issue_date, 'YYYY') = ? AND i.rep_id IS NOT NULL
+                GROUP BY i.rep_id
+                """, String.valueOf(y));
+        Map<Long, Map<String, Object>> existing = new LinkedHashMap<>();
+        for (Map<String, Object> p : jdbcTemplate.queryForList("""
+                SELECT id, rep_id, status, dept_status FROM perf.annual_bonus WHERE year = ?
+                """, y)) {
+            existing.put(((Number) p.get("rep_id")).longValue(), p);
+        }
+        int generated = 0;
+        int skipped = 0;
+        BigDecimal totalAmount = BigDecimal.ZERO;
+        for (Map<String, Object> f : facts) {
+            long repId = ((Number) f.get("rep_id")).longValue();
+            Map<String, Object> ex = existing.get(repId);
+            if (ex != null) {
+                boolean recalculable = PENDING_DEPT.equalsIgnoreCase(String.valueOf(ex.get("status")))
+                        && "PENDING".equalsIgnoreCase(String.valueOf(ex.get("dept_status")));
+                if (!recalculable) {
+                    skipped++;
+                    continue;
+                }
+            }
+            BigDecimal sales = dec(f.get("sales_amount"));
+            BigDecimal gross = sales.subtract(dec(f.get("cost_amount")));
+            String grade = yearGrades.getOrDefault(repId, fallbackGrades.getOrDefault(repId, "B"));
+            int[] tenure = monthsInService(repId, y);
+            BonusCalculator.AnnualResult r = calculator.calculateAnnual(rule, scheme, sales, gross, grade, tenure[0]);
+
+            jdbcTemplate.update("""
+                    UPDATE perf.bonus_clawback_ledger
+                    SET status = 'PENDING', applied_amount = 0, applied_period = NULL, updated_at = now()
+                    WHERE rep_id = ? AND status = 'APPLIED' AND applied_period = ?
+                    """, repId, yearEnd);
+            BigDecimal outstanding = dec(jdbcTemplate.queryForObject("""
+                    SELECT COALESCE(SUM(clawback_amount), 0) FROM perf.bonus_clawback_ledger
+                    WHERE rep_id = ? AND status = 'PENDING'
+                      AND (origin_period IS NULL OR origin_period <= ?)
+                    """, BigDecimal.class, repId, yearEnd));
+            BigDecimal[] applied = BonusCalculator.applyClawback(r.amount(), outstanding);
+            BigDecimal clawback = applied[0];
+            BigDecimal net = applied[1];
+
             jdbcTemplate.update("""
                     INSERT INTO perf.annual_bonus
-                    (year, rep_id, sales_amount, gross_profit, annual_grade, months, amount, status)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING_DEPT')
-                    """, year, r.get("repId"), r.get("salesAmount"), r.get("grossProfit"),
-                    r.get("annualGrade"), 12, r.get("amount"));
+                    (year, rep_id, sales_amount, gross_profit, annual_grade, months, sales_rate, profit_rate,
+                     amount, status, dept_status, finance_status, management_status, rule_id, scheme_id,
+                     clawback_amount, net_amount, generated_by, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_DEPT', 'PENDING', 'PENDING', 'PENDING',
+                            ?, ?, ?, ?, ?, now())
+                    ON CONFLICT (year, rep_id) DO UPDATE SET
+                        sales_amount = EXCLUDED.sales_amount,
+                        gross_profit = EXCLUDED.gross_profit,
+                        annual_grade = EXCLUDED.annual_grade,
+                        months = EXCLUDED.months,
+                        sales_rate = EXCLUDED.sales_rate,
+                        profit_rate = EXCLUDED.profit_rate,
+                        amount = EXCLUDED.amount,
+                        rule_id = EXCLUDED.rule_id,
+                        scheme_id = EXCLUDED.scheme_id,
+                        clawback_amount = EXCLUDED.clawback_amount,
+                        net_amount = EXCLUDED.net_amount,
+                        generated_by = EXCLUDED.generated_by,
+                        updated_at = now()
+                    WHERE perf.annual_bonus.status = 'PENDING_DEPT'
+                      AND perf.annual_bonus.dept_status = 'PENDING'
+                    """, y, repId, r.salesAmount(), r.grossProfit(), r.grade(), r.months(),
+                    r.salesRate(), r.profitRate(), r.amount(), r.ruleId(), scheme.id(), clawback, net,
+                    actor.name());
+            BigDecimal remaining = clawback;
+            if (remaining.signum() > 0) {
+                List<Map<String, Object>> ledger = jdbcTemplate.queryForList("""
+                        SELECT id, clawback_amount FROM perf.bonus_clawback_ledger
+                        WHERE rep_id = ? AND status = 'PENDING'
+                          AND (origin_period IS NULL OR origin_period <= ?)
+                        ORDER BY id
+                        """, repId, yearEnd);
+                for (Map<String, Object> l : ledger) {
+                    if (remaining.signum() <= 0) break;
+                    BigDecimal rowAmount = dec(l.get("clawback_amount"));
+                    BigDecimal allocate = rowAmount.min(remaining);
+                    jdbcTemplate.update("""
+                            UPDATE perf.bonus_clawback_ledger
+                            SET status = 'APPLIED', applied_period = ?, applied_amount = ?, updated_at = now()
+                            WHERE id = ?
+                            """, yearEnd, allocate, ((Number) l.get("id")).longValue());
+                    remaining = remaining.subtract(allocate);
+                }
+            }
+            generated++;
+            totalAmount = totalAmount.add(net);
         }
-        auditLogService.log("BONUS_ANNUAL_GENERATE", "perf.annual_bonus", year,
-                "生成 " + year + " 年终奖 " + rows.size() + " 条");
-        return Map.of("generated", rows.size(), "year", year);
+        FinanceAudit.log(auditLogService, "BONUS_ANNUAL_GENERATE", "perf.annual_bonus", y,
+                FinanceAudit.stageDetail(actor, "existingCount=" + existing.size(),
+                        "year=" + y + ",generated=" + generated + ",skippedLocked=" + skipped
+                                + ",netTotal=" + totalAmount, "GENERATE", null));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("generated", generated);
+        result.put("skipped", skipped);
+        result.put("year", y);
+        result.put("totalNetAmount", totalAmount);
+        return result;
     }
 
     public Map<String, Object> approveAnnual(long id, String stage) {
-        if ("DEPT".equalsIgnoreCase(stage)) {
-            jdbcTemplate.update("""
-                    UPDATE perf.annual_bonus SET dept_status = 'APPROVED', status = 'PENDING_FINANCE',
-                           dept_approved_by = '部门主管', dept_approved_at = now()
+        return approveAnnual(id, stage, null);
+    }
+
+    @Transactional
+    public Map<String, Object> approveAnnual(long id, String stage, String comment) {
+        CurrentActor.Actor actor = CurrentActor.current();
+        String st = stage == null ? "" : stage.trim().toUpperCase(Locale.ROOT);
+        if (!"DEPT".equals(st) && !"FINANCE".equals(st) && !"MANAGEMENT".equals(st)) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "年终奖审批阶段仅支持 DEPT/FINANCE/MANAGEMENT");
+        }
+        Map<String, Object> before = requireAnnual(id);
+        String beforeStatus = String.valueOf(before.get("status"));
+        int rows;
+        String afterStatus;
+        String operation;
+        if ("DEPT".equals(st)) {
+            rows = jdbcTemplate.update("""
+                    UPDATE perf.annual_bonus
+                    SET dept_status = 'APPROVED', status = 'PENDING_FINANCE', dept_approved_by = ?,
+                        dept_approved_user_id = ?, dept_approved_at = now(), updated_at = now()
                     WHERE id = ? AND status = 'PENDING_DEPT'
-                    """, id);
-            return Map.of("id", id, "status", "PENDING_FINANCE");
-        }
-        if ("FINANCE".equalsIgnoreCase(stage)) {
-            jdbcTemplate.update("""
-                    UPDATE perf.annual_bonus SET finance_status = 'APPROVED', status = 'PENDING_MANAGEMENT',
-                           finance_approved_by = '财务主管', finance_approved_at = now()
+                    """, actor.name(), actor.userId(), id);
+            afterStatus = PENDING_FINANCE;
+            operation = "ANNUAL_BONUS_DEPT_APPROVE";
+        } else if ("FINANCE".equals(st)) {
+            rows = jdbcTemplate.update("""
+                    UPDATE perf.annual_bonus
+                    SET finance_status = 'APPROVED', status = 'PENDING_MANAGEMENT', finance_approved_by = ?,
+                        finance_approved_user_id = ?, finance_approved_at = now(), updated_at = now()
                     WHERE id = ? AND status = 'PENDING_FINANCE'
-                    """, id);
-            return Map.of("id", id, "status", "PENDING_MANAGEMENT");
+                    """, actor.name(), actor.userId(), id);
+            afterStatus = PENDING_MANAGEMENT;
+            operation = "ANNUAL_BONUS_FINANCE_APPROVE";
+        } else {
+            rows = jdbcTemplate.update("""
+                    UPDATE perf.annual_bonus
+                    SET management_status = 'APPROVED', status = 'APPROVED', management_approved_by = ?,
+                        management_approved_user_id = ?, management_approved_at = now(), updated_at = now()
+                    WHERE id = ? AND status = 'PENDING_MANAGEMENT'
+                    """, actor.name(), actor.userId(), id);
+            afterStatus = APPROVED;
+            operation = "ANNUAL_BONUS_MANAGEMENT_APPROVE";
         }
-        jdbcTemplate.update("""
-                UPDATE perf.annual_bonus SET management_status = 'APPROVED', status = 'APPROVED',
-                       management_approved_by = '管理层', management_approved_at = now()
-                WHERE id = ? AND status = 'PENDING_MANAGEMENT'
-                """, id);
-        auditLogService.log("ANNUAL_BONUS_APPROVE", "perf.annual_bonus", id, "管理层批准年终奖");
-        return Map.of("id", id, "status", "APPROVED");
+        if (rows == 0) throw conflict("年终奖", beforeStatus, st + " 审批");
+        if ("MANAGEMENT".equals(st)) {
+            BigDecimal amount = before.get("net_amount") == null
+                    ? dec(before.get("amount")) : dec(before.get("net_amount"));
+            int year = ((Number) before.get("year")).intValue();
+            if (amount.signum() > 0) {
+                finExpenseService.postExpense("ANNUAL_BONUS", id, "ALL", "BONUS", amount,
+                        LocalDate.of(year, 12, 31), actor.name());
+            }
+        }
+        FinanceAudit.log(auditLogService, operation, "perf.annual_bonus", id,
+                FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=" + afterStatus, "APPROVED", comment));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", id);
+        result.put("status", afterStatus);
+        result.put("approvedBy", actor.name());
+        return result;
     }
 
-    private String latestGrade(long repId) {
-        List<String> grades = jdbcTemplate.queryForList("""
+    @Transactional
+    public Map<String, Object> rejectAnnual(long id, String reason) {
+        CurrentActor.Actor actor = CurrentActor.current();
+        Map<String, Object> before = requireAnnual(id);
+        String beforeStatus = String.valueOf(before.get("status"));
+        int rows = jdbcTemplate.update("""
+                UPDATE perf.annual_bonus
+                SET status = 'REJECTED', rejected_by = ?, rejected_at = now(), reject_reason = ?, updated_at = now()
+                WHERE id = ? AND status IN ('PENDING_DEPT', 'PENDING_FINANCE', 'PENDING_MANAGEMENT')
+                """, actor.name(), reason == null ? "" : reason, id);
+        if (rows == 0) throw conflict("年终奖", beforeStatus, "驳回");
+        FinanceAudit.log(auditLogService, "ANNUAL_BONUS_REJECT", "perf.annual_bonus", id,
+                FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=REJECTED", "REJECTED", reason));
+        return Map.of("id", id, "status", REJECTED);
+    }
+
+    /** 把已生成的月度奖金（CALCULATED）推入工资调整待审批池；source_type+source_id 幂等。 */
+    @Transactional
+    public Map<String, Object> pushMonthlyToPayroll(String month) {
+        String m = resolveMonth(month);
+        CurrentActor.Actor actor = CurrentActor.current();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT id, rep_id, grade, bonus_amount, clawback_amount, net_amount
+                FROM perf.monthly_bonus
+                WHERE to_char(period_month, 'YYYY-MM') = ? AND status = 'CALCULATED'
+                  AND payroll_adjustment_id IS NULL
+                  AND COALESCE(net_amount, bonus_amount) > 0
+                ORDER BY id
+                """, m);
+        int pushed = 0;
+        int skippedNoEmployee = 0;
+        List<Long> adjustmentIds = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            long bonusId = ((Number) r.get("id")).longValue();
+            long repId = ((Number) r.get("rep_id")).longValue();
+            List<Long> empIds = jdbcTemplate.queryForList("""
+                    SELECT id FROM org.employee WHERE user_id = ? AND status = 'ACTIVE' ORDER BY id LIMIT 1
+                    """, Long.class, repId);
+            if (empIds.isEmpty()) {
+                skippedNoEmployee++;
+                continue;
+            }
+            BigDecimal bonus = dec(r.get("bonus_amount"));
+            BigDecimal clawback = dec(r.get("clawback_amount"));
+            BigDecimal net = r.get("net_amount") == null ? bonus : dec(r.get("net_amount"));
+            String reason = m + " 月度奖金（快照评级 " + r.get("grade") + "，应发 " + bonus
+                    + "，追回抵扣 " + clawback + "，实发 " + net + "）";
+            Map<String, Object> created = payrollWorkflowService.createAdjustmentFromSource(
+                    empIds.get(0), repId, m, "BONUS", net, reason, "MONTHLY_BONUS", bonusId);
+            Long adjustmentId = ((Number) created.get("id")).longValue();
+            jdbcTemplate.update("""
+                    UPDATE perf.monthly_bonus
+                    SET status = 'PENDING_PAYROLL', payroll_adjustment_id = ?, updated_at = now()
+                    WHERE id = ? AND status = 'CALCULATED'
+                    """, adjustmentId, bonusId);
+            adjustmentIds.add(adjustmentId);
+            pushed++;
+        }
+        FinanceAudit.log(auditLogService, "BONUS_MONTHLY_PUSH_PAYROLL", "perf.monthly_bonus", m,
+                FinanceAudit.stageDetail(actor, "month=" + m,
+                        "pushed=" + pushed + ",skippedNoEmployee=" + skippedNoEmployee, "PUSH_PAYROLL", null));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("month", m);
+        result.put("pushed", pushed);
+        result.put("skippedNoEmployee", skippedNoEmployee);
+        result.put("adjustmentIds", adjustmentIds);
+        return result;
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private Map<Long, String> approvedGradesAsOf(LocalDate asOf) {
+        Map<Long, String> map = new LinkedHashMap<>();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT rep_id, new_grade FROM perf.rating_adjustment
+                WHERE status = 'APPROVED' AND period_month <= ?::date
+                ORDER BY period_month, id
+                """, asOf);
+        for (Map<String, Object> r : rows) {
+            map.put(((Number) r.get("rep_id")).longValue(),
+                    BonusCalculator.gradeOrFallback(String.valueOf(r.get("new_grade"))));
+        }
+        return map;
+    }
+
+    private Map<Long, String> approvedGradesInYear(int year) {
+        Map<Long, String> map = new LinkedHashMap<>();
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT rep_id, new_grade FROM perf.rating_adjustment
+                WHERE status = 'APPROVED'
+                  AND period_month >= ?::date AND period_month <= ?::date
+                ORDER BY period_month, id
+                """, LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31));
+        for (Map<String, Object> r : rows) {
+            map.put(((Number) r.get("rep_id")).longValue(),
+                    BonusCalculator.gradeOrFallback(String.valueOf(r.get("new_grade"))));
+        }
+        return map;
+    }
+
+    private String previousGrade(long repId, LocalDate periodStart) {
+        List<String> rows = jdbcTemplate.queryForList("""
                 SELECT new_grade FROM perf.rating_adjustment
-                WHERE rep_id = ? AND status = 'APPROVED'
+                WHERE rep_id = ? AND status = 'APPROVED' AND period_month < ?::date
                 ORDER BY period_month DESC, id DESC LIMIT 1
-                """, String.class, repId);
-        return grades.isEmpty() ? "B" : grades.get(0);
+                """, String.class, repId, periodStart);
+        return rows.isEmpty() ? "B" : BonusCalculator.gradeOrFallback(rows.get(0));
     }
 
-    private BigDecimal gradeFactor(String grade) {
-        return switch (grade) {
-            case "S" -> new BigDecimal("1.20");
-            case "A" -> new BigDecimal("1.10");
-            case "B" -> BigDecimal.ONE;
-            case "C" -> new BigDecimal("0.80");
-            default -> new BigDecimal("0.50");
-        };
+    /** 返回 [在职月数, 是否匹配到员工档案]。 */
+    private int[] monthsInService(long repId, int year) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT hire_date, leave_date, status FROM org.employee
+                WHERE user_id = ? ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, id LIMIT 1
+                """, repId);
+        if (rows.isEmpty()) return new int[]{12, 0};
+        Map<String, Object> e = rows.get(0);
+        LocalDate hire = toLocalDate(e.get("hire_date"));
+        LocalDate leave = toLocalDate(e.get("leave_date"));
+        LocalDate yearStart = LocalDate.of(year, 1, 1);
+        LocalDate yearEnd = LocalDate.of(year, 12, 31);
+        LocalDate start = hire != null && hire.isAfter(yearStart) ? hire : yearStart;
+        LocalDate end = leave != null && leave.isBefore(yearEnd) ? leave : yearEnd;
+        if (!"ACTIVE".equalsIgnoreCase(String.valueOf(e.get("status"))) && leave == null) {
+            // 离职但未登记离职日期：不臆造在职月数
+            return new int[]{0, 1};
+        }
+        if (start.isAfter(end)) return new int[]{0, 1};
+        int months = (end.getYear() - start.getYear()) * 12 + (end.getMonthValue() - start.getMonthValue()) + 1;
+        months = Math.max(0, Math.min(12, months));
+        return new int[]{months, 1};
     }
 
-    private BigDecimal min(BigDecimal a, BigDecimal b) {
-        return a.compareTo(b) <= 0 ? a : b;
+    private LocalDate toLocalDate(Object o) {
+        if (o == null) return null;
+        if (o instanceof java.sql.Date d) return d.toLocalDate();
+        if (o instanceof LocalDate d) return d;
+        try {
+            return LocalDate.parse(String.valueOf(o).substring(0, 10));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Map<String, Object> requireRating(long id) {
+        try {
+            return jdbcTemplate.queryForMap("SELECT * FROM perf.rating_adjustment WHERE id = ?", id);
+        } catch (EmptyResultDataAccessException e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "绩效评级调整不存在");
+        }
+    }
+
+    private Map<String, Object> requireAnnual(long id) {
+        try {
+            return jdbcTemplate.queryForMap("SELECT * FROM perf.annual_bonus WHERE id = ?", id);
+        } catch (EmptyResultDataAccessException e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "年终奖记录不存在");
+        }
+    }
+
+    private ResponseStatusException conflict(String entity, String status, String action) {
+        return new ResponseStatusException(HttpStatus.CONFLICT,
+                entity + "当前状态 " + status + " 不允许" + action + "（请刷新后重试）");
+    }
+
+    private String periodFromBody(Object o) {
+        String s = str(o);
+        if (s == null || s.isBlank()) return PeriodSupport.currentMonth();
+        return PeriodSupport.requireMonth(s);
+    }
+
+    private Long longVal(Object o, String field) {
+        if (o == null || String.valueOf(o).isBlank()) return null;
+        try {
+            return Long.valueOf(String.valueOf(o).trim());
+        } catch (NumberFormatException e) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, field + " 必须为数字");
+        }
+    }
+
+    private String str(Object o) {
+        return o == null ? null : String.valueOf(o);
     }
 
     private BigDecimal dec(Object o) {
-        return o == null ? BigDecimal.ZERO : new BigDecimal(String.valueOf(o));
-    }
-
-    private BigDecimal pct(BigDecimal a, BigDecimal b) {
-        if (b == null || b.signum() == 0) return BigDecimal.ZERO;
-        return a.multiply(BigDecimal.valueOf(100)).divide(b, 2, RoundingMode.HALF_UP);
-    }
-
-    private Long num(Object o) {
-        return o == null || String.valueOf(o).isBlank() ? null : Long.valueOf(String.valueOf(o));
+        if (o == null) return BigDecimal.ZERO;
+        return new BigDecimal(String.valueOf(o));
     }
 }

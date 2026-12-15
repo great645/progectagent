@@ -6,6 +6,7 @@ import com.jiangwei.ragkb.repository.DocChunkRepository;
 import com.jiangwei.ragkb.repository.EvalDatasetRepository;
 import com.jiangwei.ragkb.security.UserContext;
 import com.jiangwei.ragkb.service.EvalService;
+import com.jiangwei.ragkb.service.PermissionService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -41,6 +42,8 @@ class EvalControllerTest {
     private EvalDatasetRepository datasetRepository;
     @Mock
     private DocChunkRepository chunkRepository;
+    @Mock
+    private PermissionService permissionService;
 
     @InjectMocks
     private EvalController evalController;
@@ -138,6 +141,7 @@ class EvalControllerTest {
     void testUpdateQuestion_PartialUpdate() {
         EvalDataset existing = new EvalDataset();
         existing.setId(1L);
+        existing.setKbId(1L);
         existing.setQuestion("原问题");
         existing.setExpectedAnswer("原回答");
         when(datasetRepository.findById(1L)).thenReturn(Optional.of(existing));
@@ -158,9 +162,26 @@ class EvalControllerTest {
     @Test
     @DisplayName("deleteQuestion: 调用repository.deleteById")
     void testDeleteQuestion() {
+        EvalDataset existing = new EvalDataset();
+        existing.setId(1L);
+        existing.setKbId(1L);
+        when(datasetRepository.findById(1L)).thenReturn(Optional.of(existing));
         ApiResponse<Void> response = evalController.deleteQuestion(1L, 1L);
         assertEquals(200, response.getCode());
         verify(datasetRepository, times(1)).deleteById(1L);
+    }
+
+    @Test
+    @DisplayName("P0 deleteQuestion: 数据集不属于路径 kbId 时拒绝（IDOR 防护）")
+    void testDeleteQuestion_CrossKbBlocked() {
+        EvalDataset existing = new EvalDataset();
+        existing.setId(2L);
+        existing.setKbId(999L);
+        when(datasetRepository.findById(2L)).thenReturn(Optional.of(existing));
+
+        assertThrows(com.jiangwei.ragkb.exception.BizException.class,
+                () -> evalController.deleteQuestion(1L, 2L));
+        verify(datasetRepository, never()).deleteById(2L);
     }
 
     // ==================== listDataset 测试 ====================

@@ -2,6 +2,7 @@ package com.jiangwei.ragkb.controller;
 
 import com.jiangwei.ragkb.dto.*;
 import com.jiangwei.ragkb.entity.*;
+import com.jiangwei.ragkb.exception.BizException;
 import com.jiangwei.ragkb.repository.*;
 import com.jiangwei.ragkb.service.*;
 import lombok.RequiredArgsConstructor;
@@ -56,8 +57,7 @@ public class KnowledgeBaseController {
             @PathVariable Long docId) {
         permissionService.requireRead(kbId);
 
-        KbDocument doc = documentRepository.findById(docId)
-                .orElseThrow(() -> new RuntimeException("文档不存在"));
+        KbDocument doc = requireDocumentInKb(kbId, docId);
 
         // 查最新的索引任务（可能有重试）
         IndexTask latestTask = taskRepository
@@ -100,8 +100,7 @@ public class KnowledgeBaseController {
             @PathVariable Long kbId,
             @PathVariable Long docId) {
         permissionService.requireRead(kbId);
-        KbDocument doc = documentRepository.findById(docId)
-                .orElseThrow(() -> new RuntimeException("文档不存在"));
+        KbDocument doc = requireDocumentInKb(kbId, docId);
         byte[] content = minioService.download(doc.getMinioPath());
         String encodedName = URLEncoder.encode(doc.getFileName(), StandardCharsets.UTF_8)
                 .replace("+", "%20");
@@ -120,5 +119,17 @@ public class KnowledgeBaseController {
         permissionService.requireWrite(kbId);
         kbService.reindex(kbId, docId);
         return ApiResponse.ok("重建索引任务已提交，请通过 /status 接口查询进度");
+    }
+
+    /**
+     * 校验文档存在、未删除且属于路径中的知识库，防止按 docId 跨库读取。
+     */
+    private KbDocument requireDocumentInKb(Long kbId, Long docId) {
+        KbDocument doc = documentRepository.findById(docId)
+                .orElseThrow(() -> BizException.notFound("文档不存在"));
+        if (!java.util.Objects.equals(kbId, doc.getKbId()) || Boolean.TRUE.equals(doc.getIsDeleted())) {
+            throw BizException.notFound("文档不存在");
+        }
+        return doc;
     }
 }

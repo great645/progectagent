@@ -3,7 +3,9 @@ package com.jiangwei.platform.supplychain;
 import cn.dev33.satoken.stp.StpUtil;
 import com.jiangwei.ragkb.dto.ApiResponse;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
@@ -52,6 +54,12 @@ public class SupplyChainController {
         return ApiResponse.ok(service.recalls());
     }
 
+    @GetMapping("/recalls/{id}")
+    public ApiResponse<Map<String, Object>> recallDetail(@PathVariable long id) {
+        requireSupplyRead();
+        return ApiResponse.ok(service.recallDetail(id));
+    }
+
     @GetMapping("/supplier-evals")
     public ApiResponse<List<Map<String, Object>>> supplierEvals() {
         requireSupplyRead();
@@ -62,6 +70,12 @@ public class SupplyChainController {
     public ApiResponse<List<Map<String, Object>>> materials() {
         requireSupplyRead();
         return ApiResponse.ok(service.materials());
+    }
+
+    @GetMapping("/material-batches")
+    public ApiResponse<List<Map<String, Object>>> materialBatches() {
+        requireSupplyRead();
+        return ApiResponse.ok(service.materialBatches());
     }
 
     @GetMapping("/inbound-receipts")
@@ -101,26 +115,76 @@ public class SupplyChainController {
     }
 
     @PostMapping("/inventory-alerts/{id}/ack")
-    public ApiResponse<Map<String, Object>> acknowledgeAlert(@PathVariable long id) {
-        requireSupplyRead();
-        return ApiResponse.ok(service.acknowledgeAlert(id));
+    public ApiResponse<Map<String, Object>> acknowledgeAlert(
+            @PathVariable long id,
+            @RequestParam(required = false) String reason) {
+        requireSupplyWrite();
+        return ApiResponse.ok(service.acknowledgeAlert(id, reason));
+    }
+
+    @PostMapping("/inventory-alerts/refresh")
+    public ApiResponse<List<Map<String, Object>>> refreshAlerts() {
+        requireSupplyWrite();
+        return ApiResponse.ok(service.refreshAlerts());
     }
 
     @PostMapping("/fefo/allocate/{orderId}")
     public ApiResponse<Map<String, Object>> allocate(@PathVariable long orderId) {
-        String role = String.valueOf(StpUtil.getSession().get("role"));
-        if (!"SUPPLY_CHAIN".equals(role) && !"MANAGEMENT".equals(role) && !"ADMIN".equals(role)) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.FORBIDDEN, "仅供应链/管理层可执行 FEFO 出库");
-        }
+        requireSupplyWrite();
         return ApiResponse.ok(service.allocateFefo(orderId));
     }
 
+    @PostMapping("/fefo/deliveries/{id}/cancel")
+    public ApiResponse<Map<String, Object>> cancelDelivery(@PathVariable long id) {
+        requireSupplyWrite();
+        return ApiResponse.ok(service.cancelDelivery(id));
+    }
+
+    @PostMapping("/production-reports")
+    public ApiResponse<Map<String, Object>> createProductionReport(@RequestBody Map<String, Object> body) {
+        requireSupplyWrite();
+        return ApiResponse.ok(service.createProductionReport(body));
+    }
+
+    @PostMapping("/quality-inspections")
+    public ApiResponse<Map<String, Object>> createQualityInspection(@RequestBody Map<String, Object> body) {
+        requireSupplyWrite();
+        return ApiResponse.ok(service.createQualityInspection(body));
+    }
+
+    @PostMapping("/recalls")
+    public ApiResponse<Map<String, Object>> createRecall(@RequestBody Map<String, Object> body) {
+        requireSupplyWrite();
+        return ApiResponse.ok(service.createRecall(body));
+    }
+
+    @PostMapping("/recalls/{id}/close")
+    public ApiResponse<Map<String, Object>> closeRecall(
+            @PathVariable long id,
+            @RequestParam(required = false) String note) {
+        requireSupplyWrite();
+        return ApiResponse.ok(service.closeRecall(id, note));
+    }
+
+    private String currentRole() {
+        return String.valueOf(StpUtil.getSession().get("role"));
+    }
+
     private void requireSupplyRead() {
-        String role = String.valueOf(StpUtil.getSession().get("role"));
+        String role = currentRole();
         if (!"SUPPLY_CHAIN".equals(role) && !"MANAGEMENT".equals(role) && !"ADMIN".equals(role)) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.FORBIDDEN, "无权查看供应链数据");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权查看供应链数据");
+        }
+    }
+
+    /**
+     * 写操作仅 SUPPLY_CHAIN / ADMIN；MANAGEMENT 默认只读（D5）。
+     */
+    private void requireSupplyWrite() {
+        String role = currentRole();
+        if (!"SUPPLY_CHAIN".equals(role) && !"ADMIN".equals(role)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "仅供应链/管理员可执行该写操作（管理层只读）");
         }
     }
 }

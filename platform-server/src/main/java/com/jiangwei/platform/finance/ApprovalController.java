@@ -17,25 +17,19 @@ public class ApprovalController {
 
     @GetMapping("/pending")
     public ApiResponse<List<Map<String, Object>>> pending() {
-        requireApprover();
-        return ApiResponse.ok(service.pending());
+        StpUtil.checkLogin();
+        String role = String.valueOf(StpUtil.getSession().get("role"));
+        return ApiResponse.ok(service.pending(StpUtil.getLoginIdAsLong(), role));
     }
 
     @PostMapping("/{id}/action")
     public ApiResponse<Map<String, Object>> action(@PathVariable long id,
                                                    @RequestBody Map<String, String> body) {
-        requireApprover();
+        StpUtil.checkLogin();
         String role = String.valueOf(StpUtil.getSession().get("role"));
         return ApiResponse.ok(service.act(id,
-                body.getOrDefault("decision", "APPROVED"),
-                body.getOrDefault("comment", ""), role));
-    }
-
-    private void requireApprover() {
-        String role = String.valueOf(StpUtil.getSession().get("role"));
-        if (!"ADMIN".equals(role) && !"MANAGEMENT".equals(role) && !"FINANCE".equals(role)) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.FORBIDDEN, "仅财务/管理层可审批");
-        }
+                body == null ? null : body.get("decision"),
+                body == null ? null : body.get("comment"),
+                StpUtil.getLoginIdAsLong(), role));
     }
 }

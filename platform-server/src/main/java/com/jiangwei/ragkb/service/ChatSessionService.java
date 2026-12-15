@@ -3,6 +3,7 @@ package com.jiangwei.ragkb.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jiangwei.ragkb.entity.ChatMessage;
 import com.jiangwei.ragkb.entity.ChatSession;
+import com.jiangwei.ragkb.exception.BizException;
 import com.jiangwei.ragkb.repository.ChatMessageRepository;
 import com.jiangwei.ragkb.repository.ChatSessionRepository;
 import com.jiangwei.ragkb.security.UserContext;
@@ -13,6 +14,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -32,19 +35,29 @@ public class ChatSessionService {
      */
     @Transactional
     public String getOrCreateSession(String sessionId, List<Long> kbIds) {
+        Long currentUserId = UserContext.getUserId();
+        if (currentUserId == null) {
+            throw BizException.unauthorized("请先登录");
+        }
         if (sessionId != null && !sessionId.isBlank()) {
-            sessionRepository.findById(sessionId).ifPresent(s -> {
+            Optional<ChatSession> existing = sessionRepository.findById(sessionId);
+            if (existing.isPresent()) {
+                ChatSession s = existing.get();
+                if (!Objects.equals(s.getUserId(), currentUserId) || Boolean.TRUE.equals(s.getIsDeleted())) {
+                    throw BizException.forbidden("无权访问该会话");
+                }
                 s.setLastActiveAt(LocalDateTime.now());
                 sessionRepository.save(s);
-            });
-            return sessionId;
+                return sessionId;
+            }
+            // 不存在的 sessionId 不复用，避免向孤儿/伪造会话写入消息
         }
 
         // 创建新会话
         ChatSession session = new ChatSession();
         session.setId(UUID.randomUUID().toString());
-        session.setUserId(UserContext.getUserId());
-        session.setKbIds(kbIds.toString());
+        session.setUserId(currentUserId);
+        session.setKbIds(kbIds == null ? "[]" : kbIds.toString());
         session.setMessageCount(0);
         sessionRepository.save(session);
 
@@ -59,6 +72,12 @@ public class ChatSessionService {
     @Transactional
     public void saveMessage(String sessionId, String question, String answer,
                              String sourcesJson, int latencyMs) {
+        ChatSession session = sessionRepository.findById(sessionId)
+                .orElseThrow(() -> BizException.notFound("会话不存在"));
+        Long currentUserId = UserContext.getUserId();
+        if (currentUserId == null || !Objects.equals(session.getUserId(), currentUserId)) {
+            throw BizException.forbidden("无权访问该会话");
+        }
         // 保存用户消息
         ChatMessage userMsg = new ChatMessage();
         userMsg.setSessionId(sessionId);
@@ -76,14 +95,12 @@ public class ChatSessionService {
         messageRepository.save(assistantMsg);
 
         // 更新会话消息数和活跃时间
-        sessionRepository.findById(sessionId).ifPresent(s -> {
-            s.setMessageCount(s.getMessageCount() + 2);
-            s.setLastActiveAt(LocalDateTime.now());
-            if (s.getTitle() == null && question.length() > 0) {
-                s.setTitle(question.substring(0, Math.min(50, question.length())));
-            }
-            sessionRepository.save(s);
-        });
+        session.setMessageCount((session.getMessageCount() == null ? 0 : session.getMessageCount()) + 2);
+        session.setLastActiveAt(LocalDateTime.now());
+        if (session.getTitle() == null && question != null && !question.isEmpty()) {
+            session.setTitle(question.substring(0, Math.min(50, question.length())));
+        }
+        sessionRepository.save(session);
     }
 
     /**

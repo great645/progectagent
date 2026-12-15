@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { App, Button, Card, Col, Row, Table, Tabs, Tag } from 'antd';
+import { App, Card, Col, Row, Table, Tabs, Tag } from 'antd';
 import { financeApi } from '@/api/financeApi';
 import { incomeStatementApi } from '@/api/financeWorkflowApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
@@ -29,16 +29,6 @@ export default function FinancePage() {
       .then((res) => setIncome(res.data.data))
       .catch(() => message.error('收支总览加载失败'));
   }, [message]);
-
-  const approvePayroll = async (id: number) => {
-    try {
-      await financeApi.approvePayroll(id);
-      message.success('工资调整已审批，支付计划已生成');
-      load();
-    } catch {
-      message.error('审批失败');
-    }
-  };
 
   return (
     <div>
@@ -193,8 +183,7 @@ export default function FinancePage() {
                         { title: '员工', dataIndex: 'employee_name', width: 90 },
                         { title: '类型', dataIndex: 'adjustment_type', width: 100 },
                         { title: '金额', dataIndex: 'amount', align: 'right', render: money },
-                        { title: '状态', dataIndex: 'status', width: 80 },
-                        { title: '操作', width: 80, render: (_v, row: any) => row.status === 'PENDING' ? <Button size="small" type="primary" onClick={() => approvePayroll(row.id)}>审批</Button> : <Tag color="green">已处理</Tag> },
+                        { title: '状态', dataIndex: 'status', width: 100, render: (v: string) => <Tag color={v === 'APPROVED' ? 'green' : v === 'REJECTED' ? 'red' : 'orange'}>{v}</Tag> },
                       ]}
                     />
                   </Col>

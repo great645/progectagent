@@ -19,10 +19,11 @@ public class ApprovalCenterController {
     public ApiResponse<List<Map<String, Object>>> center() {
         String role = String.valueOf(StpUtil.getSession().get("role"));
         if (!"ADMIN".equals(role) && !"MANAGEMENT".equals(role) && !"FINANCE".equals(role)
-                && !"SALES_MANAGER".equals(role)) {
+                && !"SALES_MANAGER".equals(role) && !"HR".equals(role)
+                && !"DEPT_MANAGER".equals(role)) {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.FORBIDDEN, "无权查看审批中心");
         }
-        return ApiResponse.ok(service.all());
+        return ApiResponse.ok(service.allForRole(role));
     }
 }

@@ -1,12 +1,15 @@
 package com.jiangwei.ragkb.service;
 
 import com.jiangwei.ragkb.entity.*;
+import com.jiangwei.ragkb.exception.BizException;
 import com.jiangwei.ragkb.repository.*;
 import com.jiangwei.ragkb.security.UserContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -16,6 +19,7 @@ public class FeedbackService {
     private final AnswerFeedbackRepository feedbackRepository;
     private final ChatMessageRepository messageRepository;
     private final EvalDatasetRepository datasetRepository;
+    private final ChatSessionRepository sessionRepository;
 
     /**
      * 提交用户反馈（点赞/点踩）。
@@ -24,10 +28,21 @@ public class FeedbackService {
     @Transactional
     public void submitFeedback(Long messageId, int feedback, String comment) {
         ChatMessage message = messageRepository.findById(messageId)
-                .orElseThrow(() -> new RuntimeException("消息不存在"));
+                .orElseThrow(() -> BizException.notFound("消息不存在"));
 
         // 同一用户对同一消息只保留一条反馈，重复提交则覆盖
         Long userId = UserContext.getUserId();
+        if (userId == null) {
+            throw BizException.unauthorized("请先登录");
+        }
+        if (message.getSessionId() == null || message.getSessionId().isBlank()) {
+            throw BizException.forbidden("无权评价该消息");
+        }
+        ChatSession session = sessionRepository.findById(message.getSessionId())
+                .orElse(null);
+        if (session == null || !Objects.equals(session.getUserId(), userId)) {
+            throw BizException.forbidden("无权评价该消息");
+        }
         AnswerFeedback fb = feedbackRepository.findByMessageIdAndUserId(messageId, userId)
                 .orElseGet(() -> {
                     AnswerFeedback newFb = new AnswerFeedback();

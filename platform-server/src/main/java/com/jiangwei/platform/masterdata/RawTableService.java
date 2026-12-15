@@ -1,5 +1,7 @@
 package com.jiangwei.platform.masterdata;
 
+import com.jiangwei.platform.audit.AuditLogService;
+import com.jiangwei.ragkb.exception.BizException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -17,11 +19,31 @@ import java.util.*;
 public class RawTableService {
 
     private final JdbcTemplate jdbcTemplate;
+    private final AuditLogService auditLogService;
 
     public record TableSpec(String key, String schema, String table, String label, String displayName) {
     }
 
     private static final LinkedHashMap<String, TableSpec> TABLES = new LinkedHashMap<>();
+
+    /** 永不返回给浏览器的敏感列（密码哈希、令牌、密钥等）。 */
+    private static final Set<String> NEVER_RETURN_COLUMNS = Set.of(
+            "password_hash", "password", "salt", "secret", "token", "api_key", "private_key");
+
+    /** 需要脱敏展示的个人信息/联系方式列。 */
+    private static final Set<String> MASKED_COLUMNS = Set.of(
+            "email", "phone", "contact", "id_card", "bank_account", "address");
+
+    /**
+     * 表级列白名单：白名单内的列才会被查询与展示。
+     * 用户表禁止返回 password_hash / email 等敏感列。
+     */
+    private static final Map<String, Set<String>> COLUMN_WHITELIST = Map.of(
+            "users", Set.of(
+                    "id", "username", "display_name", "role", "department_id",
+                    "region_id", "pending_promotion", "created_at", "updated_at"));
+
+    private static final Set<String> FINANCE_ROLES = Set.of("ADMIN", "MANAGEMENT");
 
     private static final Map<String, String> COLUMN_NAMES = Map.ofEntries(
             Map.entry("id", "序号"),
@@ -139,9 +161,14 @@ public class RawTableService {
         TABLES.put(key, new TableSpec(key, schema, table, label, displayName));
     }
 
-    public List<Map<String, Object>> listTables() {
+    public List<Map<String, Object>> listTables(String role) {
+        String normalizedRole = normalizeRole(role);
+        requireRoleAllowed(normalizedRole);
         List<Map<String, Object>> result = new ArrayList<>();
         for (TableSpec spec : TABLES.values()) {
+            if (!canAccess(normalizedRole, spec.key())) {
+                continue;
+            }
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("key", spec.key());
             item.put("schema", spec.schema());
@@ -155,16 +182,36 @@ public class RawTableService {
         return result;
     }
 
-    public Map<String, Object> readTable(String key, int limit, int offset) {
+    public Map<String, Object> readTable(String key, int limit, int offset, String role) {
+        String normalizedRole = normalizeRole(role);
+        requireRoleAllowed(normalizedRole);
+        if (!FINANCE_ROLES.contains(normalizedRole) && !isFinanceKey(key)) {
+            throw BizException.forbidden("无权访问原始表：" + key);
+        }
         TableSpec spec = TABLES.get(key);
         if (spec == null) {
-            throw new IllegalArgumentException("未知原始表：" + key);
+            throw BizException.notFound("未知原始表：" + key);
+        }
+        if (!canAccess(normalizedRole, key)) {
+            throw BizException.forbidden("无权访问原始表：" + key);
         }
         int safeLimit = Math.max(1, Math.min(limit, 200));
         int safeOffset = Math.max(0, offset);
-        String sql = "SELECT * FROM " + quote(spec.schema()) + "." + quote(spec.table())
-                + " LIMIT " + safeLimit + " OFFSET " + safeOffset;
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql);
+        List<String> rawColumns = allowedColumnNames(spec);
+        List<Map<String, Object>> rows;
+        if (rawColumns.isEmpty()) {
+            rows = List.of();
+        } else {
+            String projection = rawColumns.stream()
+                    .map(this::quote)
+                    .reduce((a, b) -> a + ", " + b)
+                    .orElse("1");
+            String sql = "SELECT " + projection + " FROM " + quote(spec.schema()) + "." + quote(spec.table())
+                    + " LIMIT " + safeLimit + " OFFSET " + safeOffset;
+            rows = jdbcTemplate.queryForList(sql).stream()
+                    .map(row -> sanitizeRow(row, rawColumns))
+                    .toList();
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("key", spec.key());
         result.put("schema", spec.schema());
@@ -176,7 +223,94 @@ public class RawTableService {
         result.put("limit", safeLimit);
         result.put("offset", safeOffset);
         result.put("rows", rows);
+        if (isSensitiveKey(key)) {
+            auditLogService.log("RAW_TABLE_READ", "raw:" + key, key,
+                    "读取敏感原始表 " + key + "，limit=" + safeLimit + "，offset=" + safeOffset
+                            + "，role=" + normalizedRole);
+        }
         return result;
+    }
+
+    private String normalizeRole(String role) {
+        return role == null ? "" : role.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private void requireRoleAllowed(String role) {
+        if (!FINANCE_ROLES.contains(role) && !"FINANCE".equals(role)) {
+            throw BizException.forbidden("仅管理员/管理层可访问原始表，财务角色仅可只读财务表");
+        }
+    }
+
+    private boolean canAccess(String role, String key) {
+        if (FINANCE_ROLES.contains(role)) {
+            return true;
+        }
+        return "FINANCE".equals(role) && isFinanceKey(key);
+    }
+
+    private boolean isFinanceKey(String key) {
+        return key != null && key.startsWith("fin_");
+    }
+
+    private boolean isSensitiveKey(String key) {
+        return isFinanceKey(key) || Set.of("users", "org_employee", "customers", "suppliers").contains(key);
+    }
+
+    private List<String> allowedColumnNames(TableSpec spec) {
+        List<String> columns = jdbcTemplate.queryForList("""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = ? AND table_name = ?
+                ORDER BY ordinal_position
+                """, String.class, spec.schema(), spec.table());
+        Set<String> whitelist = COLUMN_WHITELIST.get(spec.key());
+        return columns.stream()
+                .map(c -> c.toLowerCase(Locale.ROOT))
+                .filter(c -> !NEVER_RETURN_COLUMNS.contains(c))
+                .filter(c -> whitelist == null || whitelist.contains(c))
+                .toList();
+    }
+
+    private Map<String, Object> sanitizeRow(Map<String, Object> row, List<String> allowedColumns) {
+        Map<String, Object> sanitized = new LinkedHashMap<>();
+        for (String column : allowedColumns) {
+            if (!row.containsKey(column) || NEVER_RETURN_COLUMNS.contains(column)) {
+                continue;
+            }
+            Object value = row.get(column);
+            sanitized.put(column, MASKED_COLUMNS.contains(column) ? maskValue(column, value) : value);
+        }
+        return sanitized;
+    }
+
+    private Object maskValue(String column, Object value) {
+        if (value == null) {
+            return null;
+        }
+        String text = String.valueOf(value);
+        if (text.isBlank()) {
+            return text;
+        }
+        if ("email".equals(column)) {
+            int at = text.indexOf('@');
+            if (at <= 0) {
+                return "***";
+            }
+            String local = text.substring(0, at);
+            String visible = local.substring(0, Math.min(2, local.length()));
+            return visible + "***" + text.substring(at);
+        }
+        if ("phone".equals(column)) {
+            if (text.length() <= 4) {
+                return "***";
+            }
+            return text.substring(0, Math.min(3, text.length() - 4)) + "****"
+                    + text.substring(text.length() - 4);
+        }
+        if ("contact".equals(column)) {
+            return text.substring(0, 1) + "**";
+        }
+        return "***";
     }
 
     private long count(TableSpec spec) {
@@ -186,12 +320,14 @@ public class RawTableService {
     }
 
     private List<Map<String, Object>> columns(TableSpec spec) {
+        Set<String> allowed = new HashSet<>(allowedColumnNames(spec));
         return jdbcTemplate.queryForList("""
                 SELECT column_name, data_type, is_nullable, ordinal_position
                 FROM information_schema.columns
                 WHERE table_schema = ? AND table_name = ?
                 ORDER BY ordinal_position
                 """, spec.schema(), spec.table()).stream()
+                .filter(row -> allowed.contains(String.valueOf(row.get("column_name")).toLowerCase(Locale.ROOT)))
                 .map(row -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("name", row.get("column_name"));

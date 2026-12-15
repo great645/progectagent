@@ -22,6 +22,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -95,6 +96,7 @@ class ChatSessionServiceTest {
     void testGetOrCreateSession_Existing() {
         ChatSession existing = new ChatSession();
         existing.setId("existing-1");
+        existing.setUserId(100L);
         when(sessionRepository.findById("existing-1")).thenReturn(Optional.of(existing));
 
         String result = sessionService.getOrCreateSession("existing-1", List.of(1L));
@@ -104,13 +106,33 @@ class ChatSessionServiceTest {
     }
 
     @Test
-    @DisplayName("getOrCreateSession: 有sessionId但会话不存在，返回原id")
+    @DisplayName("getOrCreateSession: 有sessionId但会话不存在，不复用伪造id而是新建会话")
     void testGetOrCreateSession_NotFound() {
         when(sessionRepository.findById("ghost")).thenReturn(Optional.empty());
+        when(sessionRepository.save(any(ChatSession.class))).thenAnswer(inv -> {
+            ChatSession s = inv.getArgument(0);
+            return s;
+        });
 
         String result = sessionService.getOrCreateSession("ghost", List.of(1L));
 
-        assertEquals("ghost", result);
+        assertNotNull(result);
+        assertTrue(!result.equals("ghost"));
+        verify(sessionRepository, times(1)).save(any(ChatSession.class));
+    }
+
+    @Test
+    @DisplayName("P0 getOrCreateSession: 禁止复用/续写他人会话")
+    void testGetOrCreateSession_ForeignSessionForbidden() {
+        ChatSession existing = new ChatSession();
+        existing.setId("other-user-session");
+        existing.setUserId(999L);
+        when(sessionRepository.findById("other-user-session")).thenReturn(Optional.of(existing));
+
+        com.jiangwei.ragkb.exception.BizException ex = assertThrows(
+                com.jiangwei.ragkb.exception.BizException.class,
+                () -> sessionService.getOrCreateSession("other-user-session", List.of(1L)));
+        assertEquals(403, ex.getCode());
         verify(sessionRepository, never()).save(any(ChatSession.class));
     }
 
@@ -121,6 +143,7 @@ class ChatSessionServiceTest {
     void testSaveMessage() {
         ChatSession session = new ChatSession();
         session.setId("s1");
+        session.setUserId(100L);
         session.setMessageCount(0);
         when(sessionRepository.findById("s1")).thenReturn(Optional.of(session));
 
@@ -134,6 +157,7 @@ class ChatSessionServiceTest {
     void testSaveMessage_CountIncrement() {
         ChatSession session = new ChatSession();
         session.setId("s1");
+        session.setUserId(100L);
         session.setMessageCount(2);
         when(sessionRepository.findById("s1")).thenReturn(Optional.of(session));
 
@@ -148,6 +172,7 @@ class ChatSessionServiceTest {
     void testSaveMessage_FirstQuestionAsTitle() {
         ChatSession session = new ChatSession();
         session.setId("s1");
+        session.setUserId(100L);
         session.setMessageCount(0);
         session.setTitle(null);
         when(sessionRepository.findById("s1")).thenReturn(Optional.of(session));
@@ -162,6 +187,7 @@ class ChatSessionServiceTest {
     void testSaveMessage_TitleTruncated() {
         ChatSession session = new ChatSession();
         session.setId("s1");
+        session.setUserId(100L);
         session.setMessageCount(0);
         when(sessionRepository.findById("s1")).thenReturn(Optional.of(session));
 
@@ -176,6 +202,7 @@ class ChatSessionServiceTest {
     void testSaveMessage_KeepExistingTitle() {
         ChatSession session = new ChatSession();
         session.setId("s1");
+        session.setUserId(100L);
         session.setMessageCount(0);
         session.setTitle("已有标题");
         when(sessionRepository.findById("s1")).thenReturn(Optional.of(session));
@@ -186,14 +213,29 @@ class ChatSessionServiceTest {
     }
 
     @Test
-    @DisplayName("saveMessage: 会话不存在时只保存消息不更新session")
+    @DisplayName("P0 saveMessage: 会话不存在时拒绝写入")
     void testSaveMessage_SessionNotFound() {
         when(sessionRepository.findById("ghost")).thenReturn(Optional.empty());
 
-        sessionService.saveMessage("ghost", "q", "a", "[]", 100);
-
-        verify(messageRepository, times(2)).save(any(ChatMessage.class));
+        assertThrows(com.jiangwei.ragkb.exception.BizException.class,
+                () -> sessionService.saveMessage("ghost", "q", "a", "[]", 100));
+        verify(messageRepository, never()).save(any(ChatMessage.class));
         verify(sessionRepository, never()).save(any(ChatSession.class));
+    }
+
+    @Test
+    @DisplayName("P0 saveMessage: 禁止向他人会话追加消息")
+    void testSaveMessage_ForeignSessionForbidden() {
+        ChatSession session = new ChatSession();
+        session.setId("s1");
+        session.setUserId(999L);
+        when(sessionRepository.findById("s1")).thenReturn(Optional.of(session));
+
+        com.jiangwei.ragkb.exception.BizException ex = assertThrows(
+                com.jiangwei.ragkb.exception.BizException.class,
+                () -> sessionService.saveMessage("s1", "q", "a", "[]", 100));
+        assertEquals(403, ex.getCode());
+        verify(messageRepository, never()).save(any(ChatMessage.class));
     }
 
     // ==================== getHistory 测试 ====================

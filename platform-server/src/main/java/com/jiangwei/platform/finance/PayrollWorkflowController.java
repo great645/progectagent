@@ -1,6 +1,5 @@
 package com.jiangwei.platform.finance;
 
-import cn.dev33.satoken.stp.StpUtil;
 import com.jiangwei.ragkb.dto.ApiResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -16,27 +15,40 @@ public class PayrollWorkflowController {
     private final PayrollWorkflowService service;
 
     @GetMapping("/overview")
-    public ApiResponse<Map<String, Object>> overview(@RequestParam(defaultValue = "2026-11") String month) {
-        requireFinance();
+    public ApiResponse<Map<String, Object>> overview(@RequestParam(required = false) String month) {
+        requireRead();
         return ApiResponse.ok(service.overview(month));
     }
 
     @GetMapping("/adjustments")
-    public ApiResponse<List<Map<String, Object>>> adjustments() {
-        requireFinance();
-        return ApiResponse.ok(service.adjustments());
+    public ApiResponse<List<Map<String, Object>>> adjustments(@RequestParam(required = false) String month) {
+        requireRead();
+        return ApiResponse.ok(service.adjustments(month));
     }
 
     @PostMapping("/adjustments")
     public ApiResponse<Map<String, Object>> createAdjustment(@RequestBody Map<String, Object> body) {
-        requireFinance();
+        requireFinanceWrite();
         return ApiResponse.ok(service.createAdjustment(body));
+    }
+
+    @PostMapping("/adjustments/{id}/submit")
+    public ApiResponse<Map<String, Object>> submitAdjustment(@PathVariable long id) {
+        requireFinanceWrite();
+        return ApiResponse.ok(service.submitAdjustment(id));
     }
 
     @PostMapping("/adjustments/{id}/finance-approve")
     public ApiResponse<Map<String, Object>> financeApprove(@PathVariable long id) {
-        requireFinance();
+        requireFinanceWrite();
         return ApiResponse.ok(service.financeApproveAdjustment(id));
+    }
+
+    @PostMapping("/adjustments/{id}/finance-reject")
+    public ApiResponse<Map<String, Object>> financeReject(@PathVariable long id,
+                                                          @RequestBody(required = false) Map<String, Object> body) {
+        requireFinanceWrite();
+        return ApiResponse.ok(service.financeRejectAdjustment(id, reason(body)));
     }
 
     @PostMapping("/adjustments/{id}/management-approve")
@@ -45,62 +57,106 @@ public class PayrollWorkflowController {
         return ApiResponse.ok(service.managementApproveAdjustment(id));
     }
 
+    @PostMapping("/adjustments/{id}/management-reject")
+    public ApiResponse<Map<String, Object>> managementReject(@PathVariable long id,
+                                                             @RequestBody(required = false) Map<String, Object> body) {
+        requireManagement();
+        return ApiResponse.ok(service.managementRejectAdjustment(id, reason(body)));
+    }
+
+    @PostMapping("/adjustments/{id}/cancel")
+    public ApiResponse<Map<String, Object>> cancelAdjustment(@PathVariable long id,
+                                                             @RequestBody(required = false) Map<String, Object> body) {
+        requireFinanceWrite();
+        return ApiResponse.ok(service.cancelAdjustment(id, reason(body)));
+    }
+
     @GetMapping("/candidates")
-    public ApiResponse<List<Map<String, Object>>> candidates(
-            @RequestParam(defaultValue = "2026-11") String month) {
-        requireFinance();
+    public ApiResponse<List<Map<String, Object>>> candidates(@RequestParam(required = false) String month) {
+        requireRead();
         return ApiResponse.ok(service.candidates(month));
     }
 
     @PostMapping("/batches")
-    public ApiResponse<Map<String, Object>> createBatch(@RequestParam(defaultValue = "2026-11") String month) {
-        requireFinance();
+    public ApiResponse<Map<String, Object>> createBatch(@RequestParam(required = false) String month) {
+        requireFinanceWrite();
         return ApiResponse.ok(service.createBatch(month));
     }
 
     @GetMapping("/batches")
     public ApiResponse<List<Map<String, Object>>> batches() {
-        requireFinance();
+        requireRead();
         return ApiResponse.ok(service.batches());
     }
 
     @GetMapping("/batches/{id}")
     public ApiResponse<Map<String, Object>> batch(@PathVariable long id) {
-        requireFinance();
+        requireRead();
         return ApiResponse.ok(service.batchDetail(id));
     }
 
     @PostMapping("/batches/{id}/submit")
     public ApiResponse<Map<String, Object>> submit(@PathVariable long id) {
-        requireFinance();
+        requireFinanceWrite();
         return ApiResponse.ok(service.submitBatch(id));
     }
 
     @PostMapping("/batches/{id}/finance-approve")
     public ApiResponse<Map<String, Object>> approveBatch(@PathVariable long id) {
-        requireFinance();
+        requireFinanceWrite();
         return ApiResponse.ok(service.financeApproveBatch(id));
+    }
+
+    @PostMapping("/batches/{id}/finance-reject")
+    public ApiResponse<Map<String, Object>> rejectBatch(@PathVariable long id,
+                                                        @RequestBody(required = false) Map<String, Object> body) {
+        requireFinanceWrite();
+        return ApiResponse.ok(service.financeRejectBatch(id, reason(body)));
+    }
+
+    @PostMapping("/batches/{id}/cancel")
+    public ApiResponse<Map<String, Object>> cancelBatch(@PathVariable long id,
+                                                        @RequestBody(required = false) Map<String, Object> body) {
+        requireFinanceWrite();
+        return ApiResponse.ok(service.cancelBatch(id, reason(body)));
     }
 
     @PostMapping("/batches/{id}/dispatch")
     public ApiResponse<Map<String, Object>> dispatch(@PathVariable long id) {
-        requireFinance();
+        requireFinanceWrite();
         return ApiResponse.ok(service.dispatchBatch(id));
     }
 
-    private void requireFinance() {
-        String role = String.valueOf(StpUtil.getSession().get("role"));
-        if (!"FINANCE".equals(role) && !"MANAGEMENT".equals(role) && !"ADMIN".equals(role)) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.FORBIDDEN, "仅财务/管理层可操作工资流程");
-        }
+    @PostMapping("/batches/{id}/mark-paid")
+    public ApiResponse<Map<String, Object>> markPaid(@PathVariable long id) {
+        requireFinanceWrite();
+        return ApiResponse.ok(service.markBatchPaid(id));
+    }
+
+    @PostMapping("/batches/{id}/fail")
+    public ApiResponse<Map<String, Object>> fail(@PathVariable long id,
+                                                 @RequestBody(required = false) Map<String, Object> body) {
+        requireFinanceWrite();
+        return ApiResponse.ok(service.failBatch(id, reason(body)));
+    }
+
+    private String reason(Map<String, Object> body) {
+        if (body == null) return null;
+        Object r = body.get("reason");
+        if (r == null) r = body.get("comment");
+        return r == null ? null : String.valueOf(r);
+    }
+
+    private void requireRead() {
+        FinanceRoles.require("仅财务/管理层可查看工资流程", "FINANCE", "MANAGEMENT", "ADMIN");
+    }
+
+    /** 财务节点：仅 FINANCE/ADMIN，禁止 MANAGEMENT 调用财务审批/支付操作。 */
+    private void requireFinanceWrite() {
+        FinanceRoles.require("仅财务/ADMIN 可执行工资财务节点操作", "FINANCE", "ADMIN");
     }
 
     private void requireManagement() {
-        String role = String.valueOf(StpUtil.getSession().get("role"));
-        if (!"MANAGEMENT".equals(role) && !"ADMIN".equals(role)) {
-            throw new org.springframework.web.server.ResponseStatusException(
-                    org.springframework.http.HttpStatus.FORBIDDEN, "仅管理层可审批工资调整");
-        }
+        FinanceRoles.require("仅管理层/ADMIN 可审批工资管理节点", "MANAGEMENT", "ADMIN");
     }
 }

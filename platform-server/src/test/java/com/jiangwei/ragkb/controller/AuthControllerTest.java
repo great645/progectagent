@@ -5,8 +5,10 @@ import com.jiangwei.ragkb.entity.SysUser;
 import com.jiangwei.ragkb.repository.SysUserRepository;
 import com.jiangwei.ragkb.security.PasswordEncoder;
 import com.jiangwei.ragkb.security.RegisterRateLimiter;
+import com.jiangwei.ragkb.security.RegistrationAuthorizationService;
 import com.jiangwei.ragkb.security.UserContext;
 import com.jiangwei.salesAgent.repository.SalesRepRepository;
+import com.jiangwei.platform.audit.AuditLogService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -59,15 +62,25 @@ class AuthControllerTest {
     @Mock
     private HttpServletRequest request;
 
+    @Mock
+    private RegistrationAuthorizationService registrationAuthorizationService;
+
+    @Mock
+    private AuditLogService auditLogService;
+
     private AuthController authController;
 
     @BeforeEach
     void setUp() {
-        authController = new AuthController(sysUserRepository, salesRepRepository, rateLimiter);
+        authController = new AuthController(sysUserRepository, salesRepRepository, rateLimiter,
+                registrationAuthorizationService, auditLogService);
         UserContext.clear();
         when(request.getRemoteAddr()).thenReturn("127.0.0.1");
         when(rateLimiter.tryAcquire(any())).thenReturn(true);
         when(salesRepRepository.findByUsername(anyString())).thenReturn(Optional.empty());
+        when(registrationAuthorizationService.validateEmployeeBinding(any(), any(), any()))
+                .thenReturn(new RegistrationAuthorizationService.EmployeeBinding(1L, "张三", null));
+        when(registrationAuthorizationService.bindEmployee(anyLong(), anyLong())).thenReturn(true);
     }
 
     @AfterEach
@@ -213,15 +226,82 @@ class AuthControllerTest {
     @Test
     @DisplayName("register: 部门不在白名单 → 400")
     void testRegister_InvalidDepartment() {
+        when(registrationAuthorizationService.check("NO_SUCH_DEPT"))
+                .thenReturn("目标部门不存在或已停用");
         AuthController.RegisterRequest req = new AuthController.RegisterRequest();
         req.setUsername("alice");
         req.setPassword("Test@1234");
         req.setConfirmPassword("Test@1234");
-        req.setDepartmentId("FINANCE");
+        req.setDepartmentId("NO_SUCH_DEPT");
 
         ApiResponse<Map<String, Object>> response = authController.register(request, req);
-        assertEquals(400, response.getCode());
+        assertEquals(403, response.getCode());
         assertTrue(response.getMessage().contains("部门"));
+    }
+
+    @Test
+    @DisplayName("register: 授权服务缺失 fail-closed → 403")
+    void testRegister_ServiceMissing_FailClosed() {
+        AuthController legacy = new AuthController(sysUserRepository, salesRepRepository, rateLimiter);
+        AuthController.RegisterRequest req = new AuthController.RegisterRequest();
+        req.setUsername("alice");
+        req.setPassword("Test@1234");
+        req.setConfirmPassword("Test@1234");
+        req.setDepartmentId("HR");
+
+        ApiResponse<Map<String, Object>> response = legacy.register(request, req);
+        assertEquals(403, response.getCode());
+        verify(sysUserRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("register: 成功注册必须绑定员工、不自动登录新账号、写审计")
+    void testRegister_Success_BindEmployeeNoAutoLogin() {
+        when(sysUserRepository.existsByUsername("alice")).thenReturn(false);
+        when(registrationAuthorizationService.validateEmployeeBinding(7L, null, "HR"))
+                .thenReturn(new RegistrationAuthorizationService.EmployeeBinding(9L, "张三", null));
+        when(sysUserRepository.save(any(SysUser.class))).thenAnswer(inv -> {
+            SysUser u = inv.getArgument(0);
+            u.setId(88L);
+            return u;
+        });
+        AuthController.RegisterRequest req = new AuthController.RegisterRequest();
+        req.setUsername("alice");
+        req.setPassword("Test@1234");
+        req.setConfirmPassword("Test@1234");
+        req.setDepartmentId("HR");
+        req.setEmployeeId(7L);
+
+        ApiResponse<Map<String, Object>> response = authController.register(request, req);
+        assertEquals(200, response.getCode());
+        assertEquals("MEMBER", response.getData().get("role"));
+        assertEquals(9L, response.getData().get("employeeId"));
+        assertNull(response.getData().get("token"), "不得自动登录新账号");
+        verify(registrationAuthorizationService).bindEmployee(88L, 9L);
+        verify(auditLogService).log(anyString(), anyString(), any(), anyString());
+    }
+
+    @Test
+    @DisplayName("register: 员工绑定失败 → 409")
+    void testRegister_BindFailure() {
+        when(sysUserRepository.existsByUsername("alice")).thenReturn(false);
+        when(registrationAuthorizationService.validateEmployeeBinding(null, "E-001", "HR"))
+                .thenReturn(new RegistrationAuthorizationService.EmployeeBinding(9L, "张三", null));
+        when(sysUserRepository.save(any(SysUser.class))).thenAnswer(inv -> {
+            SysUser u = inv.getArgument(0);
+            u.setId(88L);
+            return u;
+        });
+        when(registrationAuthorizationService.bindEmployee(88L, 9L)).thenReturn(false);
+        AuthController.RegisterRequest req = new AuthController.RegisterRequest();
+        req.setUsername("alice");
+        req.setPassword("Test@1234");
+        req.setConfirmPassword("Test@1234");
+        req.setDepartmentId("HR");
+        req.setEmployeeNo("E-001");
+
+        ApiResponse<Map<String, Object>> response = authController.register(request, req);
+        assertEquals(409, response.getCode());
     }
 
     @Test

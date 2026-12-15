@@ -21,6 +21,14 @@ public class ApprovalCenterService {
     private final JdbcTemplate jdbcTemplate;
 
     public List<Map<String, Object>> all() {
+        return allForRole("ADMIN");
+    }
+
+    /**
+     * 审批中心按角色裁剪：财务看财务/绩效，HR/部门主管看 OA，销售主管只看绩效评级；
+     * 管理层/管理员看全量。细粒度“本人/本部门”范围由后续数据范围改造继续收紧。
+     */
+    public List<Map<String, Object>> allForRole(String role) {
         List<Map<String, Object>> rows = new ArrayList<>();
 
         jdbcTemplate.queryForList("""
@@ -40,6 +48,7 @@ public class ApprovalCenterService {
                        COALESCE(a.management_approved_by, a.finance_approved_by) AS approver,
                        COALESCE(a.management_approved_at, a.finance_approved_at) AS approved_at
                 FROM fin.payroll_adjustment a LEFT JOIN org.employee e ON e.id = a.employee_id
+                WHERE a.approval_id IS NULL
                 """).forEach(r -> rows.add(row("PAYROLL", "FINANCE", "工资调整", r, "申请人", "工资调整")));
 
         jdbcTemplate.queryForList("""
@@ -75,7 +84,19 @@ public class ApprovalCenterService {
                 """).forEach(r -> rows.add(row("OA", "OA", oaType(String.valueOf(r.get("request_type"))), r, "申请人", "OA申请")));
 
         rows.sort(Comparator.comparing((Map<String, Object> m) -> String.valueOf(m.getOrDefault("submittedAt", ""))).reversed());
-        return rows;
+        String normalizedRole = role == null ? "" : role.trim().toUpperCase();
+        if ("ADMIN".equals(normalizedRole) || "MANAGEMENT".equals(normalizedRole)) return rows;
+        if ("FINANCE".equals(normalizedRole)) {
+            return rows.stream().filter(r -> "FINANCE".equals(r.get("category"))
+                    || "PERFORMANCE".equals(r.get("category"))).toList();
+        }
+        if ("SALES_MANAGER".equals(normalizedRole)) {
+            return rows.stream().filter(r -> "PERFORMANCE".equals(r.get("category"))).toList();
+        }
+        if ("HR".equals(normalizedRole) || "DEPT_MANAGER".equals(normalizedRole)) {
+            return rows.stream().filter(r -> "OA".equals(r.get("category"))).toList();
+        }
+        return List.of();
     }
 
     private Map<String, Object> row(String source, String category, String type, Map<String, Object> r,
@@ -116,6 +137,10 @@ public class ApprovalCenterService {
                  "PENDING_SHAREHOLDER_CEO" -> "审批中";
             case "APPROVED", "DISPATCHED" -> "已通过";
             case "REJECTED" -> "已驳回";
+            case "CANCELLED" -> "已取消";
+            case "PAID" -> "已发放";
+            case "FAILED" -> "发放失败";
+            case "DRAFT" -> "草稿";
             default -> status;
         };
     }
@@ -136,17 +161,20 @@ public class ApprovalCenterService {
         return switch (type) {
             case "LEAVE" -> "请假";
             case "PERMISSION" -> "权限申请";
+            case "PROMOTION" -> "晋升申请";
+            case "SALARY_ADJUST" -> "调薪申请";
+            case "OTHER" -> "其他申请";
             default -> "OA申请";
         };
     }
 
     private String normalizeApprover(Object value) {
         if (value == null) return "";
-        return switch (String.valueOf(value)) {
-            case "finance" -> "财务主管";
-            case "management" -> "管理层";
-            case "dept" -> "部门主管";
-            case "shareholder_ceo" -> "股东会+CEO";
+        return switch (String.valueOf(value).trim().toUpperCase()) {
+            case "FINANCE" -> "财务主管";
+            case "MANAGEMENT" -> "管理层";
+            case "DEPT" -> "部门主管";
+            case "SHAREHOLDER_CEO" -> "股东会+CEO";
             default -> String.valueOf(value);
         };
     }
