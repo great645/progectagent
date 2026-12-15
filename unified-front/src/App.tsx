@@ -160,7 +160,11 @@ export default function App() {
         <Route path="terminal-diagnosis" element={<Navigate to="/terminal-warning" replace />} />
         <Route path="terminal-email" element={<PrivateRoute><RoleRoute roles={TERMINAL_ALL}><TerminalEmailPage /></RoleRoute></PrivateRoute>} />
         <Route path="terminal-review" element={<PrivateRoute><RoleRoute roles={TERMINAL_ALL}><TerminalReviewPage /></RoleRoute></PrivateRoute>} />
-        <Route path="supply-chain" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyChainPage /></RoleRoute></PrivateRoute>} />
+        <Route path="supply-chain" element={<Navigate to="/supply-chain/inventory" replace />} />
+        <Route path="supply-chain/inventory" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyChainPage mode="inventory" /></RoleRoute></PrivateRoute>} />
+        <Route path="supply-chain/procurement" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyChainPage mode="procurement" /></RoleRoute></PrivateRoute>} />
+        <Route path="supply-chain/production" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyChainPage mode="production" /></RoleRoute></PrivateRoute>} />
+        <Route path="supply-chain/planning" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyChainPage mode="planning" /></RoleRoute></PrivateRoute>} />
         <Route path="finance" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><FinancePage /></RoleRoute></PrivateRoute>} />
         <Route path="finance/payroll-adjustments" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><FinancePayrollAdjustmentPage /></RoleRoute></PrivateRoute>} />
         <Route path="finance/payroll-payments" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><PayrollPaymentPage /></RoleRoute></PrivateRoute>} />

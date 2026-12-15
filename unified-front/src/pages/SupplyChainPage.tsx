@@ -15,8 +15,34 @@ function money(v: any) {
   return Number(v).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 }
 
-export default function SupplyChainPage() {
+export type SupplyMode = 'inventory' | 'procurement' | 'production' | 'planning';
+
+const MODE_META: Record<SupplyMode, { title: string; subtitle: string; tabs: string[] }> = {
+  inventory: {
+    title: '库存与效期',
+    subtitle: '库存批次、可用/锁定库存、效期与质量状态、FEFO 出库及库存预警',
+    tabs: ['stock'],
+  },
+  procurement: {
+    title: '采购与验收',
+    subtitle: '原料主数据、采购订单、入库验收、供应商首营资质与供应商绩效',
+    tabs: ['materials', 'suppliers'],
+  },
+  production: {
+    title: '生产与质量',
+    subtitle: '生产工单、报工记录、质量检验与批次正反向追溯',
+    tabs: ['production', 'trace'],
+  },
+  planning: {
+    title: '计划与召回',
+    subtitle: '补货建议、召回任务与受影响批次/客户处置',
+    tabs: ['planning'],
+  },
+};
+
+export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyMode }) {
   const { message } = App.useApp();
+  const meta = MODE_META[mode] || MODE_META.inventory;
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [orderId, setOrderId] = useState(1471);
@@ -61,8 +87,8 @@ export default function SupplyChainPage() {
   return (
     <div>
       <PageHeader
-        title="供应链协同"
-        subtitle="覆盖上游原材料、供应商、入库验收、生产报工、出库、质量追溯与库存预警"
+        title={meta.title}
+        subtitle={meta.subtitle}
         extra={<Tag color="blue">GMP / GSP 约束</Tag>}
       />
 
@@ -78,12 +104,12 @@ export default function SupplyChainPage() {
       </div>
 
       <Card className="!mt-4" styles={{ body: { padding: 14 } }}>
-        <div className="flex flex-wrap items-center gap-2 mb-3">
+        {mode === 'inventory' && <div className="flex flex-wrap items-center gap-2 mb-3">
           <span className="text-sm text-slate-600">FEFO 出库演示：销售订单</span>
           <Input value={orderId} onChange={(e) => setOrderId(Number(e.target.value || 1))} style={{ width: 110 }} />
           <Button type="primary" icon={<ThunderboltOutlined />} loading={allocating} onClick={allocate}>按最早效期分配</Button>
           <span className="text-xs text-slate-400">仅统计合格、未过期、可用库存；一个出库单固定一个仓库。</span>
-        </div>
+        </div>}
 
         <Tabs
           items={[
@@ -305,7 +331,7 @@ export default function SupplyChainPage() {
                 </Row>
               ),
             },
-          ]}
+          ].filter((t) => meta.tabs.includes(t.key))}
         />
       </Card>
     </div>

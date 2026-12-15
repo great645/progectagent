@@ -40,6 +40,10 @@ const ROUTE_TAGS: Record<string, string> = {
   '/master-data': '主数据',
   '/org': '组织管理',
   '/supply-chain': '供应链',
+  '/supply-chain/inventory': '库存与效期',
+  '/supply-chain/procurement': '采购与验收',
+  '/supply-chain/production': '生产与质量',
+  '/supply-chain/planning': '计划与召回',
   '/finance': '财务中心',
   '/finance/payroll-adjustments': '工资调整',
   '/finance/payroll-payments': '工资支付',
@@ -112,7 +116,10 @@ export default function MainLayout() {
     ...(canSupply
       ? [
           { type: 'group' as const, label: '供应链', key: 'group-sc' },
-          { key: '/supply-chain', icon: <ClusterOutlined />, label: '供应链协同' },
+          { key: '/supply-chain/inventory', icon: <ClusterOutlined />, label: '库存与效期' },
+          { key: '/supply-chain/procurement', icon: <ApartmentOutlined />, label: '采购与验收' },
+          { key: '/supply-chain/production', icon: <FundOutlined />, label: '生产与质量' },
+          { key: '/supply-chain/planning', icon: <AuditOutlined />, label: '计划与召回' },
         ]
       : []),
     ...(canFinance || canSalesPerf || canBonus
