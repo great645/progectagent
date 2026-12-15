@@ -321,10 +321,29 @@ public class FinanceService {
             result.put("planNo", null);
             return result;
         }
-        if (!("PENDING_FINANCE".equals(beforeStatus) || "PENDING_MANAGEMENT".equals(beforeStatus)
-                || "PENDING".equals(beforeStatus) || "DRAFT".equals(beforeStatus))) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "工资调整当前状态 " + beforeStatus + " 不允许审批（请使用 /payroll/adjustments/{id}/finance-approve 与 management-approve）");
+        // 兼容 ApprovalService 的 PAYROLL_ADJ 两级 biz_approval 回调：
+        // 1) 调整单已在工资工作流走完财务节点（PENDING_MANAGEMENT）时，管理节点可直接落 APPROVED；
+        // 2) 调整单仍为 PENDING_FINANCE/PENDING 时，仅当对应 biz_approval 已 APPROVED 且至少两步均通过才允许落 APPROVED，
+        //    否则 409，明确禁止 legacy 单步绕过管理节点。
+        boolean managementStage = "PENDING_MANAGEMENT".equals(beforeStatus);
+        if (!managementStage) {
+            if (!("PENDING_FINANCE".equals(beforeStatus) || "PENDING".equals(beforeStatus))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "工资调整当前状态 " + beforeStatus
+                                + " 不允许审批（请使用 /payroll/adjustments/{id}/finance-approve 与 management-approve）");
+            }
+            Long approvedTwoStep = jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*) FROM public.biz_approval b
+                    WHERE b.biz_type = 'PAYROLL_ADJ' AND b.biz_id = ? AND b.status = 'APPROVED'
+                      AND b.total_steps >= 2
+                      AND (SELECT COUNT(*) FROM public.biz_approval_step s
+                           WHERE s.approval_id = b.id AND s.status = 'APPROVED') >= 2
+                    """, Long.class, id);
+            if (approvedTwoStep == null || approvedTwoStep == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "工资调整尚未完成财务+管理层两级审批，禁止 legacy 回调单步通过；"
+                                + "请使用 /payroll/adjustments/{id}/finance-approve 与 management-approve");
+            }
         }
         int updated = jdbcTemplate.update("""
                 UPDATE fin.payroll_adjustment

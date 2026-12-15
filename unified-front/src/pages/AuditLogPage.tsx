@@ -21,6 +21,18 @@ const OP_LABEL: Record<string, string> = {
   RATING_DEPT_APPROVE: '评级-部门主管',
   RATING_FINANCE_APPROVE: '评级-财务主管',
   ANNUAL_BONUS_APPROVE: '年终奖-管理层',
+  OA_SUBMIT: 'OA 提交',
+  OA_APPROVE: 'OA 审批',
+  RAW_TABLE_READ: '原始表读取',
+  ORG_EMPLOYEE_CREATE: '新增员工',
+  ORG_EMPLOYEE_UPDATE: '修改员工',
+  REGISTER: '注册账号',
+  FEFO_ALLOCATE: 'FEFO 出库',
+  ALERT_ACK: '关闭预警',
+  RECALL_CREATE: '创建召回',
+  RECALL_CLOSE: '关闭召回',
+  PRODUCTION_REPORT_CREATE: '生产报工',
+  QUALITY_INSPECTION_CREATE: '质量检验',
 };
 
 function detailText(detail: any, message?: string) {
@@ -89,7 +101,7 @@ export default function AuditLogPage() {
             value={role}
             onChange={setRole}
             style={{ width: 160 }}
-            options={['全部', 'ADMIN', 'FINANCE', 'MANAGEMENT', 'SUPPLY_CHAIN', 'SALES_MANAGER', 'SALES_REP', 'MEMBER']
+            options={['全部', 'ADMIN', 'FINANCE', 'MANAGEMENT', 'SUPPLY_CHAIN', 'HR', 'DEPT_MANAGER', 'SALES_DIRECTOR', 'SALES_MANAGER', 'SALES_REP', 'MEMBER']
               .map((x) => ({ label: x === '全部' ? '全部角色' : x, value: x }))}
           />
         </div>

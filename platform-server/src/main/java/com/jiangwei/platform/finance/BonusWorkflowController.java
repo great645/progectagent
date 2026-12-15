@@ -4,6 +4,7 @@ import com.jiangwei.ragkb.dto.ApiResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -12,6 +13,7 @@ import java.util.Map;
 public class BonusWorkflowController {
 
     private final BonusWorkflowService service;
+    private final DepartmentBonusService departmentBonusService;
 
     @GetMapping("/overview")
     public ApiResponse<Map<String, Object>> overview(
@@ -19,9 +21,25 @@ public class BonusWorkflowController {
             @RequestParam(required = false) Integer year) {
         requireBusiness();
         CurrentActor.Actor actor = CurrentActor.current();
-        Long scopeRepId = "SALES_REP".equalsIgnoreCase(actor.role()) ? actor.userId() : null;
+        String role = actor.role() == null ? "" : actor.role().trim().toUpperCase();
+        Long scopeRepId = null;
+        Long scopeRegionId = null;
+        if ("SALES_REP".equals(role)) {
+            scopeRepId = actor.userId();
+        } else if ("SALES_MANAGER".equals(role)) {
+            scopeRegionId = actor.regionId();
+            if (scopeRegionId == null) {
+                scopeRegionId = service.resolveRegionId(actor.userId());
+            }
+            if (scopeRegionId == null) {
+                // 无法解析本大区时 fail-closed，返回空数据而不是全量
+                scopeRegionId = -1L;
+            }
+        } else if (role.startsWith("SALES_") && !"SALES_DIRECTOR".equals(role)) {
+            scopeRepId = actor.userId();
+        }
         int resolvedYear = service.resolveYear(year);
-        return ApiResponse.ok(service.overview(month, resolvedYear, scopeRepId));
+        return ApiResponse.ok(service.overview(month, resolvedYear, scopeRepId, scopeRegionId));
     }
 
     @PostMapping("/monthly/generate")
@@ -95,6 +113,53 @@ public class BonusWorkflowController {
                                                          @RequestBody(required = false) Map<String, Object> body) {
         requireDeptOrFinance();
         return ApiResponse.ok(service.rejectAnnual(id, reason(body)));
+    }
+
+    // ------------------------------------------------------------------ 部门奖金最小闭环
+
+    @GetMapping("/department")
+    public ApiResponse<List<Map<String, Object>>> departmentBonus(@RequestParam(required = false) String month) {
+        requireBusiness();
+        CurrentActor.Actor actor = CurrentActor.current();
+        String role = actor.role() == null ? "" : actor.role().trim().toUpperCase();
+        if (role.startsWith("SALES_")) {
+            // 销售受限角色不查看非销售部门奖金
+            return ApiResponse.ok(List.of());
+        }
+        return ApiResponse.ok(departmentBonusService.list(month));
+    }
+
+    @PostMapping("/department/generate")
+    public ApiResponse<Map<String, Object>> generateDepartmentBonus(@RequestParam(required = false) String month) {
+        requireFinance();
+        return ApiResponse.ok(departmentBonusService.generate(month));
+    }
+
+    @PostMapping("/department/{id}/submit")
+    public ApiResponse<Map<String, Object>> submitDepartmentBonus(@PathVariable long id) {
+        requireFinance();
+        return ApiResponse.ok(departmentBonusService.submit(id));
+    }
+
+    @PostMapping("/department/{id}/approve")
+    public ApiResponse<Map<String, Object>> approveDepartmentBonus(@PathVariable long id,
+                                                                   @RequestBody(required = false) Map<String, Object> body) {
+        requireFinance();
+        return ApiResponse.ok(departmentBonusService.approve(id, comment(body)));
+    }
+
+    @PostMapping("/department/{id}/reject")
+    public ApiResponse<Map<String, Object>> rejectDepartmentBonus(@PathVariable long id,
+                                                                  @RequestBody(required = false) Map<String, Object> body) {
+        requireFinance();
+        return ApiResponse.ok(departmentBonusService.reject(id, reason(body)));
+    }
+
+    @PostMapping("/department/push-payroll")
+    public ApiResponse<Map<String, Object>> pushDepartmentBonusToPayroll(
+            @RequestParam(required = false) String month) {
+        requireFinance();
+        return ApiResponse.ok(departmentBonusService.pushToPayroll(month));
     }
 
     private String comment(Map<String, Object> body) {

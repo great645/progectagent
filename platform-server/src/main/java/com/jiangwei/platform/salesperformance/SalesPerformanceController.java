@@ -16,7 +16,7 @@ public class SalesPerformanceController {
 
     @GetMapping("/overview")
     public ApiResponse<Map<String, Object>> overview(
-            @RequestParam(defaultValue = "2026-11") String month) {
+            @RequestParam(required = false) String month) {
         String role = String.valueOf(StpUtil.getSession().get("role"));
         if (!role.startsWith("SALES_") && !"MANAGEMENT".equals(role) && !"ADMIN".equals(role)) {
             throw new org.springframework.web.server.ResponseStatusException(

@@ -56,4 +56,18 @@ class FinanceMigrationContractTest {
         assertTrue(sql.contains("'PA-2026-11-001'"));
         assertTrue(sql.contains("'E-SALES-05'"));
     }
+
+    @Test
+    void v45AddsDepartmentBonusApprovalAndPayrollLinkColumns() throws Exception {
+        String sql = read("db/migration/V45__department_bonus_closure.sql");
+        assertTrue(sql.contains("ALTER TABLE perf.department_bonus"));
+        assertTrue(sql.contains("approved_by_user_id"));
+        assertTrue(sql.contains("rejected_by_user_id"));
+        assertTrue(sql.contains("payroll_adjustment_id"));
+        assertTrue(sql.contains("chk_department_bonus_status"));
+        assertTrue(sql.contains("'PENDING_FINANCE'"));
+        assertTrue(sql.contains("'PENDING_PAYROLL'"));
+        assertTrue(sql.contains("'APPROVED'"));
+        assertTrue(sql.contains("idx_department_bonus_status"));
+    }
 }

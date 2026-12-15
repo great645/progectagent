@@ -7,7 +7,11 @@ import cn.dev33.satoken.stp.StpUtil;
  */
 public final class CurrentActor {
 
-    public record Actor(Long userId, String username, String displayName, String role) {
+    public record Actor(Long userId, String username, String displayName, String role, Long regionId) {
+        public Actor(Long userId, String username, String displayName, String role) {
+            this(userId, username, displayName, role, null);
+        }
+
         public String name() {
             if (displayName != null && !displayName.isBlank()) return displayName;
             if (username != null && !username.isBlank()) return username;
@@ -40,12 +44,21 @@ public final class CurrentActor {
                 }
                 String username = str(session.get("username"));
                 if (username == null) username = str(StpUtil.getLoginIdDefaultNull());
-                return new Actor(userId, username, str(session.get("displayName")), str(session.get("role")));
+                Long regionId = null;
+                Object rid = session.get("regionId");
+                if (rid != null && !String.valueOf(rid).isBlank()) {
+                    try {
+                        regionId = Long.valueOf(String.valueOf(rid));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                return new Actor(userId, username, str(session.get("displayName")), str(session.get("role")),
+                        regionId);
             }
         } catch (Exception ignored) {
             // 无请求上下文（如单元测试）时回退为系统身份
         }
-        return new Actor(null, "system", "system", "SYSTEM");
+        return new Actor(null, "system", "system", "SYSTEM", null);
     }
 
     public static String name() {

@@ -620,9 +620,14 @@ public class SupplyChainService {
                 SELECT po.id, po.po_no, po.supplier_id, po.drug_id, po.quantity, po.unit_cost,
                        po.order_date, po.expected_date, po.received_qty, po.status,
                        po.grn_status, po.invoice_match_status,
-                       p.name AS product_name, s.name AS supplier_name
+                       po.purchase_type, po.material_id, po.warehouse_id,
+                       po.approval_status, po.approved_by, po.approved_at,
+                       po.special_approval, po.special_reason, po.qualification_snapshot,
+                       p.name AS product_name, s.name AS supplier_name, m.name AS material_name,
+                       (SELECT COUNT(*) FROM sc.purchase_order_line l WHERE l.po_id = po.id) AS line_count
                 FROM public.sc_purchase_order po
                 LEFT JOIN sales.product p ON p.id = po.drug_id
+                LEFT JOIN sc.material m ON m.id = po.material_id
                 LEFT JOIN public.md_supplier s ON s.id = po.supplier_id
                 ORDER BY po.order_date DESC
                 """);
@@ -644,7 +649,9 @@ public class SupplyChainService {
     public List<Map<String, Object>> replenishment() {
         return jdbcTemplate.queryForList("""
                 SELECT r.id, r.product_id, r.warehouse_id, r.current_qty, r.avg_monthly_sales,
-                       r.suggested_qty, r.basis, r.status, p.name AS product_name, w.name AS warehouse_name
+                       r.suggested_qty, r.basis, r.status, r.in_transit_qty, r.safety_stock_days,
+                       r.lead_time_days, r.moq, r.period_sales, r.last_refreshed_at, r.po_id,
+                       p.name AS product_name, w.name AS warehouse_name
                 FROM sc.replenishment_plan r
                 LEFT JOIN sales.product p ON p.id = r.product_id
                 LEFT JOIN public.md_warehouse w ON w.id = r.warehouse_id
@@ -656,7 +663,9 @@ public class SupplyChainService {
         return jdbcTemplate.queryForList("""
                 SELECT r.id, r.recall_no, r.product_id, r.batch_no, r.reason, r.status,
                        r.affected_customers, r.recall_type, r.trigger_source, r.created_by,
-                       r.closed_at, r.closed_by, r.close_note, r.created_at, r.updated_at,
+                       r.notified_at, r.notified_by, r.recalling_at, r.recalling_by,
+                       r.recovered_qty, r.recovered_at, r.closed_at, r.closed_by,
+                       r.close_note, r.created_at, r.updated_at,
                        p.name AS product_name,
                        (SELECT COUNT(DISTINCT so.customer_name)
                         FROM sc.outbound_delivery_batch b
@@ -802,6 +811,11 @@ public class SupplyChainService {
 
     @Transactional
     public Map<String, Object> closeRecall(long id, String note) {
+        return closeRecall(id, note, null);
+    }
+
+    @Transactional
+    public Map<String, Object> closeRecall(long id, String note, BigDecimal recoveredQty) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT id, recall_no, status, batch_no FROM sc.recall_task WHERE id = ? FOR UPDATE
                 """, id);
@@ -812,13 +826,20 @@ public class SupplyChainService {
         if ("CLOSED".equals(status)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "召回任务已关闭");
         }
+        if (!Set.of("NOTIFIED", "RECALLING").contains(status)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "召回须先通知并启动回收后才能关闭，当前状态: " + status);
+        }
         String actor = currentActor();
         String closeNote = (note == null || note.isBlank()) ? "召回任务关闭" : note.trim();
         int updated = jdbcTemplate.update("""
                 UPDATE sc.recall_task
-                SET status = 'CLOSED', closed_at = now(), closed_by = ?, close_note = ?, updated_at = now()
+                SET status = 'CLOSED', closed_at = now(), closed_by = ?, close_note = ?,
+                    recovered_qty = COALESCE(?, recovered_qty),
+                    recovered_at = CASE WHEN ? IS NOT NULL THEN now() ELSE recovered_at END,
+                    updated_at = now()
                 WHERE id = ? AND COALESCE(status, 'OPEN') <> 'CLOSED'
-                """, actor, closeNote, id);
+                """, actor, closeNote, recoveredQty, recoveredQty, id);
         if (updated != 1) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "召回任务状态已变化，请刷新后重试");
         }
@@ -828,14 +849,91 @@ public class SupplyChainService {
         return recallDetail(id);
     }
 
+    /**
+     * 召回通知：OPEN -> NOTIFIED（记录通知人与时间，写审计）。
+     */
+    @Transactional
+    public Map<String, Object> notifyRecall(long id) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT id, recall_no, status, batch_no FROM sc.recall_task WHERE id = ? FOR UPDATE
+                """, id);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "召回任务不存在: " + id);
+        }
+        String status = String.valueOf(rows.get(0).get("status")).toUpperCase();
+        if (!"OPEN".equals(status)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "仅 OPEN 状态召回可通知，当前: " + status);
+        }
+        String actor = currentActor();
+        int updated = jdbcTemplate.update("""
+                UPDATE sc.recall_task
+                SET status = 'NOTIFIED', notified_by = ?, notified_at = now(), updated_at = now()
+                WHERE id = ? AND status = 'OPEN'
+                """, actor, id);
+        if (updated != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "召回状态已变化，请刷新后重试");
+        }
+        syncAlerts();
+        auditLogService.log("RECALL_NOTIFY", "sc.recall_task", id,
+                "通知召回 " + rows.get(0).get("recall_no") + "，批次 " + rows.get(0).get("batch_no")
+                        + "，受影响客户需通知");
+        return recallDetail(id);
+    }
+
+    /**
+     * 启动召回：NOTIFIED -> RECALLING。
+     */
+    @Transactional
+    public Map<String, Object> startRecall(long id) {
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT id, recall_no, status, batch_no FROM sc.recall_task WHERE id = ? FOR UPDATE
+                """, id);
+        if (rows.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "召回任务不存在: " + id);
+        }
+        String status = String.valueOf(rows.get(0).get("status")).toUpperCase();
+        if (!"NOTIFIED".equals(status)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "仅 NOTIFIED 状态召回可启动回收，当前: " + status);
+        }
+        String actor = currentActor();
+        int updated = jdbcTemplate.update("""
+                UPDATE sc.recall_task
+                SET status = 'RECALLING', recalling_by = ?, recalling_at = now(), updated_at = now()
+                WHERE id = ? AND status = 'NOTIFIED'
+                """, actor, id);
+        if (updated != 1) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "召回状态已变化，请刷新后重试");
+        }
+        syncAlerts();
+        auditLogService.log("RECALL_START", "sc.recall_task", id,
+                "启动召回回收 " + rows.get(0).get("recall_no") + "，批次 " + rows.get(0).get("batch_no"));
+        return recallDetail(id);
+    }
+
     public List<Map<String, Object>> supplierEvals() {
+        return supplierEvals(null);
+    }
+
+    /**
+     * 供应商评价按周期查询；period 为空时取表内最新周期（不再硬编码 2026-11）。
+     */
+    public List<Map<String, Object>> supplierEvals(String period) {
+        String p = period;
+        if (p == null || p.isBlank()) {
+            p = jdbcTemplate.queryForObject("SELECT MAX(period_month) FROM sc.supplier_eval", String.class);
+        }
+        if (p == null || p.isBlank()) {
+            p = java.time.YearMonth.now().toString();
+        }
         return jdbcTemplate.queryForList("""
                 SELECT e.id, e.supplier_id, e.period_month, e.otd_rate, e.otif_rate,
                        e.quality_pass_rate, e.price_variance, e.score, e.grade, s.name AS supplier_name
                 FROM sc.supplier_eval e JOIN public.md_supplier s ON s.id = e.supplier_id
-                WHERE e.period_month = '2026-11'
-                ORDER BY e.score DESC
-                """);
+                WHERE e.period_month = ?
+                ORDER BY e.score DESC, e.supplier_id
+                """, p);
     }
 
     /**

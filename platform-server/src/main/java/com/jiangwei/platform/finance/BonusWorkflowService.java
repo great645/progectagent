@@ -78,10 +78,18 @@ public class BonusWorkflowService {
     // ------------------------------------------------------------------ 页面数据
 
     public Map<String, Object> overview(String month, int year) {
-        return overview(month, year, null);
+        return overview(month, year, null, null);
     }
 
     public Map<String, Object> overview(String month, int year, Long scopeRepId) {
+        return overview(month, year, scopeRepId, null);
+    }
+
+    /**
+     * 奖金数据范围：SALES_REP 本人（repId）、SALES_MANAGER 本大区（regionId）、
+     * SALES_DIRECTOR/FINANCE/MANAGEMENT/ADMIN 全量（两者均为 null）。
+     */
+    public Map<String, Object> overview(String month, int year, Long scopeRepId, Long scopeRegionId) {
         String requestedMonth = month;
         Integer requestedYear = year <= 0 ? null : year;
         String m = resolveMonth(month);
@@ -92,13 +100,20 @@ public class BonusWorkflowService {
         result.put("month", m);
         result.put("year", y);
         result.put("demoFallback", (requestedMonth == null || requestedMonth.isBlank()) && !m.equals(PeriodSupport.currentMonth()));
-        result.put("monthly", monthlyRows(m, scopeRepId));
-        result.put("annual", annualRows(y, scopeRepId));
-        result.put("ratings", ratings(scopeRepId));
-        result.put("annualRows", annualBonusRows(y, scopeRepId));
-        result.put("departmentBonus", departmentBonus(m));
+        Map<String, Object> scope = new LinkedHashMap<>();
+        scope.put("repId", scopeRepId);
+        scope.put("regionId", scopeRegionId);
+        scope.put("mode", scopeRepId != null ? "SELF" : (scopeRegionId != null ? "REGION" : "ALL"));
+        result.put("scope", scope);
+        result.put("monthly", monthlyRows(m, scopeRepId, scopeRegionId));
+        result.put("annual", annualRows(y, scopeRepId, scopeRegionId));
+        result.put("ratings", ratings(scopeRepId, scopeRegionId));
+        result.put("annualRows", annualBonusRows(y, scopeRepId, scopeRegionId));
+        // 部门奖金为非销售部门数据，销售受限范围不返回
+        result.put("departmentBonus",
+                scopeRepId == null && scopeRegionId == null ? departmentBonus(m) : List.of());
         result.put("departmentFormula", "部门奖金 = 岗位绩效基数 × 部门 KPI 系数 × KPI 得分/100；适用于财务、供应链、研发、管理层等非销售部门");
-        result.put("clawbackLedger", clawbackLedger(scopeRepId));
+        result.put("clawbackLedger", clawbackLedger(scopeRepId, scopeRegionId));
         Map<String, Object> ruleMap = new LinkedHashMap<>();
         ruleMap.put("id", rule.id());
         ruleMap.put("name", rule.name());
@@ -126,10 +141,14 @@ public class BonusWorkflowService {
     }
 
     public List<Map<String, Object>> monthlyRows(String month) {
-        return monthlyRows(month, null);
+        return monthlyRows(month, null, null);
     }
 
     public List<Map<String, Object>> monthlyRows(String month, Long scopeRepId) {
+        return monthlyRows(month, scopeRepId, null);
+    }
+
+    public List<Map<String, Object>> monthlyRows(String month, Long scopeRepId, Long scopeRegionId) {
         String m = resolveMonth(month);
         BonusCalculator.Rule rule = calculator.loadActiveRule();
         BonusCalculator.Scheme scheme = calculator.loadActiveScheme();
@@ -147,11 +166,11 @@ public class BonusWorkflowService {
                 LEFT JOIN public.sys_user u ON u.id = i.rep_id
                 LEFT JOIN sales.sales_region r ON r.id = i.region_id
                 WHERE to_char(i.issue_date, 'YYYY-MM') = ? AND i.rep_id IS NOT NULL
-                """ + (scopeRepId != null ? " AND i.rep_id = ? " : "") + """
+                """ + repScopeSql("i.rep_id", scopeRepId, scopeRegionId) + """
                 GROUP BY i.rep_id, u.display_name, r.name
                 ORDER BY sales_amount DESC
                 """;
-        if (scopeRepId != null) args.add(scopeRepId);
+        addScopeArgs(args, scopeRepId, scopeRegionId);
         List<Map<String, Object>> facts = jdbcTemplate.queryForList(factSql, args.toArray());
 
         List<Object> pArgs = new ArrayList<>();
@@ -162,8 +181,8 @@ public class BonusWorkflowService {
                 LEFT JOIN public.sys_user u ON u.id = b.rep_id
                 LEFT JOIN sales.sales_region r ON r.id = u.region_id
                 WHERE to_char(b.period_month, 'YYYY-MM') = ?
-                """ + (scopeRepId != null ? " AND b.rep_id = ? " : "") + " ORDER BY b.id";
-        if (scopeRepId != null) pArgs.add(scopeRepId);
+                """ + repScopeSql("b.rep_id", scopeRepId, scopeRegionId) + " ORDER BY b.id";
+        addScopeArgs(pArgs, scopeRepId, scopeRegionId);
         List<Map<String, Object>> persistedRows = jdbcTemplate.queryForList(persistedSql, pArgs.toArray());
         Map<Long, Map<String, Object>> persisted = new LinkedHashMap<>();
         for (Map<String, Object> p : persistedRows) {
@@ -270,10 +289,14 @@ public class BonusWorkflowService {
     }
 
     public List<Map<String, Object>> annualRows(int year) {
-        return annualRows(year, null);
+        return annualRows(year, null, null);
     }
 
     public List<Map<String, Object>> annualRows(int year, Long scopeRepId) {
+        return annualRows(year, scopeRepId, null);
+    }
+
+    public List<Map<String, Object>> annualRows(int year, Long scopeRepId, Long scopeRegionId) {
         int y = resolveYear(year);
         BonusCalculator.Rule rule = calculator.loadActiveRule();
         BonusCalculator.Scheme scheme = calculator.loadActiveScheme();
@@ -288,11 +311,11 @@ public class BonusWorkflowService {
                 FROM public.fin_invoice i
                 LEFT JOIN public.sys_user u ON u.id = i.rep_id
                 WHERE to_char(i.issue_date, 'YYYY') = ? AND i.rep_id IS NOT NULL
-                """ + (scopeRepId != null ? " AND i.rep_id = ? " : "") + """
+                """ + repScopeSql("i.rep_id", scopeRepId, scopeRegionId) + """
                 GROUP BY i.rep_id, u.display_name
                 ORDER BY sales_amount DESC
                 """;
-        if (scopeRepId != null) args.add(scopeRepId);
+        addScopeArgs(args, scopeRepId, scopeRegionId);
         List<Map<String, Object>> facts = jdbcTemplate.queryForList(factSql, args.toArray());
 
         List<Object> pArgs = new ArrayList<>();
@@ -301,8 +324,8 @@ public class BonusWorkflowService {
                 SELECT a.*, u.display_name AS rep_name
                 FROM perf.annual_bonus a LEFT JOIN public.sys_user u ON u.id = a.rep_id
                 WHERE a.year = ?
-                """ + (scopeRepId != null ? " AND a.rep_id = ? " : "") + " ORDER BY a.id DESC";
-        if (scopeRepId != null) pArgs.add(scopeRepId);
+                """ + repScopeSql("a.rep_id", scopeRepId, scopeRegionId) + " ORDER BY a.id DESC";
+        addScopeArgs(pArgs, scopeRepId, scopeRegionId);
         List<Map<String, Object>> persistedRows = jdbcTemplate.queryForList(persistedSql, pArgs.toArray());
         Map<Long, Map<String, Object>> persisted = new LinkedHashMap<>();
         for (Map<String, Object> p : persistedRows) {
@@ -384,41 +407,42 @@ public class BonusWorkflowService {
     }
 
     public List<Map<String, Object>> annualBonusRows(int year) {
-        return annualBonusRows(year, null);
+        return annualBonusRows(year, null, null);
     }
 
     public List<Map<String, Object>> annualBonusRows(int year, Long scopeRepId) {
-        if (scopeRepId != null) {
-            return jdbcTemplate.queryForList("""
-                    SELECT a.*, u.display_name AS rep_name
-                    FROM perf.annual_bonus a LEFT JOIN public.sys_user u ON u.id = a.rep_id
-                    WHERE a.year = ? AND a.rep_id = ? ORDER BY a.id DESC
-                    """, year, scopeRepId);
-        }
-        return jdbcTemplate.queryForList("""
+        return annualBonusRows(year, scopeRepId, null);
+    }
+
+    public List<Map<String, Object>> annualBonusRows(int year, Long scopeRepId, Long scopeRegionId) {
+        List<Object> args = new ArrayList<>();
+        args.add(year);
+        String sql = """
                 SELECT a.*, u.display_name AS rep_name
                 FROM perf.annual_bonus a LEFT JOIN public.sys_user u ON u.id = a.rep_id
-                WHERE a.year = ? ORDER BY a.id DESC
-                """, year);
+                WHERE a.year = ?
+                """ + repScopeSql("a.rep_id", scopeRepId, scopeRegionId) + " ORDER BY a.id DESC";
+        addScopeArgs(args, scopeRepId, scopeRegionId);
+        return jdbcTemplate.queryForList(sql, args.toArray());
     }
 
     public List<Map<String, Object>> ratings() {
-        return ratings(null);
+        return ratings(null, null);
     }
 
     public List<Map<String, Object>> ratings(Long scopeRepId) {
-        if (scopeRepId != null) {
-            return jdbcTemplate.queryForList("""
-                    SELECT r.*, u.display_name AS rep_name
-                    FROM perf.rating_adjustment r LEFT JOIN public.sys_user u ON u.id = r.rep_id
-                    WHERE r.rep_id = ? ORDER BY r.id DESC
-                    """, scopeRepId);
-        }
-        return jdbcTemplate.queryForList("""
+        return ratings(scopeRepId, null);
+    }
+
+    public List<Map<String, Object>> ratings(Long scopeRepId, Long scopeRegionId) {
+        List<Object> args = new ArrayList<>();
+        String sql = """
                 SELECT r.*, u.display_name AS rep_name
                 FROM perf.rating_adjustment r LEFT JOIN public.sys_user u ON u.id = r.rep_id
-                ORDER BY r.id DESC
-                """);
+                WHERE 1 = 1
+                """ + repScopeSql("r.rep_id", scopeRepId, scopeRegionId) + " ORDER BY r.id DESC";
+        addScopeArgs(args, scopeRepId, scopeRegionId);
+        return jdbcTemplate.queryForList(sql, args.toArray());
     }
 
     public List<Map<String, Object>> departmentBonus(String month) {
@@ -431,12 +455,49 @@ public class BonusWorkflowService {
     }
 
     public List<Map<String, Object>> clawbackLedger(Long scopeRepId) {
-        if (scopeRepId != null) {
-            return jdbcTemplate.queryForList("""
-                    SELECT * FROM perf.bonus_clawback_ledger WHERE rep_id = ? ORDER BY id DESC
-                    """, scopeRepId);
+        return clawbackLedger(scopeRepId, null);
+    }
+
+    public List<Map<String, Object>> clawbackLedger(Long scopeRepId, Long scopeRegionId) {
+        List<Object> args = new ArrayList<>();
+        String sql = """
+                SELECT * FROM perf.bonus_clawback_ledger WHERE 1 = 1
+                """ + repScopeSql("rep_id", scopeRepId, scopeRegionId) + " ORDER BY id DESC";
+        addScopeArgs(args, scopeRepId, scopeRegionId);
+        return jdbcTemplate.queryForList(sql, args.toArray());
+    }
+
+    /** SALES_MANAGER 会话未带 regionId 时按账号/员工档案解析本大区，失败则由调用方 fail-closed。 */
+    public Long resolveRegionId(Long userId) {
+        if (userId == null) return null;
+        List<Long> ids = jdbcTemplate.queryForList("""
+                SELECT region_id FROM public.sys_user WHERE id = ? AND region_id IS NOT NULL
+                """, Long.class, userId);
+        if (ids.isEmpty()) {
+            ids = jdbcTemplate.queryForList("""
+                    SELECT region_id FROM org.employee WHERE user_id = ? AND region_id IS NOT NULL
+                    ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, id LIMIT 1
+                    """, Long.class, userId);
         }
-        return jdbcTemplate.queryForList("SELECT * FROM perf.bonus_clawback_ledger ORDER BY id DESC");
+        return ids.isEmpty() ? null : ids.get(0);
+    }
+
+    private String repScopeSql(String column, Long scopeRepId, Long scopeRegionId) {
+        if (scopeRepId != null) {
+            return " AND " + column + " = ? ";
+        }
+        if (scopeRegionId != null) {
+            return " AND " + column + " IN (SELECT su.id FROM public.sys_user su WHERE su.region_id = ?) ";
+        }
+        return "";
+    }
+
+    private void addScopeArgs(List<Object> args, Long scopeRepId, Long scopeRegionId) {
+        if (scopeRepId != null) {
+            args.add(scopeRepId);
+        } else if (scopeRegionId != null) {
+            args.add(scopeRegionId);
+        }
     }
 
     // ------------------------------------------------------------------ 评级调整
