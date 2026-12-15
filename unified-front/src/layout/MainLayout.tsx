@@ -24,6 +24,7 @@ import {
   CalculatorOutlined,
   LineChartOutlined,
   AccountBookOutlined,
+  ShopOutlined,
 } from '@ant-design/icons';
 import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api';
@@ -50,7 +51,13 @@ const ROUTE_TAGS: Record<string, string> = {
   '/finance/bonus': '绩效奖金',
   '/finance/budget': '费用与预算',
   '/finance/income-statement': '收支总表',
+  '/finance/ap-reconciliation': '应付与对账',
+  '/finance/ap': '应付与对账',
+  '/finance/reconciliation': '应付与对账',
   '/sales-performance': '销售绩效',
+  '/sales/tob': '客户与订单',
+  '/sales/customers': '客户与订单',
+  '/sales/orders': '客户与订单',
   '/acceptance': '操作日志',
   '/approvals': '审批中心',
   '/audit': '操作日志',
@@ -84,6 +91,7 @@ export default function MainLayout() {
   const canFinance = isFinance || isAdmin || isExec;
   const canBonus = canFinance || role === 'SALES_MANAGER';
   const canSalesPerf = isSalesUser || isAdmin || isExec;
+  const canTob = isAdmin || isExec || isFinance || isSalesUser;
   const canApprovals = isAdmin || isExec || isFinance || isHr || isDeptManager || role === 'SALES_MANAGER';
   const selectedKey = location.pathname;
 
@@ -111,6 +119,9 @@ export default function MainLayout() {
     { type: 'group' as const, label: '数据资产', key: 'group-md' },
     { key: '/master-data', icon: <ApartmentOutlined />, label: '主数据管理中心' },
     { key: '/org', icon: <TeamOutlined />, label: '组织与员工' },
+    ...(canTob
+      ? [{ key: '/sales/tob', icon: <ShopOutlined />, label: '客户与订单' }]
+      : []),
     { type: 'group' as const, label: '协同办公', key: 'group-oa' },
     { key: '/oa', icon: <AuditOutlined />, label: 'OA 申请' },
     ...(canSupply
@@ -129,6 +140,7 @@ export default function MainLayout() {
           ...(canFinance
             ? [
                 { key: '/finance', icon: <DollarOutlined />, label: '财务总览' },
+                { key: '/finance/ap-reconciliation', icon: <AccountBookOutlined />, label: '应付与对账' },
                 { key: '/finance/payroll-adjustments', icon: <WalletOutlined />, label: '工资调整' },
                 { key: '/finance/payroll-payments', icon: <AccountBookOutlined />, label: '工资支付' },
                 { key: '/finance/bonus', icon: <CalculatorOutlined />, label: '绩效奖金' },

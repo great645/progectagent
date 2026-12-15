@@ -66,7 +66,7 @@ public class SalesInsightTool {
             var c = insightService.compareMetrics(start, end, scopedRegion, productName, scopedRepId);
             var m = c.current();
             var p = c.previous();
-            return String.format("""
+            return withHint(String.format("""
                     【六项指标】%s ~ %s%s%s
                     - 销售额：%s（上期 %s，变化 %s%%）
                     - 订单量：%d 单（上期 %d 单，变化 %s%%）
@@ -83,7 +83,7 @@ public class SalesInsightTool {
                     m.completedOrders(), p.completedOrders(), pct(c.orderGrowth()),
                     money(m.avgOrderValue()), pct(m.grossMargin()), pct(m.refundRate()),
                     m.targetAchievement() == null ? "N/A（目标按大区维护）"
-                            : pct(m.targetAchievement()) + "%（目标 " + money(m.targetAmount()) + "）");
+                            : pct(m.targetAchievement()) + "%（目标 " + money(m.targetAmount()) + "）"));
         } catch (Exception e) {
             log.warn("queryMetrics 失败", e);
             return "查询指标失败，请稍后重试。";
@@ -134,7 +134,7 @@ public class SalesInsightTool {
                         i++, r.name(), money(r.salesAmount()), r.orders(),
                         pct(r.grossMargin()), pct(r.refundRate())));
             }
-            return sb.toString();
+            return withHint(sb.toString());
         } catch (Exception e) {
             log.warn("rankSales 失败", e);
             return "排名查询失败，请稍后重试。";
@@ -166,12 +166,12 @@ public class SalesInsightTool {
             List<SalesInsightService.TrendPoint> points = insightService.trend(
                     start, end, scopedRegion, productName, null);
             if (points.isEmpty()) return "当前条件下没有趋势数据";
-            return "【月度趋势】" + startDate + " ~ " + endDate + "\n" +
+            return withHint("【月度趋势】" + startDate + " ~ " + endDate + "\n" +
                     points.stream().map(p -> String.format(
                             "%s：销售额 %s，订单 %d，客单价 %s，毛利率 %s%%，退货率 %s%%",
                             p.month(), money(p.salesAmount()), p.orders(),
                             money(p.avgOrderValue()), pct(p.grossMargin()), pct(p.refundRate())))
-                            .collect(Collectors.joining("\n"));
+                            .collect(Collectors.joining("\n")));
         } catch (Exception e) {
             log.warn("analyzeTrend 失败", e);
             return "趋势查询失败，请稍后重试。";
@@ -218,7 +218,7 @@ public class SalesInsightTool {
             } else {
                 sb.append("【事件知识库匹配】未匹配到已知事件，按真实经营异常继续下钻。\n");
             }
-            return sb.toString();
+            return withHint(sb.toString());
         } catch (Exception e) {
             log.warn("diagnoseAnomaly 失败", e);
             return "异常诊断失败，请稍后重试。";
@@ -319,5 +319,17 @@ public class SalesInsightTool {
     private static String money(java.math.BigDecimal value) {
         return "¥" + (value == null ? "0.00"
                 : value.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString());
+    }
+
+    private String withHint(String result) {
+        try {
+            String hint = insightService.dataSourceHint();
+            if (hint != null && !hint.isBlank()) {
+                return result + "\n" + hint;
+            }
+        } catch (Exception ignored) {
+            // 兼容旧 mock/非新事实层实现
+        }
+        return result;
     }
 }

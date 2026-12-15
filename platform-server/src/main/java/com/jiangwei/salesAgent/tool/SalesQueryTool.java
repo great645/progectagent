@@ -47,9 +47,9 @@ public class SalesQueryTool {
             List<SalesOrder> orders = queryService.queryOrders(repId, regionId, start, end);
 
             if (orders.isEmpty()) {
-                return String.format("在 %s 至 %s 期间，%s暂无订单数据",
+                return appendPermissionHint(String.format("在 %s 至 %s 期间，%s暂无订单数据",
                         startDate, endDate,
-                        regionName != null ? regionName + " " : "");
+                        regionName != null ? regionName + " " : ""));
             }
 
             int actualLimit = Math.min(limit <= 0 ? 20 : limit, 50);
@@ -110,6 +110,10 @@ public class SalesQueryTool {
     }
 
     private String appendPermissionHint(String result) {
+        String ds = queryService.dataSourceHint();
+        if (ds != null && !ds.isBlank()) {
+            result = result + "\n" + ds;
+        }
         String hint = UserContext.getPermissionScopeHint();
         if (hint != null) {
             return result + "\n\n" + hint;

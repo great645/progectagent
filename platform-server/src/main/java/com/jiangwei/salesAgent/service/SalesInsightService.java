@@ -33,6 +33,11 @@ public class SalesInsightService {
     private final SalesTargetRepository targetRepository;
     private final SalesEventRepository eventRepository;
 
+    /** 将查询层最近一次新/旧事实源标记透传给销售问答工具。 */
+    public String dataSourceHint() {
+        return queryService.dataSourceHint();
+    }
+
     // ==================== Records ====================
 
     public record Metrics(
@@ -295,6 +300,10 @@ public class SalesInsightService {
             if (regionId == null) return null;
         } else if (regionName != null && !regionName.isBlank()) {
             regionId = queryService.getRegionIdByName(regionName.trim());
+        }
+        BigDecimal planTarget = queryService.queryTargetAmount(start, end, regionId);
+        if (planTarget != null) {
+            return planTarget;
         }
         List<SalesTarget> targets = targetRepository.findByTargetMonthBetween(
                 start.withDayOfMonth(1), end.withDayOfMonth(1));

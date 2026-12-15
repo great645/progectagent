@@ -175,4 +175,24 @@ class MasterDataServiceTest {
         assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
         verifyNoInteractions(jdbc);
     }
+
+    @Test
+    @DisplayName("终端映射：party_id 未命中时按 md_terminal_alias 别名命中，并带出冻结/信用字段")
+    void resolveTerminalFallsBackToAliasAndExposesCreditFields() {
+        when(jdbc.queryForList(contains("WHERE c.party_id = ?"), eq("终端别名A"))).thenReturn(List.of());
+        when(jdbc.queryForList(contains("FROM public.md_terminal_alias a JOIN public.md_customer c"),
+                eq("终端别名A")))
+                .thenReturn(List.of(Map.of("id", 44L, "name", "云川医药", "match_source", "ALIAS",
+                        "credit_limit", 5000, "credit_hold", true, "status", "ACTIVE")));
+        when(jdbc.queryForList(contains("FROM public.md_product_alias a JOIN sales.product p")))
+                .thenReturn(List.of());
+
+        Map<String, Object> result = service().resolveTerminal(ADMIN, "终端别名A");
+
+        assertEquals(44L, result.get("id"));
+        assertEquals("ALIAS", result.get("match_source"));
+        assertEquals(Boolean.TRUE, result.get("credit_hold"));
+        verify(jdbc).queryForList(contains("WHERE c.party_id = ?"), eq("终端别名A"));
+        verify(jdbc).queryForList(contains("FROM public.md_terminal_alias a JOIN public.md_customer c"), eq("终端别名A"));
+    }
 }

@@ -12,9 +12,10 @@ import com.jiangwei.salesAgent.repository.SalesOrderRepository;
 import com.jiangwei.salesAgent.repository.SalesRegionRepository;
 import com.jiangwei.salesAgent.repository.SalesRepRepository;
 import com.jiangwei.salesAgent.security.UserContext;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -28,16 +29,61 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class SalesQueryService {
 
     private static final Set<String> VALID_ROLES = Set.of("SALES_REP", "SALES_MANAGER", "SALES_DIRECTOR");
 
+    /** 新事实层：财务发票 + ToB 订单。 */
+    public static final String DS_NEW = "FIN_INVOICE+TOB_ORDER";
+    /** 旧 3C 订单兼容口径（仅在指定周期/范围无新事实数据时降级使用）。 */
+    public static final String DS_LEGACY = "LEGACY_3C_ORDER";
+    private static final ThreadLocal<String> LAST_DATA_SOURCE = new ThreadLocal<>();
+
     private final SalesOrderRepository orderRepository;
     private final SalesRepRepository repRepository;
     private final ProductRepository productRepository;
     private final SalesRegionRepository regionRepository;
+    private final JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    public SalesQueryService(SalesOrderRepository orderRepository,
+                             SalesRepRepository repRepository,
+                             ProductRepository productRepository,
+                             SalesRegionRepository regionRepository,
+                             JdbcTemplate jdbcTemplate) {
+        this.orderRepository = orderRepository;
+        this.repRepository = repRepository;
+        this.productRepository = productRepository;
+        this.regionRepository = regionRepository;
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    /** 兼容既有单元测试/旧调用：不提供 JdbcTemplate 时只走旧口径。 */
+    public SalesQueryService(SalesOrderRepository orderRepository,
+                             SalesRepRepository repRepository,
+                             ProductRepository productRepository,
+                             SalesRegionRepository regionRepository) {
+        this(orderRepository, repRepository, productRepository, regionRepository, null);
+    }
+
+    public String lastDataSource() {
+        String v = LAST_DATA_SOURCE.get();
+        return v == null ? DS_LEGACY : v;
+    }
+
+    public boolean lastLegacy() {
+        return DS_LEGACY.equals(lastDataSource());
+    }
+
+    /** 供销售问答工具在结果尾部明确标注口径与兼容降级。 */
+    public String dataSourceHint() {
+        if (lastLegacy()) {
+            return "\n口径：dataSource=" + DS_LEGACY
+                    + "（该周期/范围无新财务发票+ToB 事实，已降级旧 sales_order 口径，仅供参考）";
+        }
+        return "\n口径：dataSource=" + DS_NEW + "（财务发票 fin_invoice + ToB 销售订单；已排除旧 3C 订单）";
+    }
 
     // ============================================================
     // 权限过滤辅助方法
@@ -140,6 +186,11 @@ public class SalesQueryService {
 
     private List<SalesOrder> executeQueryOrders(Long repId, Long regionId,
                                           LocalDate start, LocalDate end) {
+        if (newFactsAvailable(start, end, repId, regionId)) {
+            LAST_DATA_SOURCE.set(DS_NEW);
+            return queryNewOrders(start, end, repId, regionId);
+        }
+        LAST_DATA_SOURCE.set(DS_LEGACY);
         if (repId != null) {
             return orderRepository.findByRepIdAndOrderDateBetween(repId, start, end);
         }
@@ -161,6 +212,11 @@ public class SalesQueryService {
         Long restrictedRepId = getRestrictedRepId();
         if (restrictedRepId != null) {
             if (restrictedRepId < 0) return BigDecimal.ZERO; // 拒绝
+            if (newFactsAvailable(start, end, restrictedRepId, null)) {
+                LAST_DATA_SOURCE.set(DS_NEW);
+                return newTotalAmount(start, end, restrictedRepId, null);
+            }
+            LAST_DATA_SOURCE.set(DS_LEGACY);
             return orderRepository.sumAmountByRep(restrictedRepId, start, end);
         }
 
@@ -170,6 +226,11 @@ public class SalesQueryService {
             regionId = restrictedRegionId;
         }
 
+        if (newFactsAvailable(start, end, null, regionId)) {
+            LAST_DATA_SOURCE.set(DS_NEW);
+            return newTotalAmount(start, end, null, regionId);
+        }
+        LAST_DATA_SOURCE.set(DS_LEGACY);
         if (regionId != null) {
             return orderRepository.sumAmountByRegion(regionId, start, end);
         }
@@ -199,14 +260,32 @@ public class SalesQueryService {
         List<Object[]> raw;
         if (restrictedRepId != null) {
             if (restrictedRepId < 0) return Collections.emptyList(); // 拒绝
-            raw = orderRepository.findRepRankingByRep(restrictedRepId, start, end);
+            if (newFactsAvailable(start, end, restrictedRepId, null)) {
+                LAST_DATA_SOURCE.set(DS_NEW);
+                raw = newRepRanking(start, end, restrictedRepId, null);
+            } else {
+                LAST_DATA_SOURCE.set(DS_LEGACY);
+                raw = orderRepository.findRepRankingByRep(restrictedRepId, start, end);
+            }
         } else {
             Long restrictedRegionId = getRestrictedRegionId();
             if (restrictedRegionId != null) {
                 if (restrictedRegionId < 0) return Collections.emptyList(); // 拒绝
-                raw = orderRepository.findRepRankingByRegion(restrictedRegionId, start, end);
+                if (newFactsAvailable(start, end, null, restrictedRegionId)) {
+                    LAST_DATA_SOURCE.set(DS_NEW);
+                    raw = newRepRanking(start, end, null, restrictedRegionId);
+                } else {
+                    LAST_DATA_SOURCE.set(DS_LEGACY);
+                    raw = orderRepository.findRepRankingByRegion(restrictedRegionId, start, end);
+                }
             } else {
-                raw = orderRepository.findRepRanking(start, end);
+                if (newFactsAvailable(start, end, null, null)) {
+                    LAST_DATA_SOURCE.set(DS_NEW);
+                    raw = newRepRanking(start, end, null, null);
+                } else {
+                    LAST_DATA_SOURCE.set(DS_LEGACY);
+                    raw = orderRepository.findRepRanking(start, end);
+                }
             }
         }
 
@@ -246,9 +325,21 @@ public class SalesQueryService {
         List<Object[]> raw;
         if (restrictedRegionId != null) {
             if (restrictedRegionId < 0) return Collections.emptyList(); // 拒绝
-            raw = orderRepository.findRegionRankingByRegion(restrictedRegionId, start, end);
+            if (newFactsAvailable(start, end, null, restrictedRegionId)) {
+                LAST_DATA_SOURCE.set(DS_NEW);
+                raw = newRegionRanking(start, end, restrictedRegionId);
+            } else {
+                LAST_DATA_SOURCE.set(DS_LEGACY);
+                raw = orderRepository.findRegionRankingByRegion(restrictedRegionId, start, end);
+            }
         } else {
-            raw = orderRepository.findRegionRanking(start, end);
+            if (newFactsAvailable(start, end, null, null)) {
+                LAST_DATA_SOURCE.set(DS_NEW);
+                raw = newRegionRanking(start, end, null);
+            } else {
+                LAST_DATA_SOURCE.set(DS_LEGACY);
+                raw = orderRepository.findRegionRanking(start, end);
+            }
         }
 
         Map<Long, String> regionNameMap = regionRepository.findAll().stream()
@@ -275,14 +366,32 @@ public class SalesQueryService {
         List<Object[]> raw;
         if (restrictedRepId != null) {
             if (restrictedRepId < 0) return Collections.emptyList(); // 无上下文/未知角色：拒绝
-            raw = orderRepository.findProductRankingByRep(restrictedRepId, start, end);
+            if (newFactsAvailable(start, end, restrictedRepId, null)) {
+                LAST_DATA_SOURCE.set(DS_NEW);
+                raw = newProductRanking(start, end, restrictedRepId, null);
+            } else {
+                LAST_DATA_SOURCE.set(DS_LEGACY);
+                raw = orderRepository.findProductRankingByRep(restrictedRepId, start, end);
+            }
         } else {
             Long restrictedRegionId = getRestrictedRegionId();
             if (restrictedRegionId != null) {
                 if (restrictedRegionId < 0) return Collections.emptyList(); // 拒绝
-                raw = orderRepository.findProductRankingByRegion(restrictedRegionId, start, end);
+                if (newFactsAvailable(start, end, null, restrictedRegionId)) {
+                    LAST_DATA_SOURCE.set(DS_NEW);
+                    raw = newProductRanking(start, end, null, restrictedRegionId);
+                } else {
+                    LAST_DATA_SOURCE.set(DS_LEGACY);
+                    raw = orderRepository.findProductRankingByRegion(restrictedRegionId, start, end);
+                }
             } else {
-                raw = orderRepository.findProductRanking(start, end);
+                if (newFactsAvailable(start, end, null, null)) {
+                    LAST_DATA_SOURCE.set(DS_NEW);
+                    raw = newProductRanking(start, end, null, null);
+                } else {
+                    LAST_DATA_SOURCE.set(DS_LEGACY);
+                    raw = orderRepository.findProductRanking(start, end);
+                }
             }
         }
 
@@ -325,7 +434,13 @@ public class SalesQueryService {
         List<Object[]> raw;
         if (restrictedRepId != null) {
             if (restrictedRepId < 0) return Collections.emptyList(); // 无上下文/未知角色：拒绝
-            raw = orderRepository.findMonthlyTrendByRep(restrictedRepId, start, end);
+            if (newFactsAvailable(start, end, restrictedRepId, null)) {
+                LAST_DATA_SOURCE.set(DS_NEW);
+                raw = newMonthlyTrend(start, end, restrictedRepId, null);
+            } else {
+                LAST_DATA_SOURCE.set(DS_LEGACY);
+                raw = orderRepository.findMonthlyTrendByRep(restrictedRepId, start, end);
+            }
         } else {
             Long restrictedRegionId = getRestrictedRegionId();
             Long effectiveRegionId;
@@ -335,7 +450,13 @@ public class SalesQueryService {
             } else {
                 effectiveRegionId = regionId; // SALES_DIRECTOR 按入参
             }
-            raw = orderRepository.findMonthlyTrend(effectiveRegionId, start, end);
+            if (newFactsAvailable(start, end, null, effectiveRegionId)) {
+                LAST_DATA_SOURCE.set(DS_NEW);
+                raw = newMonthlyTrend(start, end, null, effectiveRegionId);
+            } else {
+                LAST_DATA_SOURCE.set(DS_LEGACY);
+                raw = orderRepository.findMonthlyTrend(effectiveRegionId, start, end);
+            }
         }
 
         return raw.stream().map(row -> new MonthlyTrendDTO(
@@ -367,13 +488,22 @@ public class SalesQueryService {
         Long restrictedRepId = getRestrictedRepId();
         if (restrictedRepId != null) {
             if (restrictedRepId < 0) return null; // 拒绝
+            LocalDate d = newLastOrderDate(productId, restrictedRepId, null);
+            if (d != null) return d;
+            LAST_DATA_SOURCE.set(DS_LEGACY);
             return orderRepository.findLastOrderDateByProductAndRep(productId, restrictedRepId);
         }
         Long restrictedRegionId = getRestrictedRegionId();
         if (restrictedRegionId != null) {
             if (restrictedRegionId < 0) return null; // 拒绝
+            LocalDate d = newLastOrderDate(productId, null, restrictedRegionId);
+            if (d != null) return d;
+            LAST_DATA_SOURCE.set(DS_LEGACY);
             return orderRepository.findLastOrderDateByProductAndRegion(productId, restrictedRegionId);
         }
+        LocalDate d = newLastOrderDate(productId, null, null);
+        if (d != null) return d;
+        LAST_DATA_SOURCE.set(DS_LEGACY);
         return orderRepository.findLastOrderDateByProduct(productId);
     }
 
@@ -385,6 +515,11 @@ public class SalesQueryService {
         Long restrictedRepId = getRestrictedRepId();
         if (restrictedRepId != null) {
             if (restrictedRepId < 0) return 0L; // 拒绝
+            if (newFactsAvailable(start, end, restrictedRepId, null)) {
+                LAST_DATA_SOURCE.set(DS_NEW);
+                return newOrderCount(start, end, restrictedRepId, null);
+            }
+            LAST_DATA_SOURCE.set(DS_LEGACY);
             return orderRepository.countCompletedByRep(restrictedRepId, start, end);
         }
 
@@ -393,6 +528,11 @@ public class SalesQueryService {
             if (restrictedRegionId < 0) return 0L; // 拒绝
             regionId = restrictedRegionId; // 强制限定本大区
         }
+        if (newFactsAvailable(start, end, null, regionId)) {
+            LAST_DATA_SOURCE.set(DS_NEW);
+            return newOrderCount(start, end, null, regionId);
+        }
+        LAST_DATA_SOURCE.set(DS_LEGACY);
         if (regionId == null) {
             return orderRepository.countCompleted(start, end);
         }
@@ -409,16 +549,403 @@ public class SalesQueryService {
         Long restrictedRepId = getRestrictedRepId();
         if (restrictedRepId != null) {
             if (restrictedRepId < 0) return Collections.emptyList(); // 拒绝
+            if (tobOrdersAvailable(start, end, restrictedRepId, null)) {
+                LAST_DATA_SOURCE.set(DS_NEW);
+                return newRefundRates(start, end, restrictedRepId, null);
+            }
+            LAST_DATA_SOURCE.set(DS_LEGACY);
             return orderRepository.findRefundRateByRepSelf(restrictedRepId, start, end);
         }
 
         Long restrictedRegionId = getRestrictedRegionId();
         if (restrictedRegionId != null) {
             if (restrictedRegionId < 0) return Collections.emptyList(); // 拒绝
+            if (tobOrdersAvailable(start, end, null, restrictedRegionId)) {
+                LAST_DATA_SOURCE.set(DS_NEW);
+                return newRefundRates(start, end, null, restrictedRegionId);
+            }
+            LAST_DATA_SOURCE.set(DS_LEGACY);
             return orderRepository.findRefundRateByRegion(restrictedRegionId, start, end);
         }
 
+        if (tobOrdersAvailable(start, end, null, null)) {
+            LAST_DATA_SOURCE.set(DS_NEW);
+            return newRefundRates(start, end, null, null);
+        }
+        LAST_DATA_SOURCE.set(DS_LEGACY);
         return orderRepository.findRefundRateByRep(start, end);
+    }
+
+    // ============================================================
+    // 新事实层：财务发票 fin_invoice + ToB 销售订单 sales_order
+    // 规则：指定周期/范围内有财务发票（AR）时优先使用新口径；
+    // 无新数据时降级旧 3C sales_order 口径，并通过 lastDataSource()/dataSourceHint() 标注。
+    // 权限范围沿用上游已裁剪的 repId / regionId，不再另开全量查询。
+    // ============================================================
+
+    private boolean newFactsAvailable(LocalDate start, LocalDate end, Long repId, Long regionId) {
+        if (jdbcTemplate == null) return false;
+        try {
+            StringBuilder sql = new StringBuilder("""
+                    SELECT COUNT(*) FROM public.fin_invoice i
+                    WHERE i.issue_date BETWEEN ? AND ?
+                      AND i.status NOT IN ('CANCELLED')
+                      AND COALESCE(i.invoice_type, 'AR') = 'AR'
+                    """);
+            List<Object> params = new ArrayList<>();
+            params.add(start);
+            params.add(end);
+            appendNewScope(sql, params, "i", repId, regionId);
+            Long count = jdbcTemplate.queryForObject(sql.toString(), Long.class, params.toArray());
+            return count != null && count > 0;
+        } catch (Exception e) {
+            log.warn("查询新销售事实层失败，降级旧 sales_order 口径: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private boolean tobOrdersAvailable(LocalDate start, LocalDate end, Long repId, Long regionId) {
+        if (jdbcTemplate == null) return false;
+        try {
+            StringBuilder sql = new StringBuilder("""
+                    SELECT COUNT(*) FROM sales.sales_order o
+                    WHERE o.order_date BETWEEN ? AND ?
+                      AND o.status IN ('COMPLETED', 'REFUNDED')
+                      AND COALESCE(o.data_source, 'TOB') <> 'LEGACY_3C_DEMO'
+                    """);
+            List<Object> params = new ArrayList<>();
+            params.add(start);
+            params.add(end);
+            appendNewScope(sql, params, "o", repId, regionId);
+            Long count = jdbcTemplate.queryForObject(sql.toString(), Long.class, params.toArray());
+            return count != null && count > 0;
+        } catch (Exception e) {
+            log.warn("查询 ToB 订单事实失败，降级旧 sales_order 口径: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private void appendNewScope(StringBuilder sql, List<Object> params, String alias,
+                                Long repId, Long regionId) {
+        if (repId != null) {
+            sql.append(" AND ").append(alias).append(".rep_id = ?");
+            params.add(repId);
+        } else if (regionId != null) {
+            sql.append(" AND ").append(alias).append(".region_id = ?");
+            params.add(regionId);
+        }
+    }
+
+    private BigDecimal newTotalAmount(LocalDate start, LocalDate end, Long repId, Long regionId) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT COALESCE(SUM(x.amt), 0) FROM (
+                    SELECT i.amount AS amt FROM public.fin_invoice i
+                    WHERE i.issue_date BETWEEN ? AND ?
+                      AND i.status NOT IN ('CANCELLED')
+                      AND COALESCE(i.invoice_type, 'AR') = 'AR'
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(start);
+        params.add(end);
+        appendNewScope(sql, params, "i", repId, regionId);
+        sql.append("""
+                    UNION ALL
+                    SELECT -c.amount AS amt FROM fin.credit_note c
+                    LEFT JOIN public.fin_invoice ci ON ci.id = c.invoice_id
+                    WHERE c.credit_date BETWEEN ? AND ? AND c.status = 'ISSUED'
+                """);
+        params.add(start);
+        params.add(end);
+        appendNewScope(sql, params, "ci", repId, regionId);
+        sql.append(") x");
+        BigDecimal value = jdbcTemplate.queryForObject(sql.toString(), BigDecimal.class, params.toArray());
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    private List<SalesOrder> queryNewOrders(LocalDate start, LocalDate end, Long repId, Long regionId) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT i.id AS invoice_id, i.invoice_no, i.rep_id, i.region_id, i.drug_id AS product_id,
+                       i.amount, i.cost_amount, i.issue_date, i.status AS invoice_status,
+                       i.sales_order_id, o.order_no, o.quantity AS order_qty, o.unit_price,
+                       o.customer_name AS order_customer, o.status AS order_status,
+                       c.name AS customer_name
+                FROM public.fin_invoice i
+                LEFT JOIN sales.sales_order o ON o.id = i.sales_order_id
+                LEFT JOIN public.md_customer c ON c.id = i.customer_id
+                WHERE i.issue_date BETWEEN ? AND ?
+                  AND i.status NOT IN ('CANCELLED')
+                  AND COALESCE(i.invoice_type, 'AR') = 'AR'
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(start);
+        params.add(end);
+        appendNewScope(sql, params, "i", repId, regionId);
+        sql.append(" ORDER BY i.issue_date DESC, i.id DESC");
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql.toString(), params.toArray());
+        List<SalesOrder> result = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            SalesOrder order = new SalesOrder();
+            Long invoiceId = asLong(row.get("invoice_id"));
+            Long salesOrderId = asLong(row.get("sales_order_id"));
+            order.setId(salesOrderId != null ? salesOrderId : invoiceId);
+            order.setOrderNo(strOr(row.get("order_no"), strOr(row.get("invoice_no"), "INV#" + invoiceId)));
+            order.setRepId(asLong(row.get("rep_id")));
+            order.setProductId(asLong(row.get("product_id")));
+            order.setRegionId(asLong(row.get("region_id")));
+            order.setCustomerName(strOr(row.get("order_customer"), strOr(row.get("customer_name"), "未知客户")));
+            Integer qty = row.get("order_qty") == null ? null : asInt(row.get("order_qty"));
+            BigDecimal amount = dec(row.get("amount"));
+            BigDecimal cost = dec(row.get("cost_amount"));
+            order.setQuantity(qty == null ? 1 : qty);
+            order.setUnitPrice(row.get("unit_price") == null ? amount : dec(row.get("unit_price")));
+            order.setAmount(amount);
+            order.setCost(cost);
+            order.setProfit(amount.subtract(cost));
+            String orderStatus = row.get("order_status") == null ? "" : String.valueOf(row.get("order_status")).toUpperCase();
+            String invoiceStatus = row.get("invoice_status") == null ? "" : String.valueOf(row.get("invoice_status")).toUpperCase();
+            order.setStatus("REFUNDED".equals(orderStatus) ? "REFUNDED"
+                    : ("CANCELLED".equals(invoiceStatus) ? "CANCELLED" : "COMPLETED"));
+            order.setOrderDate(toLocalDate(row.get("issue_date")));
+            order.setCreatedAt(null);
+            result.add(order);
+        }
+        return result;
+    }
+
+    private List<Object[]> newRepRanking(LocalDate start, LocalDate end, Long repId, Long regionId) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT i.rep_id, SUM(i.amount) AS total
+                FROM public.fin_invoice i
+                WHERE i.issue_date BETWEEN ? AND ?
+                  AND i.status NOT IN ('CANCELLED')
+                  AND COALESCE(i.invoice_type, 'AR') = 'AR'
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(start);
+        params.add(end);
+        appendNewScope(sql, params, "i", repId, regionId);
+        sql.append(" GROUP BY i.rep_id ORDER BY total DESC");
+        List<Object[]> out = new ArrayList<>();
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql.toString(), params.toArray())) {
+            out.add(new Object[]{row.get("rep_id"), row.get("total")});
+        }
+        return out;
+    }
+
+    private List<Object[]> newRegionRanking(LocalDate start, LocalDate end, Long regionId) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT i.region_id, SUM(i.amount) AS total
+                FROM public.fin_invoice i
+                WHERE i.issue_date BETWEEN ? AND ?
+                  AND i.status NOT IN ('CANCELLED')
+                  AND COALESCE(i.invoice_type, 'AR') = 'AR'
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(start);
+        params.add(end);
+        appendNewScope(sql, params, "i", null, regionId);
+        sql.append(" GROUP BY i.region_id ORDER BY total DESC");
+        List<Object[]> out = new ArrayList<>();
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql.toString(), params.toArray())) {
+            out.add(new Object[]{row.get("region_id"), row.get("total")});
+        }
+        return out;
+    }
+
+    private List<Object[]> newProductRanking(LocalDate start, LocalDate end, Long repId, Long regionId) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT i.drug_id AS product_id, SUM(i.amount) AS total,
+                       COALESCE(SUM(o.quantity), 0) AS qty
+                FROM public.fin_invoice i
+                LEFT JOIN sales.sales_order o ON o.id = i.sales_order_id
+                WHERE i.issue_date BETWEEN ? AND ?
+                  AND i.status NOT IN ('CANCELLED')
+                  AND COALESCE(i.invoice_type, 'AR') = 'AR'
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(start);
+        params.add(end);
+        appendNewScope(sql, params, "i", repId, regionId);
+        sql.append(" GROUP BY i.drug_id ORDER BY total DESC");
+        List<Object[]> out = new ArrayList<>();
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql.toString(), params.toArray())) {
+            out.add(new Object[]{row.get("product_id"), row.get("total"), row.get("qty")});
+        }
+        return out;
+    }
+
+    private List<Object[]> newMonthlyTrend(LocalDate start, LocalDate end, Long repId, Long regionId) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT to_char(i.issue_date, 'YYYY-MM') AS month, SUM(i.amount) AS total,
+                       COUNT(*) AS order_count
+                FROM public.fin_invoice i
+                WHERE i.issue_date BETWEEN ? AND ?
+                  AND i.status NOT IN ('CANCELLED')
+                  AND COALESCE(i.invoice_type, 'AR') = 'AR'
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(start);
+        params.add(end);
+        appendNewScope(sql, params, "i", repId, regionId);
+        sql.append(" GROUP BY month ORDER BY month");
+        List<Object[]> out = new ArrayList<>();
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql.toString(), params.toArray())) {
+            out.add(new Object[]{row.get("month"), row.get("total"), row.get("order_count")});
+        }
+        return out;
+    }
+
+    private Long newOrderCount(LocalDate start, LocalDate end, Long repId, Long regionId) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT COUNT(*) FROM public.fin_invoice i
+                WHERE i.issue_date BETWEEN ? AND ?
+                  AND i.status NOT IN ('CANCELLED')
+                  AND COALESCE(i.invoice_type, 'AR') = 'AR'
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(start);
+        params.add(end);
+        appendNewScope(sql, params, "i", repId, regionId);
+        Long count = jdbcTemplate.queryForObject(sql.toString(), Long.class, params.toArray());
+        return count == null ? 0L : count;
+    }
+
+    private List<Object[]> newRefundRates(LocalDate start, LocalDate end, Long repId, Long regionId) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT o.rep_id,
+                       SUM(CASE WHEN o.status = 'REFUNDED' THEN 1 ELSE 0 END) AS refunded,
+                       COUNT(*) AS total
+                FROM sales.sales_order o
+                WHERE o.order_date BETWEEN ? AND ?
+                  AND o.status IN ('COMPLETED', 'REFUNDED')
+                  AND COALESCE(o.data_source, 'TOB') <> 'LEGACY_3C_DEMO'
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(start);
+        params.add(end);
+        appendNewScope(sql, params, "o", repId, regionId);
+        sql.append(" GROUP BY o.rep_id");
+        List<Object[]> out = new ArrayList<>();
+        for (Map<String, Object> row : jdbcTemplate.queryForList(sql.toString(), params.toArray())) {
+            out.add(new Object[]{row.get("rep_id"), row.get("refunded"), row.get("total")});
+        }
+        return out;
+    }
+
+    private LocalDate newLastOrderDate(Long productId, Long repId, Long regionId) {
+        if (jdbcTemplate == null) return null;
+        try {
+            StringBuilder sql = new StringBuilder("""
+                    SELECT MAX(i.issue_date) FROM public.fin_invoice i
+                    WHERE i.drug_id = ?
+                      AND i.status NOT IN ('CANCELLED')
+                      AND COALESCE(i.invoice_type, 'AR') = 'AR'
+                    """);
+            List<Object> params = new ArrayList<>();
+            params.add(productId);
+            appendNewScope(sql, params, "i", repId, regionId);
+            Object value = jdbcTemplate.queryForObject(sql.toString(), Object.class, params.toArray());
+            LocalDate date = toLocalDate(value);
+            if (date != null) LAST_DATA_SOURCE.set(DS_NEW);
+            return date;
+        } catch (Exception e) {
+            log.warn("查询新事实最后开票日期失败，降级旧口径: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 销售目标优先读取新绩效目标表 perf.sales_target_plan；无数据时返回 null，
+     * 由调用方决定是否降级旧 sales.sales_target。专员不计算目标达成率，经理强制本大区。
+     */
+    public BigDecimal queryTargetAmount(LocalDate start, LocalDate end, Long regionId) {
+        if (jdbcTemplate == null) return null;
+        UserContext.UserInfo u = UserContext.get();
+        if (u == null || u.role() == null || !VALID_ROLES.contains(u.role())) return null;
+        if ("SALES_REP".equals(u.role())) return null;
+        Long effectiveRegion;
+        if ("SALES_MANAGER".equals(u.role())) {
+            if (u.regionId() == null) return null;
+            effectiveRegion = u.regionId();
+        } else {
+            effectiveRegion = regionId;
+        }
+        try {
+            StringBuilder where = new StringBuilder("""
+                    WHERE period_month BETWEEN date_trunc('month', ?)::date AND date_trunc('month', ?)::date
+                      AND status = 'ACTIVE'
+                    """);
+            List<Object> params = new ArrayList<>();
+            params.add(start);
+            params.add(end);
+            if (effectiveRegion != null) {
+                where.append(" AND region_id = ?");
+                params.add(effectiveRegion);
+            }
+            Long count = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM perf.sales_target_plan " + where, Long.class, params.toArray());
+            if (count == null || count == 0) {
+                LAST_DATA_SOURCE.set(DS_LEGACY);
+                return null;
+            }
+            BigDecimal sum = jdbcTemplate.queryForObject(
+                    "SELECT COALESCE(SUM(target_revenue), 0) FROM perf.sales_target_plan " + where,
+                    BigDecimal.class, params.toArray());
+            LAST_DATA_SOURCE.set(DS_NEW);
+            return sum == null ? BigDecimal.ZERO : sum;
+        } catch (Exception e) {
+            log.warn("查询新销售目标表失败，降级旧目标口径: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    private Long asLong(Object o) {
+        if (o == null) return null;
+        if (o instanceof Number n) return n.longValue();
+        try {
+            return Long.valueOf(String.valueOf(o));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private Integer asInt(Object o) {
+        if (o == null) return null;
+        if (o instanceof Number n) return n.intValue();
+        try {
+            return Integer.valueOf(String.valueOf(o));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private BigDecimal dec(Object o) {
+        if (o == null || String.valueOf(o).isBlank()) return BigDecimal.ZERO;
+        try {
+            return new BigDecimal(String.valueOf(o));
+        } catch (NumberFormatException e) {
+            return BigDecimal.ZERO;
+        }
+    }
+
+    private String strOr(Object o, String def) {
+        if (o == null) return def;
+        String s = String.valueOf(o);
+        return s.isBlank() ? def : s;
+    }
+
+    private LocalDate toLocalDate(Object o) {
+        if (o == null) return null;
+        if (o instanceof LocalDate d) return d;
+        if (o instanceof java.sql.Date d) return d.toLocalDate();
+        if (o instanceof java.sql.Timestamp t) return t.toLocalDateTime().toLocalDate();
+        if (o instanceof java.time.LocalDateTime t) return t.toLocalDate();
+        try {
+            String s = String.valueOf(o);
+            return LocalDate.parse(s.length() >= 10 ? s.substring(0, 10) : s);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     // ============================================================

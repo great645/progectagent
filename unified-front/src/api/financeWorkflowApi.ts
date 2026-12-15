@@ -26,6 +26,8 @@ export const bonusApi = {
   overview: (month = '2026-11', year = 2026) =>
     request.get<ApiResponse<any>>('/finance/bonus/overview', { params: { month, year } }),
   generateMonthly: (month = '2026-11') => request.post<ApiResponse<any>>('/finance/bonus/monthly/generate', null, { params: { month } }),
+  pushMonthlyToPayroll: (month = '2026-11') =>
+    request.post<ApiResponse<any>>('/finance/bonus/monthly/push-payroll', null, { params: { month } }),
   generateAnnual: (year = 2026) => request.post<ApiResponse<any>>('/finance/bonus/annual/generate', null, { params: { year } }),
   createRating: (body: any) => request.post<ApiResponse<any>>('/finance/bonus/ratings', body),
   deptApproveRating: (id: number) => request.post<ApiResponse<any>>(`/finance/bonus/ratings/${id}/dept-approve`),
@@ -37,6 +39,18 @@ export const bonusApi = {
   managementApproveAnnual: (id: number) => request.post<ApiResponse<any>>(`/finance/bonus/annual/${id}/management-approve`),
   rejectAnnual: (id: number, reason?: string) =>
     request.post<ApiResponse<any>>(`/finance/bonus/annual/${id}/reject`, { reason }),
+  department: (month = '2026-11') =>
+    request.get<ApiResponse<any[]>>('/finance/bonus/department', { params: { month } }),
+  generateDepartment: (month = '2026-11') =>
+    request.post<ApiResponse<any>>('/finance/bonus/department/generate', null, { params: { month } }),
+  submitDepartment: (id: number) =>
+    request.post<ApiResponse<any>>(`/finance/bonus/department/${id}/submit`),
+  approveDepartment: (id: number, comment?: string) =>
+    request.post<ApiResponse<any>>(`/finance/bonus/department/${id}/approve`, { comment }),
+  rejectDepartment: (id: number, reason?: string) =>
+    request.post<ApiResponse<any>>(`/finance/bonus/department/${id}/reject`, { reason }),
+  pushDepartmentPayroll: (month = '2026-11') =>
+    request.post<ApiResponse<any>>('/finance/bonus/department/push-payroll', null, { params: { month } }),
 };
 
 export const budgetApi = {

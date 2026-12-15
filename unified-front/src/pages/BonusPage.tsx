@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { App, Alert, Button, Card, Table, Tabs, Tag } from 'antd';
+import { App, Alert, Button, Card, Input, Modal, Table, Tabs, Tag } from 'antd';
 import { CalculatorOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { bonusApi } from '@/api/financeWorkflowApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
+import { useAuthStore } from '@/store/useAuthStore';
 
 const RATING_STATUS: Record<string, { color: string; label: string }> = {
   PENDING_DEPT: { color: 'orange', label: '待部门主管' },
@@ -17,20 +18,39 @@ const ANNUAL_STATUS: Record<string, { color: string; label: string }> = {
   APPROVED: { color: 'green', label: '已批准' },
 };
 
+const DEPT_STATUS: Record<string, { color: string; label: string }> = {
+  CALCULATED: { color: 'default', label: '已计算' },
+  PENDING_FINANCE: { color: 'orange', label: '待财务审批' },
+  APPROVED: { color: 'green', label: '已批准' },
+  REJECTED: { color: 'red', label: '已驳回' },
+  PENDING_PAYROLL: { color: 'purple', label: '已推送工资调整' },
+};
+
 function money(v: any) {
   return `¥${Number(v || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`;
 }
 
 export default function BonusPage() {
   const { message } = App.useApp();
+  const role = (useAuthStore((s) => s.user?.role) || '').toUpperCase();
+  const canFinance = role === 'FINANCE' || role === 'ADMIN';
   const [data, setData] = useState<any>(null);
+  const [deptRows, setDeptRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [rejectTarget, setRejectTarget] = useState<any>(null);
+  const [rejectReason, setRejectReason] = useState('');
 
   const load = useCallback(() => {
     setLoading(true);
-    bonusApi.overview('2026-11', 2026)
-      .then((res) => setData(res.data.data))
-      .catch(() => message.error('绩效奖金数据加载失败'))
+    Promise.all([
+      bonusApi.overview('2026-11', 2026),
+      bonusApi.department('2026-11'),
+    ])
+      .then(([overviewRes, deptRes]) => {
+        setData(overviewRes.data.data);
+        setDeptRows(deptRes.data.data || []);
+      })
+      .catch((err: any) => message.error(err?.response?.data?.message || '绩效奖金数据加载失败'))
       .finally(() => setLoading(false));
   }, [message]);
 
@@ -38,11 +58,24 @@ export default function BonusPage() {
 
   const run = async (fn: () => Promise<any>, ok: string) => {
     try {
-      await fn();
-      message.success(ok);
+      const res = await fn();
+      const result = res?.data?.data;
+      if (ok === '__DEPT_GENERATE__') {
+        message.success(
+          result?.updated
+            ? `部门奖金已重算：更新 ${result.updated} 条`
+            : (result?.reason || '该期间无可计算的 CALCULATED 部门奖金记录'),
+        );
+      } else if (ok === '__DEPT_PUSH__') {
+        message.success(
+          `部门奖金已推送工资调整：推送 ${result?.pushed ?? 0} 条，跳过 ${result?.skippedNoEmployee ?? 0} 条`,
+        );
+      } else {
+        message.success(ok);
+      }
       load();
-    } catch {
-      message.error('操作失败，请检查当前角色');
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || '操作失败，请检查当前角色');
     }
   };
 
@@ -50,6 +83,23 @@ export default function BonusPage() {
   const annual = data?.annual || [];
   const annualRows = data?.annualRows || [];
   const ratings = data?.ratings || [];
+  const departmentRows = deptRows.length ? deptRows : (data?.departmentBonus || []);
+  const submitReject = async () => {
+    if (!rejectTarget) return;
+    if (!rejectReason.trim()) {
+      message.warning('驳回原因不能为空');
+      return;
+    }
+    try {
+      await bonusApi.rejectDepartment(rejectTarget.id, rejectReason.trim());
+      message.success('部门奖金已驳回');
+      setRejectTarget(null);
+      setRejectReason('');
+      load();
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || '驳回失败');
+    }
+  };
 
   return (
     <div>
@@ -60,7 +110,7 @@ export default function BonusPage() {
       />
       <div className="report-page-kpis">
         <MetricCard label="本月月度奖金" value={money(monthly.reduce((s: number, r: any) => s + Number(r.bonusAmount || 0), 0))} tone="violet" />
-        <MetricCard label="非销售部门奖金" value={money((data?.departmentBonus || []).reduce((s: number, r: any) => s + Number(r.amount || 0), 0))} tone="blue" />
+        <MetricCard label="非销售部门奖金" value={money(departmentRows.reduce((s: number, r: any) => s + Number(r.amount || 0), 0))} tone="blue" />
         <MetricCard label="待审批评级" value={ratings.filter((r: any) => r.status !== 'APPROVED').length} tone="amber" />
         <MetricCard label="年终奖待审批" value={annualRows.filter((r: any) => r.status !== 'APPROVED').length} tone="red" />
       </div>
@@ -88,9 +138,11 @@ export default function BonusPage() {
               label: '月度奖金',
               children: (
                 <>
-                  <div className="flex justify-end mb-2">
-                    <Button icon={<ThunderboltOutlined />} onClick={() => run(() => bonusApi.generateMonthly('2026-11'), '月度奖金已生成')}>生成本月奖金</Button>
-                  </div>
+                  {canFinance && (
+                    <div className="flex justify-end mb-2">
+                      <Button icon={<ThunderboltOutlined />} onClick={() => run(() => bonusApi.generateMonthly('2026-11'), '月度奖金已生成')}>生成本月奖金</Button>
+                    </div>
+                  )}
                   <Table
                     size="small"
                     rowKey="repId"
@@ -124,11 +176,29 @@ export default function BonusPage() {
                     message={data?.departmentFormula}
                     description="销售代表按月度销售额/回款/毛利计算；财务、供应链、研发、管理层按岗位绩效基数和部门 KPI 计算，不走 ToB 销售额公式。"
                   />
+                  {canFinance && (
+                    <div className="flex flex-wrap justify-end gap-2 mb-2">
+                      <Button
+                        icon={<ThunderboltOutlined />}
+                        onClick={() => run(() => bonusApi.generateDepartment('2026-11'), '__DEPT_GENERATE__')}
+                      >
+                        生成/重算部门奖金
+                      </Button>
+                      <Button
+                        type="primary"
+                        onClick={() => run(() => bonusApi.pushDepartmentPayroll('2026-11'), '__DEPT_PUSH__')}
+                      >
+                        推送工资调整
+                      </Button>
+                    </div>
+                  )}
                   <Table
                     size="small"
                     rowKey="id"
-                    dataSource={data?.departmentBonus || []}
+                    loading={loading}
+                    dataSource={departmentRows}
                     pagination={false}
+                    scroll={{ x: 1320 }}
                     locale={{ emptyText: '本月暂无部门奖金记录' }}
                     columns={[
                       { title: '部门', dataIndex: 'department_name', width: 130 },
@@ -137,7 +207,38 @@ export default function BonusPage() {
                       { title: '岗位基数', dataIndex: 'base_amount', width: 110, align: 'right', render: money },
                       { title: '系数', dataIndex: 'coefficient', width: 80, align: 'right' },
                       { title: '部门奖金', dataIndex: 'amount', width: 110, align: 'right', render: money },
-                      { title: '状态', dataIndex: 'status', width: 100, render: (v: string) => <Tag color="blue">{v}</Tag> },
+                      { title: '状态', dataIndex: 'status', width: 130, render: (v: string) => <Tag color={DEPT_STATUS[v]?.color}>{DEPT_STATUS[v]?.label || v}</Tag> },
+                      { title: '审批人', dataIndex: 'approved_by', width: 100, render: (v: string) => v || '—' },
+                      { title: '驳回原因', dataIndex: 'reject_reason', width: 140, ellipsis: true, render: (v: string) => v || '—' },
+                      {
+                        title: '操作',
+                        width: 240,
+                        render: (_v: any, r: any) => (
+                          <div className="flex flex-wrap gap-1">
+                            {canFinance && r.status === 'CALCULATED' && (
+                              <Button size="small" onClick={() => run(() => bonusApi.submitDepartment(r.id), '部门奖金已提交财务审批')}>提交</Button>
+                            )}
+                            {canFinance && ['CALCULATED', 'PENDING_FINANCE'].includes(r.status) && (
+                              <Button size="small" type="primary" onClick={() => run(() => bonusApi.approveDepartment(r.id), '部门奖金已批准')}>审批通过</Button>
+                            )}
+                            {canFinance && ['CALCULATED', 'PENDING_FINANCE', 'APPROVED'].includes(r.status) && (
+                              <Button
+                                size="small"
+                                danger
+                                onClick={() => {
+                                  setRejectReason('');
+                                  setRejectTarget(r);
+                                }}
+                              >
+                                驳回
+                              </Button>
+                            )}
+                            {!canFinance && ['PENDING_FINANCE', 'APPROVED'].includes(r.status) && (
+                              <span className="text-slate-400 text-xs">仅财务可操作</span>
+                            )}
+                          </div>
+                        ),
+                      },
                     ]}
                   />
                 </>
@@ -148,9 +249,11 @@ export default function BonusPage() {
               label: '年终奖',
               children: (
                 <>
-                  <div className="flex justify-end mb-2">
-                    <Button icon={<ThunderboltOutlined />} onClick={() => run(() => bonusApi.generateAnnual(2026), '年终奖已生成，进入部门主管审批')}>生成年度年终奖</Button>
-                  </div>
+                  {canFinance && (
+                    <div className="flex justify-end mb-2">
+                      <Button icon={<ThunderboltOutlined />} onClick={() => run(() => bonusApi.generateAnnual(2026), '年终奖已生成，进入部门主管审批')}>生成年度年终奖</Button>
+                    </div>
+                  )}
                   <Table
                     size="small"
                     rowKey="repId"
@@ -223,6 +326,24 @@ export default function BonusPage() {
           ]}
         />
       </Card>
+
+      <Modal
+        title="驳回部门奖金"
+        open={!!rejectTarget}
+        onCancel={() => setRejectTarget(null)}
+        onOk={submitReject}
+        okButtonProps={{ danger: true }}
+      >
+        <div className="mb-2 text-sm text-slate-600">
+          部门：{rejectTarget?.department_name}，人员/团队：{rejectTarget?.employee_name}
+        </div>
+        <Input.TextArea
+          rows={3}
+          placeholder="驳回原因（必填）"
+          value={rejectReason}
+          onChange={(e) => setRejectReason(e.target.value)}
+        />
+      </Modal>
     </div>
   );
 }

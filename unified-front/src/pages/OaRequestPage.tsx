@@ -14,6 +14,41 @@ const STATUS: Record<string, { color: string; label: string }> = {
 
 const TYPE: Record<string, string> = { LEAVE: '请假', PERMISSION: '权限申请', PROMOTION: '晋升申请', SALARY_ADJUST: '调薪申请', OTHER: '其他' };
 
+const WRITEBACK_STATUS: Record<string, { color: string; label: string }> = {
+  APPLIED: { color: 'green', label: '已回写' },
+  RECORDED: { color: 'blue', label: '已记录' },
+  NO_WRITEBACK: { color: 'default', label: '无回写' },
+  PENDING_FINANCE: { color: 'orange', label: '待财务审批' },
+  PENDING_MANAGEMENT: { color: 'blue', label: '待管理层审批' },
+  APPROVED: { color: 'green', label: '已批准' },
+  REJECTED: { color: 'red', label: '已驳回' },
+};
+
+const WRITEBACK_TYPE: Record<string, string> = {
+  EMPLOYEE_PROMOTION: '晋升回写',
+  PAYROLL_ADJUSTMENT: '工资调整单',
+  LEAVE_RECORD: '请假记录',
+  PERMISSION_RECORD: '权限记录',
+  RECORD_ONLY: '仅记录',
+};
+
+const wbValue = (r: any, key: 'status' | 'type' | 'detail' | 'refId') => {
+  const camel = {
+    status: 'writebackStatus',
+    type: 'writebackType',
+    detail: 'writebackDetail',
+    refId: 'writebackRefId',
+  }[key];
+  const snake = {
+    status: 'writeback_status',
+    type: 'writeback_type',
+    detail: 'writeback_detail',
+    refId: 'writeback_ref_id',
+  }[key];
+  const value = r?.[snake] ?? r?.[camel];
+  return value === null || value === undefined || value === '' ? null : value;
+};
+
 export default function OaRequestPage() {
   const { message } = App.useApp();
   const role = useAuthStore((s) => s.user?.role || '');
@@ -115,6 +150,51 @@ export default function OaRequestPage() {
             { title: '提交时间', dataIndex: 'submitted_at', width: 170, render: (v: string) => v ? String(v).replace('T', ' ').slice(0, 19) : '—' },
             { title: '当前审批人', dataIndex: 'current_approver', width: 120, render: (v: string, r: any) => r.status === 'PENDING' ? (v || r.current_step_role || '待分配') : '—' },
             { title: '状态', dataIndex: 'status', width: 90, render: (v: string) => <Tag color={STATUS[v]?.color}>{STATUS[v]?.label || v}</Tag> },
+            {
+              title: '回写状态',
+              key: 'writebackStatus',
+              width: 110,
+              render: (_v: any, r: any) => {
+                if (!['APPROVED', 'REJECTED'].includes(r.status)) return <span className="text-slate-400">—</span>;
+                const status = wbValue(r, 'status');
+                return status ? (
+                  <Tag color={WRITEBACK_STATUS[status]?.color}>
+                    {WRITEBACK_STATUS[status]?.label || status}
+                  </Tag>
+                ) : <span className="text-slate-400">—</span>;
+              },
+            },
+            {
+              title: '回写类型',
+              key: 'writebackType',
+              width: 110,
+              render: (_v: any, r: any) => {
+                if (!['APPROVED', 'REJECTED'].includes(r.status)) return <span className="text-slate-400">—</span>;
+                const type = wbValue(r, 'type');
+                return type ? (WRITEBACK_TYPE[type] || type) : '—';
+              },
+            },
+            {
+              title: '回写结果',
+              key: 'writebackDetail',
+              width: 220,
+              ellipsis: true,
+              render: (_v: any, r: any) => {
+                if (!['APPROVED', 'REJECTED'].includes(r.status)) return <span className="text-slate-400">—</span>;
+                const detail = wbValue(r, 'detail');
+                return detail ? <span title={String(detail)}>{String(detail)}</span> : '—';
+              },
+            },
+            {
+              title: '回写引用',
+              key: 'writebackRefId',
+              width: 100,
+              render: (_v: any, r: any) => {
+                if (!['APPROVED', 'REJECTED'].includes(r.status)) return <span className="text-slate-400">—</span>;
+                const refId = wbValue(r, 'refId');
+                return refId ? String(refId) : '—';
+              },
+            },
             { title: '完成时间', dataIndex: 'finished_at', width: 170, render: (v: string) => v ? String(v).replace('T', ' ').slice(0, 19) : '—' },
             {
               title: '操作', width: 170, render: (_v, r: any) => r.status === 'PENDING' && canApprove ? (

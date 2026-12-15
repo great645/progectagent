@@ -29,6 +29,8 @@ import AuditLogPage from '@/pages/AuditLogPage';
 import ApprovalCenterPage from '@/pages/ApprovalCenterPage';
 import OaRequestPage from '@/pages/OaRequestPage';
 import AcceptancePage from '@/pages/AcceptancePage';
+import SalesTobPage from '@/pages/SalesTobPage';
+import FinanceReconciliationPage from '@/pages/FinanceReconciliationPage';
 import { homeForRole, TERMINAL_ROLES } from '@/utils/roleHome';
 
 export { homeForRole };
@@ -62,6 +64,7 @@ const FINANCE_ROLES = ['ADMIN', 'MANAGEMENT', 'FINANCE'];
 const APPROVAL_ROLES = ['ADMIN', 'MANAGEMENT', 'FINANCE', 'HR', 'DEPT_MANAGER', 'SALES_MANAGER'];
 const KNOWLEDGE_ROLES = ['ADMIN', 'MEMBER', 'HR', 'DEPT_MANAGER'];
 const AUDIT_ROLES = ['ADMIN', 'MANAGEMENT', 'HR'];
+const TOB_ROLES = ['ADMIN', 'MANAGEMENT', 'FINANCE', 'SALES_REP', 'SALES_MANAGER', 'SALES_DIRECTOR'];
 
 type VerifyStatus = 'pending' | 'ok' | 'fail';
 
@@ -171,8 +174,14 @@ export default function App() {
         <Route path="finance/payroll-payments" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><PayrollPaymentPage /></RoleRoute></PrivateRoute>} />
         <Route path="finance/bonus" element={<PrivateRoute><RoleRoute roles={[...FINANCE_ROLES, 'SALES_MANAGER']}><BonusPage /></RoleRoute></PrivateRoute>} />
         <Route path="finance/budget" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><BudgetPage /></RoleRoute></PrivateRoute>} />
+        <Route path="finance/ap-reconciliation" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><FinanceReconciliationPage /></RoleRoute></PrivateRoute>} />
+        <Route path="finance/ap" element={<Navigate to="/finance/ap-reconciliation" replace />} />
+        <Route path="finance/reconciliation" element={<Navigate to="/finance/ap-reconciliation" replace />} />
         <Route path="finance/income-statement" element={<Navigate to="/finance" replace />} />
         <Route path="sales-performance" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SALES_*']}><SalesPerformancePage /></RoleRoute></PrivateRoute>} />
+        <Route path="sales/tob" element={<PrivateRoute><RoleRoute roles={TOB_ROLES}><SalesTobPage /></RoleRoute></PrivateRoute>} />
+        <Route path="sales/customers" element={<Navigate to="/sales/tob" replace />} />
+        <Route path="sales/orders" element={<Navigate to="/sales/tob" replace />} />
         <Route path="approval-center" element={<PrivateRoute><RoleRoute roles={APPROVAL_ROLES}><ApprovalCenterPage /></RoleRoute></PrivateRoute>} />
         <Route path="finance-approvals" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><ApprovalCenterPage mode="finance" /></RoleRoute></PrivateRoute>} />
         <Route path="oa" element={<PrivateRoute><RoleRoute roles={ANY_ROLE}><OaRequestPage /></RoleRoute></PrivateRoute>} />

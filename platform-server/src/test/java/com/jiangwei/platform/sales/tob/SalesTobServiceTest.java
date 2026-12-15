@@ -3,6 +3,7 @@ package com.jiangwei.platform.sales.tob;
 import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.platform.finance.CurrentActor;
 import com.jiangwei.platform.finance.FinanceReturnService;
+import com.jiangwei.platform.supplychain.SupplyChainService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -40,6 +41,8 @@ class SalesTobServiceTest {
     private AuditLogService audit;
     @Mock
     private FinanceReturnService financeReturnService;
+    @Mock
+    private SupplyChainService supplyChainService;
 
     private static final CurrentActor.Actor ADMIN =
             new CurrentActor.Actor(1L, "admin", "管理员", "ADMIN", null);
@@ -51,7 +54,7 @@ class SalesTobServiceTest {
             new CurrentActor.Actor(30L, "member", "普通员工", "MEMBER", null);
 
     private SalesTobService service() {
-        return new SalesTobService(jdbc, audit, financeReturnService);
+        return new SalesTobService(jdbc, audit, financeReturnService, supplyChainService);
     }
 
     private Map<String, Object> customer(long id, String limit, boolean hold) {
@@ -259,6 +262,8 @@ class SalesTobServiceTest {
         order.put("cost", new BigDecimal("100.00"));
         when(jdbc.queryForList(contains("SELECT * FROM sales.sales_order WHERE id = ?"), eq(1L)))
                 .thenReturn(List.of(order));
+        when(supplyChainService.allocateFefo(1L)).thenReturn(Map.of("id", 200L, "deliveryNo", "OUT-FEFO-1",
+                "alreadyAllocated", false));
         when(jdbc.queryForList(contains("FROM public.md_customer WHERE id = ?"), eq(10L)))
                 .thenReturn(List.of(customer(10L, "100000.00", false)));
         when(jdbc.update(contains("UPDATE sales.sales_order SET status = 'COMPLETED'"), any(Object[].class))).thenReturn(1);
@@ -266,17 +271,40 @@ class SalesTobServiceTest {
                 .thenReturn(List.of());
         when(jdbc.queryForObject(contains("INSERT INTO public.fin_invoice"), eq(Long.class), any(Object[].class)))
                 .thenReturn(100L);
-        when(jdbc.queryForList(contains("SELECT id FROM sc.outbound_delivery"), eq(Long.class), eq(1L)))
-                .thenReturn(List.of());
-        when(jdbc.queryForObject(contains("INSERT INTO sc.outbound_delivery"), eq(Long.class), any(Object[].class)))
-                .thenReturn(200L);
 
         Map<String, Object> result = service().transitionOrder(ADMIN, 1L, "COMPLETED", "完成");
 
         assertEquals("COMPLETED", result.get("status"));
         assertEquals("INV-SO-1", result.get("invoiceNo"));
         assertEquals(200L, result.get("deliveryId"));
+        verify(supplyChainService).allocateFefo(1L);
+        verify(jdbc, never()).update(contains("INSERT INTO sc.outbound_delivery"), any(Object[].class));
         verify(jdbc).update(contains("UPDATE public.fin_invoice SET outbound_delivery_id"), any(Object[].class));
+    }
+
+    @Test
+    @DisplayName("FEFO 分配失败（库存/质量/召回）时订单不能完成，也不生成发票")
+    void completeOrderFefoConflictAborts() {
+        Map<String, Object> order = new LinkedHashMap<>();
+        order.put("id", 1L);
+        order.put("order_no", "SO-1");
+        order.put("status", "CONFIRMED");
+        order.put("rep_id", 2L);
+        order.put("region_id", 1L);
+        order.put("customer_id", 10L);
+        order.put("product_id", 1L);
+        order.put("quantity", 2);
+        order.put("amount", new BigDecimal("200.00"));
+        when(jdbc.queryForList(contains("SELECT * FROM sales.sales_order WHERE id = ?"), eq(1L)))
+                .thenReturn(List.of(order));
+        when(supplyChainService.allocateFefo(1L)).thenThrow(new ResponseStatusException(HttpStatus.CONFLICT, "可用库存不足"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service().transitionOrder(ADMIN, 1L, "COMPLETED", "完成"));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(jdbc, never()).update(contains("UPDATE sales.sales_order SET status = 'COMPLETED'"), any(Object[].class));
+        verify(jdbc, never()).queryForObject(contains("INSERT INTO public.fin_invoice"), eq(Long.class), any(Object[].class));
     }
 
     @Test
@@ -310,6 +338,137 @@ class SalesTobServiceTest {
         assertEquals(7L, result.get("returnId"));
         assertEquals(0, new BigDecimal("200.00").compareTo((BigDecimal) result.get("refundAmount")));
         verify(financeReturnService).reverseReturn(eq(7L), anyMap());
+    }
+
+    @Test
+    @DisplayName("退货幂等：已是 REFUNDED 的订单再次退货返回 409，不重复生成红字贷项")
+    void duplicateReturnRejected() {
+        Map<String, Object> order = new LinkedHashMap<>();
+        order.put("id", 1L);
+        order.put("order_no", "SO-1");
+        order.put("status", "REFUNDED");
+        order.put("rep_id", 2L);
+        order.put("region_id", 1L);
+        order.put("customer_id", 10L);
+        when(jdbc.queryForList(contains("SELECT * FROM sales.sales_order WHERE id = ? FOR UPDATE"), eq(1L)))
+                .thenReturn(List.of(order));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service().returnOrder(ADMIN, 1L, Map.of("reason", "重复退货")));
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(financeReturnService, never()).reverseReturn(any(Long.class), anyMap());
+        verify(jdbc, never()).queryForObject(contains("INSERT INTO sc.return_order"), eq(Long.class), any(Object[].class));
+    }
+
+    @Test
+    @DisplayName("客户冻结兼容旧状态字段：status=FROZEN 即使 credit_hold=false 也拦截下单")
+    void legacyFrozenStatusBlocks() {
+        Map<String, Object> customer = customer(10L, "100000.00", false);
+        customer.put("status", "FROZEN");
+        when(jdbc.queryForList(contains("FROM public.md_customer WHERE id = ?"), eq(10L)))
+                .thenReturn(List.of(customer));
+
+        Map<String, Object> check = service().creditCheck(ADMIN, 10L);
+        assertTrue((Boolean) check.get("frozen"));
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service().createOrder(ADMIN, orderBody(10L, 1L, 1, null), null));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    @Test
+    @DisplayName("客户创建校验 party_id 唯一、写入终端别名映射，并默认按 legacy 字段可查")
+    void createCustomerValidatesPartyIdAndSyncsAlias() {
+        when(jdbc.queryForObject(contains("lower(btrim(code))"),
+                eq(Long.class), any(Object[].class))).thenReturn(0L);
+        when(jdbc.queryForObject(contains("party_id = ?"),
+                eq(Long.class), any(Object[].class))).thenReturn(0L);
+        when(jdbc.queryForObject(contains("INSERT INTO public.md_customer"), eq(Long.class), any(Object[].class)))
+                .thenReturn(9L);
+        Map<String, Object> saved = customer(9L, "5000.00", false);
+        saved.put("party_id", "HC-P-99-001");
+        when(jdbc.queryForList(contains("FROM public.md_customer WHERE id = ?"), eq(9L))).thenReturn(List.of(saved));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", "T-901");
+        body.put("name", "终端测试药房");
+        body.put("type", "PHARMACY");
+        body.put("partyId", "HC-P-99-001");
+
+        Map<String, Object> result = service().createCustomer(ADMIN, body);
+
+        assertEquals(9L, result.get("id"));
+        assertEquals("HC-P-99-001", result.get("party_id"));
+        verify(jdbc).update(contains("INSERT INTO public.md_terminal_alias"), any(Object[].class));
+    }
+
+    @Test
+    @DisplayName("party_id 重复时拒绝创建客户")
+    void duplicatePartyIdRejected() {
+        when(jdbc.queryForObject(contains("lower(btrim(code))"),
+                eq(Long.class), any(Object[].class))).thenReturn(0L);
+        when(jdbc.queryForObject(contains("party_id = ?"),
+                eq(Long.class), any(Object[].class))).thenReturn(1L);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", "T-902");
+        body.put("name", "重复终端");
+        body.put("type", "PHARMACY");
+        body.put("partyId", "HC-P-99-001");
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service().createCustomer(ADMIN, body));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        verify(jdbc, never()).queryForObject(contains("INSERT INTO public.md_customer"), eq(Long.class), any(Object[].class));
+    }
+
+    @Test
+    @DisplayName("销售经理不可调整信用额度/冻结字段（仅财务/管理层/管理员）")
+    void salesManagerCannotAdjustCredit() {
+        CurrentActor.Actor manager = new CurrentActor.Actor(4L, "mgr", "经理", "SALES_MANAGER", 1L);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> service().updateCustomer(manager, 10L, Map.of("creditLimit", "999999")));
+        assertEquals(HttpStatus.FORBIDDEN, ex.getStatusCode());
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    @DisplayName("信用占用随退货红字贷项释放：未收发票 200 - 贷项 200 = 占用 0")
+    void creditReleasedByCreditNoteAfterReturn() {
+        when(jdbc.queryForList(contains("FROM public.md_customer WHERE id = ?"), eq(10L)))
+                .thenReturn(List.of(customer(10L, "1000.00", false)));
+        stubCredit("200.00", "0", "200.00");
+
+        Map<String, Object> check = service().creditCheck(ADMIN, 10L);
+
+        assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) check.get("usedCredit")));
+        assertEquals(0, new BigDecimal("1000.00").compareTo((BigDecimal) check.get("availableCredit")));
+        assertTrue((Boolean) check.get("canCreateOrder"));
+    }
+
+    @Test
+    @DisplayName("取消 PENDING 订单后状态变为 CANCELLED（释放未开票占用）并审计")
+    void cancelPendingOrderReleasesCredit() {
+        Map<String, Object> order = new LinkedHashMap<>();
+        order.put("id", 1L);
+        order.put("order_no", "SO-1");
+        order.put("status", "PENDING");
+        order.put("rep_id", 2L);
+        order.put("region_id", 1L);
+        order.put("customer_id", 10L);
+        order.put("product_id", 1L);
+        order.put("quantity", 2);
+        order.put("amount", new BigDecimal("200.00"));
+        when(jdbc.queryForList(contains("SELECT * FROM sales.sales_order WHERE id = ?"), eq(1L)))
+                .thenReturn(List.of(order));
+        when(jdbc.update(contains("UPDATE sales.sales_order SET status = 'CANCELLED'"), any(Object[].class)))
+                .thenReturn(1);
+
+        Map<String, Object> result = service().transitionOrder(ADMIN, 1L, "CANCELLED", "客户取消");
+
+        assertEquals("CANCELLED", result.get("status"));
+        verify(jdbc).update(contains("UPDATE sales.sales_order SET status = 'CANCELLED'"), any(Object[].class));
+        verify(audit).logAs(eq(1L), eq("admin"), eq("ADMIN"), eq("TOB_ORDER_CANCEL"),
+                eq("sales.tob"), eq(1L), any(String.class));
     }
 
     @Test

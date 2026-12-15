@@ -71,7 +71,7 @@ public class SalesTrendTool {
                         growthRate.compareTo(BigDecimal.ZERO) >= 0 ? "增加" : "减少",
                         currentAmount.subtract(prevAmount).abs()));
             }
-            return sb.toString();
+            return withDataSourceHint(sb.toString());
 
         } catch (DateTimeParseException e) {
             return "日期格式错误，请使用 yyyy-MM-dd 格式";
@@ -117,7 +117,7 @@ public class SalesTrendTool {
                 String trend = growthRate.compareTo(BigDecimal.ZERO) >= 0 ? "↑ 同比增长" : "↓ 同比下降";
                 sb.append(String.format("同比变化：%s %.1f%%", trend, growthRate.abs()));
             }
-            return sb.toString();
+            return withDataSourceHint(sb.toString());
 
         } catch (DateTimeParseException e) {
             return "日期格式错误，请使用 yyyy-MM-dd 格式";
@@ -175,7 +175,7 @@ public class SalesTrendTool {
                             trend.get(0).month(), trend.get(trend.size() - 1).month()));
                 }
             }
-            return sb.toString();
+            return withDataSourceHint(sb.toString());
 
         } catch (Exception e) {
             log.error("获取月度趋势失败", e);
@@ -186,5 +186,10 @@ public class SalesTrendTool {
     private Long resolveRegionId(String regionName) {
         if (regionName == null || regionName.isBlank()) return null;
         return queryService.getRegionIdByName(regionName);
+    }
+
+    private String withDataSourceHint(String result) {
+        String ds = queryService.dataSourceHint();
+        return ds == null || ds.isBlank() ? result : result + "\n" + ds;
     }
 }

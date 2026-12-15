@@ -200,6 +200,10 @@ public class SalesSummaryTool {
     }
 
     private String appendHint(String result) {
+        String ds = queryService.dataSourceHint();
+        if (ds != null && !ds.isBlank()) {
+            result = result + "\n" + ds;
+        }
         String hint = UserContext.getPermissionScopeHint();
         if (hint != null) {
             return result + "\n\n" + hint;
