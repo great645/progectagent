@@ -289,10 +289,12 @@ public class SalesInsightService {
             return null; // 目标按大区维护，专员不直接计算目标达成率
         }
         Long regionId = null;
-        if (regionName != null && !regionName.isBlank()) {
-            regionId = queryService.getRegionIdByName(regionName.trim());
-        } else if (u != null && "SALES_MANAGER".equals(u.role())) {
+        if (u != null && "SALES_MANAGER".equals(u.role())) {
+            // 区域经理目标固定按本人所属大区，不接受外部传入的大区名覆盖
             regionId = u.regionId();
+            if (regionId == null) return null;
+        } else if (regionName != null && !regionName.isBlank()) {
+            regionId = queryService.getRegionIdByName(regionName.trim());
         }
         List<SalesTarget> targets = targetRepository.findByTargetMonthBetween(
                 start.withDayOfMonth(1), end.withDayOfMonth(1));
@@ -342,10 +344,22 @@ public class SalesInsightService {
     }
 
     private List<String> matchingEvents(LocalDate start, LocalDate end, String regionName) {
-        Long regionId = (regionName == null || regionName.isBlank())
-                ? null : queryService.getRegionIdByName(regionName.trim());
+        UserContext.UserInfo u = UserContext.get();
+        Long regionId;
+        if (u != null && "SALES_REP".equals(u.role())) {
+            regionId = u.regionId();
+        } else if (u != null && "SALES_MANAGER".equals(u.role())) {
+            regionId = u.regionId();
+        } else {
+            regionId = (regionName == null || regionName.isBlank())
+                    ? null : queryService.getRegionIdByName(regionName.trim());
+        }
+        if ((u != null && !"SALES_DIRECTOR".equals(u.role()) && regionId == null)) {
+            return List.of();
+        }
+        final Long scopedRegionId = regionId;
         return eventRepository.findOverlapping(start, end).stream()
-                .filter(e -> e.getRegionId() == null || regionId == null || e.getRegionId().equals(regionId))
+                .filter(e -> e.getRegionId() == null || scopedRegionId == null || e.getRegionId().equals(scopedRegionId))
                 .map(e -> String.format("%s [%s] %s ~ %s：%s", e.getTitle(), e.getEventType(),
                         e.getStartDate(), e.getEndDate(), e.getDescription()))
                 .toList();

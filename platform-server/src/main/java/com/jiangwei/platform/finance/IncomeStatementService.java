@@ -61,6 +61,7 @@ public class IncomeStatementService {
         result.put("expenseTotal", dec(pnl.get("expenseTotal")));
         result.put("pendingExpenseTotal", dec(pnl.get("pendingExpenseTotal")));
         result.put("pendingExpenseCount", pnl.get("pendingExpenseCount"));
+        result.put("creditNoteTotal", pnl.get("creditNoteTotal"));
         result.put("invoiceTax", pnl.get("invoiceTax"));
         result.put("profitBeforeTax", profitBeforeTax);
         result.put("netProfitWithRnd", netWithRnd);

@@ -1,5 +1,6 @@
 package com.jiangwei.ragkb.service;
 
+import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.ragkb.entity.KbDocument;
 import com.jiangwei.ragkb.exception.BizException;
 import com.jiangwei.ragkb.repository.KbDocumentRepository;
@@ -10,6 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Objects;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * 文档更新服务，处理"替换文档"场景：
@@ -28,6 +31,7 @@ public class DocumentUpdateService {
     private final KbDocumentRepository documentRepository;
     private final MinioStorageService minioService;
     private final IndexService indexService;
+    private final AuditLogService auditLogService;
 
     /**
      * 第一步：更新数据库记录 + 上传新文件（事务内）。
@@ -48,6 +52,15 @@ public class DocumentUpdateService {
         doc.setStatus(KbDocument.DocumentStatus.PENDING);
         doc.setErrorMsg(null);
         documentRepository.save(doc);
+
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("message", "替换知识库文档内容");
+        detail.put("kbId", kbId);
+        detail.put("docId", docId);
+        detail.put("newVersion", doc.getVersion());
+        detail.put("fileName", doc.getFileName());
+        auditLogService.logStrictAs(com.jiangwei.ragkb.security.UserContext.getUserId(),
+                "KB_DOCUMENT_REPLACE", "kb_document", docId, detail);
 
         log.info("[DocumentUpdate] 文档记录更新：docId={}，newVersion={}，newFile={}",
                 docId, doc.getVersion(), newFile.getOriginalFilename());
@@ -80,6 +93,14 @@ public class DocumentUpdateService {
         doc.setStatus(KbDocument.DocumentStatus.PENDING);
         doc.setErrorMsg(null);
         documentRepository.save(doc);
+
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("message", "强制重建知识库文档索引");
+        detail.put("kbId", kbId);
+        detail.put("docId", docId);
+        detail.put("newVersion", doc.getVersion());
+        auditLogService.logStrictAs(com.jiangwei.ragkb.security.UserContext.getUserId(),
+                "KB_DOCUMENT_FORCE_REINDEX", "kb_document", docId, detail);
     }
 
     /**

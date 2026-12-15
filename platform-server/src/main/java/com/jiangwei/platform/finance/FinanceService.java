@@ -46,7 +46,8 @@ public class FinanceService {
                 """, m);
         BigDecimal rev = dec(pnl.get("revenue"));
         BigDecimal netProfit = dec(pnl.get("netProfit"));
-        BigDecimal ar = dec(invoice.get("receivable"));
+        BigDecimal creditNoteTotal = dec(pnl.get("creditNoteTotal"));
+        BigDecimal ar = dec(invoice.get("receivable")).subtract(creditNoteTotal).max(BigDecimal.ZERO);
         BigDecimal overdue = dec(jdbcTemplate.queryForObject("""
                 SELECT COALESCE(SUM(amount - paid_amount), 0) FROM public.fin_invoice
                 WHERE due_date < CURRENT_DATE AND amount > paid_amount
@@ -65,6 +66,14 @@ public class FinanceService {
         result.put("approvedExpenseTotal", dec(pnl.get("approvedExpenseTotal")));
         result.put("pendingExpenseTotal", dec(pnl.get("pendingExpenseTotal")));
         result.put("pendingExpenseCount", pnl.get("pendingExpenseCount"));
+        result.put("creditNoteTotal", creditNoteTotal);
+        result.put("creditNotes", jdbcTemplate.queryForList("""
+                SELECT c.id, c.credit_note_no, c.return_order_id, c.invoice_id, c.amount, c.credit_date, c.status,
+                       c.reason, i.invoice_no
+                FROM fin.credit_note c LEFT JOIN public.fin_invoice i ON i.id = c.invoice_id
+                WHERE to_char(c.credit_date, 'YYYY-MM') = ?
+                ORDER BY c.id DESC
+                """, m));
         result.put("profitBeforeTax", dec(pnl.get("profitBeforeTax")));
         result.put("netProfit", netProfit);
         result.put("netProfitWithRnd", dec(pnl.get("netProfitWithRnd")));

@@ -1,6 +1,7 @@
 package com.jiangwei.ragkb.service;
 
 import com.jiangwei.ragkb.entity.AnswerFeedback;
+import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.ragkb.entity.ChatMessage;
 import com.jiangwei.ragkb.entity.ChatSession;
 import com.jiangwei.ragkb.repository.AnswerFeedbackRepository;
@@ -44,6 +45,8 @@ class FeedbackServiceTest {
     private EvalDatasetRepository datasetRepository;
     @Mock
     private ChatSessionRepository sessionRepository;
+    @Mock
+    private AuditLogService auditLogService;
 
     @InjectMocks
     private FeedbackService feedbackService;

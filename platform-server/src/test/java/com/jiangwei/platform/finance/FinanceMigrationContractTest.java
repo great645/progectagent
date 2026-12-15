@@ -70,4 +70,22 @@ class FinanceMigrationContractTest {
         assertTrue(sql.contains("'APPROVED'"));
         assertTrue(sql.contains("idx_department_bonus_status"));
     }
+
+    @Test
+    void v48AddsApThreeWayMatchPaymentsBatchLinksAndReturnCreditNotes() throws Exception {
+        String sql = read("db/migration/V48__finance_supply_chain_closure.sql");
+        assertTrue(sql.contains("ALTER TABLE fin.ap_payable"));
+        assertTrue(sql.contains("grn_line_id"));
+        assertTrue(sql.contains("match_status"));
+        assertTrue(sql.contains("chk_ap_payable_match_status"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS fin.ap_payment"));
+        assertTrue(sql.contains("CREATE TABLE IF NOT EXISTS fin.credit_note"));
+        assertTrue(sql.contains("fin.credit_note_no_seq"));
+        assertTrue(sql.contains("fin.ap_payment_no_seq"));
+        assertTrue(sql.contains("uq_clawback_ledger_source"));
+        assertTrue(sql.contains("uq_ap_payable_grn_line"));
+        assertTrue(sql.contains("SET invoice_id = i.id"));
+        assertTrue(sql.contains("SET outbound_delivery_id = d.id"));
+        assertTrue(sql.contains("'AP-GRN-' || rl.id"));
+    }
 }

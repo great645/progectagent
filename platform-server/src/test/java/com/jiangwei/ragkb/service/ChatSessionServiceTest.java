@@ -1,6 +1,7 @@
 package com.jiangwei.ragkb.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.ragkb.entity.ChatMessage;
 import com.jiangwei.ragkb.entity.ChatSession;
 import com.jiangwei.ragkb.repository.ChatMessageRepository;
@@ -42,6 +43,8 @@ class ChatSessionServiceTest {
     private ChatSessionRepository sessionRepository;
     @Mock
     private ChatMessageRepository messageRepository;
+    @Mock
+    private AuditLogService auditLogService;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -51,7 +54,7 @@ class ChatSessionServiceTest {
     @BeforeEach
     void setUp() {
         UserContext.set(100L, "TECH", "MEMBER");
-        sessionService = new ChatSessionService(sessionRepository, messageRepository, objectMapper);
+        sessionService = new ChatSessionService(sessionRepository, messageRepository, objectMapper, auditLogService);
     }
 
     @AfterEach

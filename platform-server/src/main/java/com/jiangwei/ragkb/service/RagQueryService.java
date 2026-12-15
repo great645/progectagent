@@ -19,6 +19,7 @@ public class RagQueryService {
     private final EmbeddingService embeddingService;
     private final DocChunkRepository chunkRepository;
     private final ChatClient chatClient;
+    private final HybridRetrieverService hybridRetriever;
 
     @Value("${rag.retrieval.vector-top-k:5}")
     private int vectorTopK;
@@ -34,11 +35,15 @@ public class RagQueryService {
      * @return 生成的答案
      */
     public String query(String question, List<Long> kbIds) {
+        List<Long> allowedKbIds = hybridRetriever.resolveAccessibleKbIds(kbIds);
+        if (allowedKbIds.isEmpty()) {
+            return "在当前可访问的知识库中未找到与该问题相关的内容。";
+        }
         // Step 1：向量化问题
         float[] queryEmbedding = embeddingService.embed(question);
 
         // Step 2：向量检索（从多个知识库）
-        List<DocChunk> retrievedChunks = retrieveChunks(queryEmbedding, kbIds, vectorTopK);
+        List<DocChunk> retrievedChunks = retrieveChunks(queryEmbedding, allowedKbIds, vectorTopK);
 
         if (retrievedChunks.isEmpty()) {
             return "在您选择的知识库中未找到与该问题相关的内容。请确认问题是否与知识库的主题相关，或尝试用不同的表达方式提问。";

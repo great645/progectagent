@@ -1,6 +1,7 @@
 package com.jiangwei.ragkb.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.ragkb.entity.ChatMessage;
 import com.jiangwei.ragkb.entity.ChatSession;
 import com.jiangwei.ragkb.exception.BizException;
@@ -13,7 +14,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -26,6 +30,7 @@ public class ChatSessionService {
     private final ChatSessionRepository sessionRepository;
     private final ChatMessageRepository messageRepository;
     private final ObjectMapper objectMapper;
+    private final AuditLogService auditLogService;
 
     /** 最多保留的历史轮数（超出后截断旧消息） */
     private static final int MAX_HISTORY_ROUNDS = 5;
@@ -46,6 +51,18 @@ public class ChatSessionService {
                 if (!Objects.equals(s.getUserId(), currentUserId) || Boolean.TRUE.equals(s.getIsDeleted())) {
                     throw BizException.forbidden("无权访问该会话");
                 }
+                List<Long> requestedKbIds = kbIds == null ? List.of() : kbIds.stream()
+                        .filter(Objects::nonNull).distinct().toList();
+                List<Long> boundKbIds = parseKbIds(s.getKbIds());
+                if (!boundKbIds.isEmpty()) {
+                    List<Long> outOfBinding = requestedKbIds.stream()
+                            .filter(id -> !boundKbIds.contains(id)).toList();
+                    if (!outOfBinding.isEmpty()) {
+                        throw BizException.forbidden("本次请求的知识库超出会话绑定范围");
+                    }
+                } else if (!requestedKbIds.isEmpty()) {
+                    s.setKbIds(requestedKbIds.toString());
+                }
                 s.setLastActiveAt(LocalDateTime.now());
                 sessionRepository.save(s);
                 return sessionId;
@@ -60,6 +77,12 @@ public class ChatSessionService {
         session.setKbIds(kbIds == null ? "[]" : kbIds.toString());
         session.setMessageCount(0);
         sessionRepository.save(session);
+
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("message", "新建知识库对话会话");
+        detail.put("kbIdCount", kbIds == null ? 0 : kbIds.size());
+        auditLogService.logStrictAs(currentUserId, "CHAT_SESSION_CREATE", "chat_session",
+                session.getId(), detail);
 
         log.info("[ChatSession] 新建会话：sessionId={}，userId={}",
                 session.getId(), UserContext.getUserId());
@@ -101,6 +124,16 @@ public class ChatSessionService {
             session.setTitle(question.substring(0, Math.min(50, question.length())));
         }
         sessionRepository.save(session);
+
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("message", "保存知识库问答消息");
+        detail.put("sessionId", sessionId);
+        detail.put("userMessageId", userMsg.getId());
+        detail.put("assistantMessageId", assistantMsg.getId());
+        detail.put("questionLength", question == null ? 0 : question.length());
+        detail.put("answerLength", answer == null ? 0 : answer.length());
+        auditLogService.logStrictAs(currentUserId, "CHAT_MESSAGE_SAVE", "chat_session",
+                sessionId, detail);
     }
 
     /**
@@ -117,5 +150,27 @@ public class ChatSessionService {
             all = all.subList(all.size() - maxMessages, all.size());
         }
         return all;
+    }
+
+    /** 兼容旧数据中 "[]"、"[1, 2]" 或 JSON 数组形式的 kbIds 字段。 */
+    private List<Long> parseKbIds(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        String cleaned = raw.replace("[", "").replace("]", "").replace("\"", "").trim();
+        if (cleaned.isEmpty()) {
+            return List.of();
+        }
+        List<Long> result = new ArrayList<>();
+        for (String part : cleaned.split(",")) {
+            String token = part.trim();
+            if (token.isEmpty()) continue;
+            try {
+                result.add(Long.parseLong(token));
+            } catch (NumberFormatException ignored) {
+                // 忽略非法历史数据片段，按未绑定/已绑定有效 id 处理
+            }
+        }
+        return result.stream().distinct().toList();
     }
 }

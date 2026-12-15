@@ -56,6 +56,24 @@ class PnlServiceTest {
         assertEquals(new BigDecimal("0"), pnl.get("pendingExpenseTotal"));
     }
 
+    @Test
+    void creditNotesReduceRevenueGrossProfitAndNetProfit() {
+        Map<String, Object> invoice = new LinkedHashMap<>();
+        invoice.put("revenue", new BigDecimal("1000"));
+        invoice.put("cogs", new BigDecimal("400"));
+        invoice.put("invoice_tax", BigDecimal.ZERO);
+        invoice.put("invoice_count", 1L);
+        Map<String, Object> pnl = PnlService.build(invoice, List.of(), BigDecimal.ZERO, 0);
+        PnlService.applyCreditNotes(pnl, new BigDecimal("100"));
+        assertEquals(new BigDecimal("900"), pnl.get("revenue"));
+        assertEquals(new BigDecimal("500"), pnl.get("grossProfit"));
+        assertEquals(new BigDecimal("55.56"), pnl.get("grossMargin"));
+        assertEquals(new BigDecimal("500"), pnl.get("profitBeforeTax"));
+        assertEquals(new BigDecimal("500"), pnl.get("netProfitWithRnd"));
+        assertEquals(new BigDecimal("500"), pnl.get("netProfit"));
+        assertEquals(new BigDecimal("100"), pnl.get("creditNoteTotal"));
+    }
+
     private Map<String, Object> row(String category, String amount) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("category", category);

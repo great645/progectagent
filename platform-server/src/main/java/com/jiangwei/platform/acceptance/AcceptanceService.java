@@ -52,15 +52,36 @@ public class AcceptanceService {
     }
 
     private Map<String, Object> checkFinanceBatchCoverage() {
-        Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM public.fin_invoice", Long.class);
-        Long linked = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM public.fin_invoice WHERE outbound_delivery_id IS NOT NULL", Long.class);
-        long t = total == null ? 0 : total;
-        long l = linked == null ? 0 : linked;
-        String status = t > 0 && l == t ? "PASS" : (l > 0 ? "WARN" : "FAIL");
+        Long totalInvoices = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM public.fin_invoice", Long.class);
+        Long totalDeliveries = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM sc.outbound_delivery WHERE status <> 'CANCELLED'
+                """, Long.class);
+        Long linkedDeliveries = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM sc.outbound_delivery d
+                JOIN public.fin_invoice i ON i.id = d.invoice_id AND i.outbound_delivery_id = d.id
+                WHERE d.status <> 'CANCELLED'
+                """, Long.class);
+        Long batchInvoices = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM public.fin_invoice
+                WHERE outbound_delivery_id IS NOT NULL OR sales_order_id IS NOT NULL
+                """, Long.class);
+        Long linkedBatchInvoices = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM public.fin_invoice i
+                JOIN sc.outbound_delivery d ON d.id = i.outbound_delivery_id AND d.invoice_id = i.id
+                WHERE i.outbound_delivery_id IS NOT NULL OR i.sales_order_id IS NOT NULL
+                """, Long.class);
+        long td = totalDeliveries == null ? 0 : totalDeliveries;
+        long ld = linkedDeliveries == null ? 0 : linkedDeliveries;
+        long bi = batchInvoices == null ? 0 : batchInvoices;
+        long lb = linkedBatchInvoices == null ? 0 : linkedBatchInvoices;
+        long ti = totalInvoices == null ? 0 : totalInvoices;
+        boolean pass = td > 0 && ld == td && bi > 0 && lb == bi;
+        String status = pass ? "PASS" : ((ld > 0 || lb > 0) ? "WARN" : "FAIL");
         return check("FIN_BATCH_COVERAGE", "财务发票批次成本覆盖",
-                status, l + "/" + t,
-                "已关联出库批次的发票占比；未关联发票仍按标准成本估算，真实上线应补齐发票—出库—批次链路。");
+                status, "出库单 " + ld + "/" + td + "，批次发票 " + lb + "/" + bi + "（总发票 " + ti + "）",
+                "出库单与发票双向关联（outbound_delivery.invoice_id ↔ fin_invoice.outbound_delivery_id）。"
+                        + "批次发票口径为关联销售订单/出库单的发票；历史无出库单的普通销售发票不计入批次覆盖，"
+                        + "如出现未关联批次发票/出库单，可调用 POST /api/v1/finance/batch-links/sync 回写。");
     }
 
     private Map<String, Object> checkBatchCostMismatch() {

@@ -2,14 +2,18 @@ package com.jiangwei.ragkb.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jiangwei.ragkb.dto.RagResponse;
+import com.jiangwei.ragkb.exception.BizException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeoutException;
 
 @Service
 @RequiredArgsConstructor
@@ -25,6 +29,9 @@ public class StreamingRagService {
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper;
     private final TokenMetrics tokenMetrics;
+
+    @Value("${rag.stream.timeout-seconds:90}")
+    private long streamTimeoutSeconds;
 
     /**
      * 流式 RAG 查询，通过 SSE 推送结果。
@@ -67,6 +74,7 @@ public class StreamingRagService {
                     .user(question)
                     .stream()
                     .content()
+                    .timeout(Duration.ofSeconds(Math.max(5, streamTimeoutSeconds)))
                     .doOnNext(token -> {
                         try {
                             fullAnswer.append(token);
@@ -98,12 +106,16 @@ public class StreamingRagService {
 
         } catch (Exception e) {
             log.error("[StreamRAG] 流式生成失败：{}", e.getMessage(), e);
+            boolean timeout = isTimeout(e);
+            int code = timeout ? 504 : 503;
+            String message = timeout ? "回答生成超时，请稍后重试" : "回答生成失败，请稍后重试";
             try {
                 emitter.send(SseEmitter.event()
                         .name("error")
-                        .data("{\"message\":\"生成失败：" + e.getMessage() + "\"}"));
+                        .data(objectMapper.writeValueAsString(java.util.Map.of(
+                                "code", code, "message", message))));
                 emitter.complete();
-            } catch (IOException ignored) {}
+            } catch (Exception ignored) {}
         }
     }
 
@@ -113,6 +125,9 @@ public class StreamingRagService {
     public RagResponse syncQuery(String question, List<Long> kbIds, String sessionId) {
         long start = System.currentTimeMillis();
 
+        if (question == null || question.isBlank()) {
+            throw BizException.badRequest("问题不能为空");
+        }
         var candidates = enhancedRetriever.retrieveWithHyde(question, kbIds, 20);
         var reranked = rerankerService.rerank(question, candidates, 5);
         var filtered = confidenceFilter.filter(reranked);
@@ -123,11 +138,20 @@ public class StreamingRagService {
         String context = buildContext(trimmed);
         String systemPrompt = RagPromptTemplate.buildSystemPrompt(context, trimmed.size());
 
-        String answer = chatClient.prompt()
-                .system(systemPrompt)
-                .user(question)
-                .call()
-                .content();
+        String answer;
+        try {
+            answer = chatClient.prompt()
+                    .system(systemPrompt)
+                    .user(question)
+                    .call()
+                    .content();
+        } catch (Exception e) {
+            log.error("[StreamRAG] 同步生成失败：{}", e.getMessage(), e);
+            if (isTimeout(e)) {
+                throw new BizException(504, "回答生成超时，请稍后重试");
+            }
+            throw new BizException(503, "回答生成失败，请稍后重试");
+        }
 
         int genTokens = contextTrimmer.countTokens(answer);
         tokenMetrics.recordGenerationTokens(genTokens);
@@ -164,4 +188,18 @@ public class StreamingRagService {
     }
 
     record DonePayload(List<RagResponse.Source> sources, int latencyMs) {}
+
+    private boolean isTimeout(Throwable e) {
+        Throwable current = e;
+        while (current != null) {
+            if (current instanceof TimeoutException
+                    || current.getClass().getSimpleName().contains("Timeout")
+                    || (current.getMessage() != null
+                    && current.getMessage().toLowerCase().contains("timeout"))) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
 }

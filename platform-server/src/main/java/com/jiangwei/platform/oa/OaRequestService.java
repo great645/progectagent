@@ -2,9 +2,11 @@ package com.jiangwei.platform.oa;
 
 import cn.dev33.satoken.stp.StpUtil;
 import com.jiangwei.platform.audit.AuditLogService;
+import com.jiangwei.platform.finance.PayrollWorkflowService;
 import com.jiangwei.platform.org.ApprovalRouteService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -12,7 +14,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
@@ -24,16 +29,19 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * OA 申请：请假、权限申请、晋升、调薪、其他行政事项。
  * 审批路由解析到具体员工（直属上级/部门负责人/HR/IT/财务/CEO）。
  *
- * P0 修复：
- * - 建单类型白名单、日期/天数/标题校验、部门由员工派生、编号用序列；
- * - 无可用审批人直接阻断，不再静默生成空的 MANAGEMENT 节点；
- * - 审批校验状态/步骤/决策枚举/指定审批人/自批，CAS 更新并检查影响行数；
- * - 列表按角色与组织关系裁剪（本人/待我审批/本部门与下属）。
+ * WP2.1 新增：
+ * - 结构化表单：PROMOTION(targetPositionId/targetJobLevel)、
+ *   SALARY_ADJUST(targetAmount/adjustmentType/periodMonth)、PERMISSION(permissionCode)；
+ * - 终审通过在同一事务/行锁内回写：
+ *   PROMOTION 更新 org.employee 岗位/职级并写 org.employee_change；
+ *   SALARY_ADJUST 通过 PayrollWorkflowService 生成 PENDING_FINANCE 工资调整单（sourceType=OA，sourceId=申请 id，去重）；
+ *   LEAVE/OTHER/PERMISSION 仅记录审批结果与审计（无考勤/统一授权表时不伪造业务）。
  */
 @Service
 @RequiredArgsConstructor
@@ -42,10 +50,19 @@ public class OaRequestService {
     private static final Set<String> REQUEST_TYPES =
             Set.of("LEAVE", "PERMISSION", "PROMOTION", "SALARY_ADJUST", "OTHER");
     private static final Set<String> DECISIONS = Set.of("APPROVED", "REJECTED");
+    private static final Set<String> ADJUSTMENT_TYPES = Set.of("BONUS", "SALARY", "CLAWBACK", "DEDUCTION");
+    private static final Pattern JOB_LEVEL_PATTERN = Pattern.compile("^P[4-9]$");
+    private static final Pattern MONTH_PATTERN = Pattern.compile("^\\d{4}-(0[1-9]|1[0-2])$");
+    private static final Pattern PERMISSION_CODE_PATTERN = Pattern.compile("^[A-Za-z][A-Za-z0-9_.:-]{1,79}$");
+    private static final BigDecimal MAX_AMOUNT = new BigDecimal("100000000");
 
     private final JdbcTemplate jdbcTemplate;
     private final AuditLogService auditLogService;
     private final ApprovalRouteService approvalRouteService;
+    private final PayrollWorkflowService payrollWorkflowService;
+
+    private record Writeback(String type, Long refId, String status, String detail) {
+    }
 
     public List<Map<String, Object>> list() {
         return list(null);
@@ -179,6 +196,57 @@ public class OaRequestService {
         BigDecimal days = decimal(body.get("days"), "天数");
         days = validateDatesAndDays(type, startDate, endDate, days);
 
+        Long targetPositionId = number(body.get("targetPositionId"), "目标岗位");
+        String targetJobLevel = nullableUpper(body.get("targetJobLevel"));
+        BigDecimal targetAmount = decimal(body.get("targetAmount"), "目标金额");
+        String adjustmentType = nullableUpper(body.get("adjustmentType"));
+        LocalDate periodMonth = resolvePeriodMonth(body.get("periodMonth"), startDate);
+        String permissionCode = nullableUpper(body.get("permissionCode"));
+
+        if ("PROMOTION".equals(type)) {
+            if (targetPositionId == null) {
+                throw bad("晋升申请需填写目标岗位 targetPositionId");
+            }
+            if (targetJobLevel == null || !JOB_LEVEL_PATTERN.matcher(targetJobLevel).matches()) {
+                throw bad("晋升申请需填写合法目标职级 targetJobLevel（P4-P9）");
+            }
+        } else {
+            targetPositionId = null;
+            targetJobLevel = null;
+        }
+        if ("SALARY_ADJUST".equals(type)) {
+            if (targetAmount == null) {
+                throw bad("调薪申请需填写目标金额 targetAmount");
+            }
+            if (targetAmount.signum() <= 0) {
+                throw bad("调薪金额必须大于 0");
+            }
+            if (targetAmount.stripTrailingZeros().scale() > 2) {
+                throw bad("调薪金额最多保留两位小数");
+            }
+            if (targetAmount.compareTo(MAX_AMOUNT) > 0) {
+                throw bad("调薪金额超出允许范围");
+            }
+            targetAmount = targetAmount.setScale(2, RoundingMode.HALF_UP);
+            if (adjustmentType == null || !ADJUSTMENT_TYPES.contains(adjustmentType)) {
+                throw bad("调薪类型 adjustmentType 仅支持 BONUS/SALARY/CLAWBACK/DEDUCTION");
+            }
+            if (periodMonth == null) {
+                throw bad("调薪申请需填写期间 periodMonth（YYYY-MM）");
+            }
+        } else {
+            targetAmount = null;
+            adjustmentType = null;
+            periodMonth = null;
+        }
+        if ("PERMISSION".equals(type)) {
+            if (permissionCode == null || !PERMISSION_CODE_PATTERN.matcher(permissionCode).matches()) {
+                throw bad("权限申请需填写合法权限码 permissionCode（2-80位字母/数字/_.:-）");
+            }
+        } else {
+            permissionCode = null;
+        }
+
         long userId = StpUtil.getLoginIdAsLong();
         Map<String, Object> employee = currentEmployee(userId);
         if (employee == null) {
@@ -191,6 +259,9 @@ public class OaRequestService {
                     "仅在职员工可以发起 OA 申请");
         }
         long employeeId = ((Number) employee.get("id")).longValue();
+        if ("PROMOTION".equals(type)) {
+            validatePromotionTarget(employeeId, employee, targetPositionId, targetJobLevel);
+        }
         Object departmentIdObj = employee.get("department_id");
         if (departmentIdObj == null) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
@@ -218,12 +289,15 @@ public class OaRequestService {
                 INSERT INTO oa.request
                 (request_no, request_type, title, content, applicant_id, applicant_name,
                  applicant_employee_id, department_code, start_date, end_date, days,
+                 target_position_id, target_job_level, target_amount, adjustment_type, period_month, permission_code,
                  status, current_step, total_steps)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::date, ?::date, ?, 'PENDING', 1, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::date, ?::date, ?, ?, ?, ?, ?, ?::date, ?, 'PENDING', 1, ?)
                 RETURNING id
                 """, Long.class,
                 requestNo, type, title, content, userId, applicantName, employeeId,
-                departmentCode, startDate, endDate, days, totalSteps);
+                departmentCode, startDate, endDate, days,
+                targetPositionId, targetJobLevel, targetAmount, adjustmentType, periodMonth, permissionCode,
+                totalSteps);
 
         int stepNo = 1;
         for (Map<String, Object> person : route) {
@@ -326,11 +400,16 @@ public class OaRequestService {
         int actualTotal = maxStep == null ? totalSteps : Math.max(maxStep, 1);
         String resultStatus;
         int resultStep;
+        Writeback writeback = null;
         if (rejected) {
+            writeback = new Writeback(null, null, "NO_WRITEBACK", "审批驳回，无业务回写");
             int updated = jdbcTemplate.update("""
-                    UPDATE oa.request SET status = 'REJECTED', finished_at = now()
+                    UPDATE oa.request
+                    SET status = 'REJECTED', finished_at = now(),
+                        writeback_type = NULL, writeback_ref_id = NULL,
+                        writeback_status = ?, writeback_detail = ?, writeback_at = now()
                     WHERE id = ? AND status = 'PENDING' AND current_step = ?
-                    """, id, currentStep);
+                    """, writeback.status(), writeback.detail(), id, currentStep);
             if (updated != 1) {
                 throw conflict("申请状态已变化，请刷新后重试");
             }
@@ -347,18 +426,27 @@ public class OaRequestService {
             resultStatus = "PENDING";
             resultStep = currentStep + 1;
         } else {
+            // 终审：先在同一事务内完成业务回写，再以 CAS 落审批终态；任一步失败整体回滚
+            writeback = performWriteback(row, id, actorUserId(userId), actorName);
             int updated = jdbcTemplate.update("""
-                    UPDATE oa.request SET status = 'APPROVED', finished_at = now()
+                    UPDATE oa.request
+                    SET status = 'APPROVED', finished_at = now(),
+                        writeback_type = ?, writeback_ref_id = ?, writeback_status = ?,
+                        writeback_detail = ?, writeback_at = now()
                     WHERE id = ? AND status = 'PENDING' AND current_step = ?
-                    """, id, currentStep);
+                    """, writeback.type(), writeback.refId(), writeback.status(),
+                    truncate(writeback.detail(), 500), id, currentStep);
             if (updated != 1) {
                 throw conflict("申请状态已变化，请刷新后重试");
             }
             resultStatus = "APPROVED";
             resultStep = currentStep;
         }
-        auditLogService.log("OA_APPROVE", "oa.request", id,
-                "OA审批 " + row.get("request_no") + "：" + normalizedDecision + "，" + safeComment);
+        String auditMessage = "OA审批 " + row.get("request_no") + "：" + normalizedDecision
+                + "，意见：" + safeComment + "；before=PENDING,after=" + resultStatus
+                + (writeback == null || writeback.type() == null ? ""
+                    : "；writeback=" + writeback.type() + ":" + writeback.refId() + ":" + writeback.status());
+        auditLogService.log("OA_APPROVE", "oa.request", id, auditMessage);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
         result.put("status", resultStatus);
@@ -366,7 +454,278 @@ public class OaRequestService {
         result.put("totalSteps", actualTotal);
         result.put("decision", normalizedDecision);
         result.put("comment", safeComment);
+        result.put("writebackType", writeback == null ? null : writeback.type());
+        result.put("writebackRefId", writeback == null ? null : writeback.refId());
+        result.put("writebackStatus", writeback == null ? null : writeback.status());
+        result.put("writebackDetail", writeback == null ? null : writeback.detail());
         return result;
+    }
+
+    private long actorUserId(long userId) {
+        return userId;
+    }
+
+    private Writeback performWriteback(Map<String, Object> row, long requestId, long actorUserId, String actorName) {
+        String type = String.valueOf(row.get("request_type"));
+        return switch (type) {
+            case "PROMOTION" -> writebackPromotion(row, requestId, actorUserId, actorName);
+            case "SALARY_ADJUST" -> writebackSalary(row, requestId);
+            case "LEAVE" -> writebackLeave(row, requestId);
+            case "PERMISSION" -> writebackPermission(row, requestId);
+            case "OTHER" -> writebackOther(row, requestId);
+            default -> new Writeback("RECORD_ONLY", null, "RECORDED", "未知申请类型仅记录审批结果");
+        };
+    }
+
+    private Writeback writebackPromotion(Map<String, Object> row, long requestId, long actorUserId, String actorName) {
+        Long employeeId = asLong(row.get("applicant_employee_id"));
+        if (employeeId == null) {
+            throw unprocessable("晋升申请缺少申请人员工档案，无法回写");
+        }
+        Long targetPositionId = asLong(row.get("target_position_id"));
+        String targetJobLevel = nullableUpper(row.get("target_job_level"));
+        if (targetPositionId == null || targetJobLevel == null) {
+            throw unprocessable("晋升申请缺少目标岗位/目标职级，无法回写（请驳回后按新表单重新提交）");
+        }
+        List<Long> existing = jdbcTemplate.queryForList("""
+                SELECT id FROM org.employee_change
+                WHERE change_type = 'PROMOTION' AND source_type = 'OA' AND source_id = ?
+                """, Long.class, requestId);
+        if (!existing.isEmpty()) {
+            return new Writeback("EMPLOYEE_PROMOTION", existing.get(0), "APPLIED", "晋升回写已存在（幂等）");
+        }
+        List<Map<String, Object>> employees = jdbcTemplate.queryForList(
+                "SELECT * FROM org.employee WHERE id = ? FOR UPDATE", employeeId);
+        if (employees.isEmpty()) {
+            throw unprocessable("申请人员工档案不存在，无法回写晋升");
+        }
+        Map<String, Object> employee = employees.get(0);
+        if (!"ACTIVE".equalsIgnoreCase(String.valueOf(employee.get("status")))) {
+            throw unprocessable("员工非在职状态，无法回写晋升");
+        }
+        Map<String, Object> targetPosition = validatePromotionTarget(employeeId, employee,
+                targetPositionId, targetJobLevel);
+        Long beforePositionId = asLong(employee.get("position_id"));
+        String beforeJobLevel = nullableUpper(employee.get("job_level"));
+        Long beforeManagerId = asLong(employee.get("manager_id"));
+        int updated = jdbcTemplate.update("""
+                UPDATE org.employee SET position_id = ?, job_level = ?, updated_at = now()
+                WHERE id = ?
+                """, targetPositionId, targetJobLevel, employeeId);
+        if (updated != 1) {
+            throw conflict("员工组织信息已变化，晋升回写失败");
+        }
+        String reason = truncate("OA " + row.get("request_no") + "：" + text(row.get("title"))
+                + (text(row.get("content")).isBlank() ? "" : "；" + text(row.get("content"))), 500);
+        Long historyId;
+        try {
+            historyId = jdbcTemplate.queryForObject("""
+                    INSERT INTO org.employee_change
+                    (employee_id, change_type, before_position_id, after_position_id,
+                     before_job_level, after_job_level, before_manager_id, after_manager_id,
+                     source_type, source_id, reason, operator_user_id, operator_name)
+                    VALUES (?, 'PROMOTION', ?, ?, ?, ?, ?, ?, 'OA', ?, ?, ?, ?)
+                    RETURNING id
+                    """, Long.class, employeeId, beforePositionId, targetPositionId,
+                    beforeJobLevel, targetJobLevel, beforeManagerId, beforeManagerId,
+                    requestId, reason, actorUserId, actorName);
+        } catch (DuplicateKeyException e) {
+            List<Long> again = jdbcTemplate.queryForList("""
+                    SELECT id FROM org.employee_change
+                    WHERE change_type = 'PROMOTION' AND source_type = 'OA' AND source_id = ?
+                    """, Long.class, requestId);
+            if (again.isEmpty()) {
+                throw conflict("晋升回写冲突，请重试");
+            }
+            return new Writeback("EMPLOYEE_PROMOTION", again.get(0), "APPLIED", "晋升回写已存在（幂等）");
+        }
+        String positionName = targetPosition.get("name") == null ? String.valueOf(targetPositionId)
+                : String.valueOf(targetPosition.get("name"));
+        String detail = "晋升回写：岗位 " + beforePositionId + "→" + targetPositionId + "（" + positionName
+                + "），职级 " + beforeJobLevel + "→" + targetJobLevel;
+        auditLogService.log("OA_PROMOTION_WRITEBACK", "org.employee", employeeId,
+                "OA晋升 " + row.get("request_no") + "：beforePosition=" + beforePositionId
+                        + ",beforeJobLevel=" + beforeJobLevel + "; afterPosition=" + targetPositionId
+                        + ",afterJobLevel=" + targetJobLevel + "; historyId=" + historyId
+                        + "; manager=" + beforeManagerId);
+        return new Writeback("EMPLOYEE_PROMOTION", historyId, "APPLIED", detail);
+    }
+
+    private Writeback writebackSalary(Map<String, Object> row, long requestId) {
+        Long employeeId = asLong(row.get("applicant_employee_id"));
+        if (employeeId == null) {
+            throw unprocessable("调薪申请缺少申请人员工档案，无法回写");
+        }
+        BigDecimal targetAmount = asDecimal(row.get("target_amount"));
+        String adjustmentType = nullableUpper(row.get("adjustment_type"));
+        LocalDate periodDate = asLocalDate(row.get("period_month"));
+        if (targetAmount == null || targetAmount.signum() <= 0 || adjustmentType == null
+                || !ADJUSTMENT_TYPES.contains(adjustmentType) || periodDate == null) {
+            throw unprocessable("调薪申请缺少合法金额/类型/期间，无法回写");
+        }
+        List<Map<String, Object>> existing = jdbcTemplate.queryForList("""
+                SELECT id, adjustment_no, status FROM fin.payroll_adjustment
+                WHERE source_type = 'OA' AND source_id = ?
+                """, requestId);
+        if (!existing.isEmpty()) {
+            Map<String, Object> ex = existing.get(0);
+            return new Writeback("PAYROLL_ADJUSTMENT", asLong(ex.get("id")),
+                    String.valueOf(ex.getOrDefault("status", "PENDING_FINANCE")),
+                    "工资调整单已存在（幂等）：" + ex.get("adjustment_no"));
+        }
+        List<Map<String, Object>> employees = jdbcTemplate.queryForList(
+                "SELECT * FROM org.employee WHERE id = ? FOR UPDATE", employeeId);
+        if (employees.isEmpty()) {
+            throw unprocessable("申请人员工档案不存在，无法回写工资调整");
+        }
+        Map<String, Object> employee = employees.get(0);
+        if (!"ACTIVE".equalsIgnoreCase(String.valueOf(employee.get("status")))) {
+            throw unprocessable("员工非在职状态，无法回写工资调整");
+        }
+        Long repId = asLong(employee.get("user_id"));
+        String period = YearMonth.from(periodDate).toString();
+        BigDecimal signedAmount = ("CLAWBACK".equals(adjustmentType) || "DEDUCTION".equals(adjustmentType))
+                ? targetAmount.negate() : targetAmount;
+        String reason = truncate("OA " + row.get("request_no") + " " + text(row.get("title"))
+                + (text(row.get("content")).isBlank() ? "" : "；" + text(row.get("content"))), 300);
+        Map<String, Object> created;
+        try {
+            created = payrollWorkflowService.createAdjustmentFromSource(
+                    employeeId, repId, period, adjustmentType, signedAmount, reason, "OA", requestId);
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "工资调整回写失败：" + e.getMessage());
+        }
+        if (created == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "工资调整回写失败");
+        }
+        Long adjustmentId = asLong(created.get("id"));
+        if (adjustmentId == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "工资调整回写失败：未返回调整单 id");
+        }
+        String adjustmentNo = created.get("adjustmentNo") == null ? null : String.valueOf(created.get("adjustmentNo"));
+        String adjustmentStatus = created.get("status") == null ? null : String.valueOf(created.get("status"));
+        if (adjustmentNo == null || adjustmentStatus == null) {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT adjustment_no, status FROM fin.payroll_adjustment WHERE id = ?", adjustmentId);
+            if (!rows.isEmpty()) {
+                adjustmentNo = adjustmentNo == null ? String.valueOf(rows.get(0).get("adjustment_no")) : adjustmentNo;
+                adjustmentStatus = adjustmentStatus == null ? String.valueOf(rows.get(0).get("status")) : adjustmentStatus;
+            }
+        }
+        if (adjustmentStatus == null) {
+            adjustmentStatus = "PENDING_FINANCE";
+        }
+        boolean existed = Boolean.TRUE.equals(created.get("existing"));
+        String detail = (existed ? "工资调整单已存在：" : "已生成工资调整单：") + adjustmentNo
+                + "（" + adjustmentType + "，" + period + "，" + signedAmount.toPlainString()
+                + "，状态 " + adjustmentStatus + "，sourceType=OA，sourceId=" + requestId + "）";
+        auditLogService.log("OA_SALARY_WRITEBACK", "fin.payroll_adjustment", adjustmentId,
+                "OA调薪 " + row.get("request_no") + "：before=none; after=id=" + adjustmentId
+                        + ",no=" + adjustmentNo + ",status=" + adjustmentStatus
+                        + ",type=" + adjustmentType + ",amount=" + signedAmount.toPlainString()
+                        + ",period=" + period + ",sourceType=OA,sourceId=" + requestId);
+        return new Writeback("PAYROLL_ADJUSTMENT", adjustmentId, adjustmentStatus, detail);
+    }
+
+    private Writeback writebackLeave(Map<String, Object> row, long requestId) {
+        String detail = "请假记录：" + displayDate(row.get("start_date")) + " 至 "
+                + displayDate(row.get("end_date")) + "，共 " + displayNumber(row.get("days"))
+                + " 天（无考勤表，仅写入 OA 审批结果与审计，不生成考勤）";
+        auditLogService.log("OA_LEAVE_RECORD", "oa.request", requestId,
+                "OA请假 " + row.get("request_no") + " 终审通过：" + detail);
+        return new Writeback("LEAVE_RECORD", null, "RECORDED", detail);
+    }
+
+    private Writeback writebackPermission(Map<String, Object> row, long requestId) {
+        String code = nullableUpper(row.get("permission_code"));
+        String detail = (code == null ? "未提供权限码" : "权限码 " + code)
+                + " 的权限申请审批通过；当前无统一权限授权机制，仅记录审批结果，未实际授权";
+        auditLogService.log("OA_PERMISSION_RECORD", "oa.request", requestId,
+                "OA权限申请 " + row.get("request_no") + " 终审通过：" + detail);
+        return new Writeback("PERMISSION_RECORD", null, "RECORDED", detail);
+    }
+
+    private Writeback writebackOther(Map<String, Object> row, long requestId) {
+        String detail = "其他行政事项终审通过，仅记录 OA 审批结果";
+        auditLogService.log("OA_OTHER_RECORD", "oa.request", requestId,
+                "OA其他申请 " + row.get("request_no") + " 终审通过：" + detail);
+        return new Writeback("RECORD_ONLY", null, "RECORDED", detail);
+    }
+
+    private Map<String, Object> validatePromotionTarget(long employeeId, Map<String, Object> employee,
+                                                         Long targetPositionId, String targetJobLevel) {
+        List<Map<String, Object>> positions = jdbcTemplate.queryForList(
+                "SELECT id, code, name, job_level, status FROM org.position WHERE id = ?", targetPositionId);
+        if (positions.isEmpty()) {
+            throw bad("目标岗位不存在");
+        }
+        Map<String, Object> position = positions.get(0);
+        if (position.get("status") != null
+                && !"ACTIVE".equalsIgnoreCase(String.valueOf(position.get("status")))) {
+            throw bad("目标岗位已停用");
+        }
+        String positionLevel = nullableUpper(position.get("job_level"));
+        if (positionLevel == null || !positionLevel.equals(targetJobLevel)) {
+            throw bad("目标职级与目标岗位职级不一致");
+        }
+        int currentLevel = levelValue(employee.get("job_level"));
+        int targetLevel = levelValue(targetJobLevel);
+        if (currentLevel > 0 && targetLevel < currentLevel) {
+            throw bad("晋升目标职级不能低于当前职级");
+        }
+        Long managerId = asLong(employee.get("manager_id"));
+        if (managerId != null && managerId == employeeId) {
+            throw bad("汇报关系异常：直属上级不能为本人");
+        }
+        if (targetLevel >= 7) {
+            long ceoId = requireCeoEmployeeId();
+            String positionCode = String.valueOf(position.get("code"));
+            if (targetLevel == 9) {
+                if (!"P-EXEC".equals(positionCode) || managerId != null) {
+                    throw bad("P9 总经理仅支持现任总经理岗位且汇报关系为空");
+                }
+            } else if (managerId == null || managerId.longValue() != ceoId) {
+                throw bad("P7/P8 晋升要求直属上级为 CEO，请先调整汇报关系");
+            }
+        } else if (managerId != null) {
+            List<Map<String, Object>> managers = jdbcTemplate.queryForList(
+                    "SELECT id, status FROM org.employee WHERE id = ?", managerId);
+            if (managers.isEmpty()
+                    || !"ACTIVE".equalsIgnoreCase(String.valueOf(managers.get(0).get("status")))) {
+                throw bad("直属上级不存在或非在职");
+            }
+        }
+        return position;
+    }
+
+    private long requireCeoEmployeeId() {
+        List<Long> ids = jdbcTemplate.queryForList(
+                "SELECT id FROM org.employee WHERE employee_no = ?", Long.class, "E-EXEC-01");
+        if (ids.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "缺少 CEO 员工档案，无法校验汇报关系");
+        }
+        return ids.get(0);
+    }
+
+    private LocalDate resolvePeriodMonth(Object periodMonthObj, LocalDate startDate) {
+        String raw = nullableText(periodMonthObj);
+        if (raw != null) {
+            if (!MONTH_PATTERN.matcher(raw).matches()) {
+                throw bad("期间格式错误，应为 YYYY-MM");
+            }
+            try {
+                YearMonth ym = YearMonth.parse(raw);
+                if (ym.getYear() < 2000 || ym.getYear() > 2100) {
+                    throw bad("期间年份必须在 2000-2100 之间");
+                }
+                return ym.atDay(1);
+            } catch (DateTimeParseException e) {
+                throw bad("期间格式错误，应为 YYYY-MM");
+            }
+        }
+        return startDate == null ? null : startDate.withDayOfMonth(1);
     }
 
     private BigDecimal validateDatesAndDays(String type, LocalDate startDate, LocalDate endDate, BigDecimal days) {
@@ -407,7 +766,8 @@ public class OaRequestService {
 
     private Map<String, Object> currentEmployee(long userId) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT id, name, department_id, status FROM org.employee
+                SELECT id, name, department_id, status, position_id, job_level, manager_id, user_id
+                FROM org.employee
                 WHERE user_id = ? ORDER BY id LIMIT 1
                 """, userId);
         return rows.isEmpty() ? null : rows.get(0);
@@ -428,8 +788,36 @@ public class OaRequestService {
         }
     }
 
+    private int levelValue(Object raw) {
+        if (raw == null) {
+            return 0;
+        }
+        String s = String.valueOf(raw).trim().toUpperCase(Locale.ROOT);
+        if (s.length() >= 2 && s.charAt(0) == 'P') {
+            try {
+                return Integer.parseInt(s.substring(1));
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        try {
+            return Integer.parseInt(s);
+        } catch (NumberFormatException ignored) {
+            return 0;
+        }
+    }
+
     private String text(Object o) {
         return o == null ? "" : String.valueOf(o).trim();
+    }
+
+    private String nullableText(Object o) {
+        return o == null || String.valueOf(o).isBlank() ? null : String.valueOf(o).trim();
+    }
+
+    private String nullableUpper(Object o) {
+        String s = nullableText(o);
+        return s == null ? null : s.toUpperCase(Locale.ROOT);
     }
 
     private LocalDate date(Object o, String label) {
@@ -455,8 +843,91 @@ public class OaRequestService {
         }
     }
 
+    private Long number(Object o, String label) {
+        if (o == null || String.valueOf(o).isBlank()) {
+            return null;
+        }
+        try {
+            return new BigDecimal(String.valueOf(o).trim()).longValueExact();
+        } catch (Exception e) {
+            throw bad(label + "格式错误");
+        }
+    }
+
+    private Long asLong(Object o) {
+        if (o == null) {
+            return null;
+        }
+        if (o instanceof Number n) {
+            return n.longValue();
+        }
+        try {
+            return new BigDecimal(String.valueOf(o).trim()).longValueExact();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private BigDecimal asDecimal(Object o) {
+        if (o == null) {
+            return null;
+        }
+        try {
+            return new BigDecimal(String.valueOf(o).trim());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private LocalDate asLocalDate(Object o) {
+        if (o == null) {
+            return null;
+        }
+        try {
+            if (o instanceof java.sql.Date d) {
+                return d.toLocalDate();
+            }
+            if (o instanceof LocalDate d) {
+                return d;
+            }
+            if (o instanceof Timestamp t) {
+                return t.toLocalDateTime().toLocalDate();
+            }
+            String s = String.valueOf(o).trim();
+            return LocalDate.parse(s.length() >= 10 ? s.substring(0, 10) : s);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String displayDate(Object o) {
+        LocalDate d = asLocalDate(o);
+        return d == null ? "未填" : d.toString();
+    }
+
+    private String displayNumber(Object o) {
+        BigDecimal d = asDecimal(o);
+        if (d == null) {
+            return "0";
+        }
+        return d.stripTrailingZeros().scale() < 0
+                ? d.setScale(0).toPlainString() : d.stripTrailingZeros().toPlainString();
+    }
+
+    private String truncate(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        String cleaned = s.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ');
+        return cleaned.length() <= max ? cleaned : cleaned.substring(0, max);
+    }
+
     private ResponseStatusException bad(String message) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    private ResponseStatusException unprocessable(String message) {
+        return new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, message);
     }
 
     private ResponseStatusException conflict(String message) {

@@ -1,6 +1,7 @@
 package com.jiangwei.ragkb.service;
 
 import com.jiangwei.ragkb.dto.KnowledgeBaseCreateRequest;
+import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.ragkb.dto.KnowledgeBaseVO;
 import com.jiangwei.ragkb.entity.KbDocument;
 import com.jiangwei.ragkb.entity.KbPermission;
@@ -64,6 +65,8 @@ class KnowledgeBaseServiceTest {
     private MinioStorageService minioService;
     @Mock
     private IndexService indexService;
+    @Mock
+    private AuditLogService auditLogService;
 
     @InjectMocks
     private KnowledgeBaseService kbService;

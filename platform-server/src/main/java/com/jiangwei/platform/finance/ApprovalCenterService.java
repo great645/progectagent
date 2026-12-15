@@ -40,6 +40,8 @@ public class ApprovalCenterService {
                        (SELECT s.comment FROM public.biz_approval_step s
                         WHERE s.approval_id = b.id ORDER BY s.step_no DESC LIMIT 1) AS info
                 FROM public.biz_approval b
+                WHERE COALESCE(b.biz_type, '') NOT IN ('OA', 'OA_REQUEST')
+                  AND UPPER(COALESCE(b.type, '')) NOT IN ('OA', 'OA_REQUEST')
                 """).forEach(r -> rows.add(row("GENERIC", "BUSINESS", String.valueOf(r.get("type")), r, "申请人", "审批单")));
 
         jdbcTemplate.queryForList("""
@@ -78,6 +80,7 @@ public class ApprovalCenterService {
         jdbcTemplate.queryForList("""
                 SELECT r.id, r.request_no, r.request_type, r.title, r.content, r.applicant_name AS applicant,
                        r.status, r.current_step, r.total_steps, r.submitted_at, r.finished_at AS approved_at,
+                       r.writeback_type, r.writeback_ref_id, r.writeback_status, r.writeback_detail, r.writeback_at,
                        (SELECT COALESCE(s.approver, s.step_role) FROM oa.request_step s
                         WHERE s.request_id = r.id AND s.step_no = r.current_step LIMIT 1) AS approver
                 FROM oa.request r
@@ -127,6 +130,11 @@ public class ApprovalCenterService {
         m.put("info", r.get("info") != null ? r.get("info")
                 : r.get("content") != null ? r.get("content")
                 : r.get("reason") != null ? r.get("reason") : "");
+        m.put("writebackType", r.get("writeback_type"));
+        m.put("writebackRefId", r.get("writeback_ref_id"));
+        m.put("writebackStatus", r.get("writeback_status"));
+        m.put("writebackDetail", r.get("writeback_detail"));
+        m.put("writebackAt", r.get("writeback_at"));
         return m;
     }
 

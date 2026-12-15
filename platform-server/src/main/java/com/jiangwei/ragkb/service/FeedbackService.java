@@ -1,5 +1,6 @@
 package com.jiangwei.ragkb.service;
 
+import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.ragkb.entity.*;
 import com.jiangwei.ragkb.exception.BizException;
 import com.jiangwei.ragkb.repository.*;
@@ -9,6 +10,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 
 @Service
@@ -20,6 +23,7 @@ public class FeedbackService {
     private final ChatMessageRepository messageRepository;
     private final EvalDatasetRepository datasetRepository;
     private final ChatSessionRepository sessionRepository;
+    private final AuditLogService auditLogService;
 
     /**
      * 提交用户反馈（点赞/点踩）。
@@ -63,6 +67,13 @@ public class FeedbackService {
             log.info("[Feedback] 差评记录，候选加入评估集：messageId={}", messageId);
             // 这里只记录日志，实际需要一个管理后台人工审核后才加入 eval_dataset
         }
+
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("message", "提交知识库问答反馈");
+        detail.put("messageId", messageId);
+        detail.put("feedback", feedback);
+        detail.put("hasComment", comment != null && !comment.isBlank());
+        auditLogService.logStrictAs(userId, "KB_FEEDBACK", "chat_message", messageId, detail);
 
         log.info("[Feedback] 反馈已记录：messageId={}，feedback={}，userId={}",
                 messageId, feedback, UserContext.getUserId());

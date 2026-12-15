@@ -87,12 +87,16 @@ public class AuthController {
 
     @PostMapping("/login")
     public ApiResponse<Map<String, Object>> login(@RequestBody LoginRequest req) {
+        if (req == null || req.getUsername() == null || req.getUsername().isBlank()
+                || req.getPassword() == null) {
+            return loginFailed(req == null ? null : req.getUsername(), "missing_credentials");
+        }
         // 1) 平台用户（知识库 / 管理员）
         Optional<SysUser> sysOpt = sysUserRepository.findByUsername(req.getUsername());
         if (sysOpt.isPresent()) {
             SysUser u = sysOpt.get();
             if (!PasswordEncoder.matches(req.getPassword(), u.getPasswordHash())) {
-                return ApiResponse.error(401, "用户名或密码错误");
+                return loginFailed(req.getUsername(), "wrong_password");
             }
             // 销售角色统一走销售登录响应（需要 repId / regionId / displayName）
             if (u.getRole() != null && u.getRole().startsWith("SALES_")) {
@@ -109,7 +113,7 @@ public class AuthController {
             SalesRep rep = repOpt.get();
             if (rep.getPasswordHash() == null
                     || !PasswordEncoder.matches(req.getPassword(), rep.getPasswordHash())) {
-                return ApiResponse.error(401, "用户名或密码错误");
+                return loginFailed(req.getUsername(), "wrong_password");
             }
             return buildSalesLoginResponse(rep);
         }
@@ -117,7 +121,7 @@ public class AuthController {
         // 3) 演示账号（demo 兼容）
         UserProfile profile = DEMO_USERS.get(req.getUsername());
         if (profile == null || !"demo123".equals(req.getPassword())) {
-            return ApiResponse.error(401, "用户名或密码错误");
+            return loginFailed(req.getUsername(), "invalid_credentials");
         }
         return buildLoginResponse(profile.userId(), req.getUsername(), profile.departmentId(), profile.role());
     }
@@ -215,6 +219,17 @@ public class AuthController {
 
     @PostMapping("/logout")
     public ApiResponse<Void> logout() {
+        if (StpUtil.isLogin()) {
+            Object userId = StpUtil.getSession().get("userId");
+            Object username = StpUtil.getSession().get("username");
+            Object role = StpUtil.getSession().get("role");
+            if (auditLogService != null) {
+                auditLogService.logAs(userId, username == null ? String.valueOf(userId) : String.valueOf(username),
+                        role == null ? "UNKNOWN" : String.valueOf(role),
+                        "LOGOUT", "auth", userId,
+                        Map.of("message", "用户注销登录"));
+            }
+        }
         StpUtil.logout();
         return ApiResponse.ok(null);
     }
@@ -230,6 +245,7 @@ public class AuthController {
                 .set("displayName", username);
 
         String token = StpUtil.getTokenValue();
+        auditLoginSuccess(userId, username, role, "ragkb");
         log.info("[Auth] 登录成功：username={}，userId={}，dept={}",
                 username, userId, departmentId);
 
@@ -256,6 +272,7 @@ public class AuthController {
                 .set("pendingPromotion", rep.getPendingPromotion());
 
         String token = StpUtil.getTokenValue();
+        auditLoginSuccess(rep.getId(), username, rep.getRole(), "ragkb-sales");
         log.info("[Auth] 销售登录成功：username={}，repId={}，role={}",
                 username, rep.getId(), rep.getRole());
 
@@ -302,6 +319,30 @@ public class AuthController {
     private void audit(String operation, Long resourceId, String message) {
         if (auditLogService != null) {
             auditLogService.log(operation, "sys_user", resourceId, message);
+        }
+    }
+
+    private ApiResponse<Map<String, Object>> loginFailed(String username, String reason) {
+        if (auditLogService != null) {
+            String safeUsername = username == null ? "" : username.replaceAll("[\\r\\n]", "").substring(
+                    0, Math.min(50, username.replaceAll("[\\r\\n]", "").length()));
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("message", "登录失败");
+            detail.put("reason", reason);
+            detail.put("username", safeUsername);
+            detail.put("channel", "ragkb");
+            auditLogService.logAs(null, safeUsername, "ANONYMOUS", "LOGIN_FAILED", "auth", null, detail);
+        }
+        return ApiResponse.error(401, "用户名或密码错误");
+    }
+
+    private void auditLoginSuccess(Long userId, String username, String role, String channel) {
+        if (auditLogService != null) {
+            Map<String, Object> detail = new LinkedHashMap<>();
+            detail.put("message", "登录成功");
+            detail.put("channel", channel);
+            detail.put("username", username);
+            auditLogService.logAs(userId, username, role, "LOGIN_SUCCESS", "auth", userId, detail);
         }
     }
 

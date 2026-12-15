@@ -29,6 +29,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.time.Duration;
 
 /**
  * 统一聊天入口：一个 POST /api/v1/chat/stream，按 mode 分发 DOC / DATA。
@@ -67,6 +68,9 @@ public class UnifiedChatController {
     private final PermissionService permissionService;
     private final ObjectMapper objectMapper;
 
+    @org.springframework.beans.factory.annotation.Value("${rag.stream.timeout-seconds:90}")
+    private long streamTimeoutSeconds;
+
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> stream(@RequestBody UnifiedChatRequest request) {
         Long userId = currentUserId();
@@ -83,18 +87,30 @@ public class UnifiedChatController {
             return Flux.just(error(e.getStatusCode().value(), e.getReason()));
         }
 
-        List<Long> kbIds;
-        try {
-            kbIds = resolveKbIds(mode, request.kbIds());
-        } catch (BizException e) {
-            return Flux.just(error(e.getCode(), e.getMessage()));
-        } catch (ResponseStatusException e) {
-            return Flux.just(error(e.getStatusCode().value(), e.getReason()));
-        }
-
+        List<Long> kbIds = List.of();
         ChatConversation conversation;
         try {
-            conversation = resolveConversation(userId, mode, request);
+            if (request.conversationId() != null && !request.conversationId().isBlank()) {
+                UUID id;
+                try {
+                    id = UUID.fromString(request.conversationId());
+                } catch (IllegalArgumentException e) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "conversationId 格式错误");
+                }
+                conversation = conversationService.getOwned(id, userId);
+                if (!mode.equals(conversation.getMode())) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mode 与已有会话不一致");
+                }
+                kbIds = resolveEffectiveKbIds(mode, request.kbIds(), conversation);
+            } else {
+                kbIds = resolveEffectiveKbIds(mode, request.kbIds(), null);
+                String title = request.question().length() > 50
+                        ? request.question().substring(0, 50) : request.question();
+                conversation = conversationService.create(userId, mode, title,
+                        "DOC".equals(mode) ? kbIds : null);
+            }
+        } catch (BizException e) {
+            return Flux.just(error(e.getCode(), e.getMessage()));
         } catch (ResponseStatusException e) {
             return Flux.just(error(e.getStatusCode().value(), e.getReason()));
         }
@@ -141,6 +157,7 @@ public class UnifiedChatController {
         Flux<ServerSentEvent<String>> status = Flux.just(sse("status", json(Map.of("type", statusType))));
         Flux<ServerSentEvent<String>> tokens = tokenFlux
                 .doOnNext(answer::append)
+                .timeout(Duration.ofSeconds(Math.max(5, streamTimeoutSeconds)))
                 .map(token -> sse("token", token));
         Flux<ServerSentEvent<String>> chart = Flux.defer(() -> {
             if (!"DATA".equals(mode)) {
@@ -181,6 +198,9 @@ public class UnifiedChatController {
         return Flux.<ServerSentEvent<String>>concat(meta, status, tokens, chart, sources, done)
                 .onErrorResume(ex -> {
                     log.error("统一问答失败: conversationId={}", conversation.getId(), ex);
+                    if (isTimeout(ex)) {
+                        return Flux.just(error(504, "回答生成超时，请稍后重试"));
+                    }
                     return Flux.just(error(500, "生成失败，请稍后重试"));
                 });
     }
@@ -223,15 +243,31 @@ public class UnifiedChatController {
     }
 
     /**
-     * DOC 未指定知识库时，自动选择当前用户可访问的知识库；
-     * 销售角色只会拿到公开库（PermissionService 中限制）。
+     * 解析本次问答实际使用的知识库：
+     * 1) 已有会话必须绑定在会话 kbIds 之内，禁止中途切换到未绑定 KB；
+     * 2) 未指定时优先使用会话绑定 KB，其次使用当前用户可访问 KB；
+     * 3) 对最终生效的每个 KB 重新做读权限校验（权限变化后立即生效）。
      */
-    private List<Long> resolveKbIds(String mode, List<Long> requested) {
+    private List<Long> resolveEffectiveKbIds(String mode, List<Long> requested, ChatConversation conversation) {
         if (!"DOC".equals(mode)) {
             return List.of();
         }
-        List<Long> ids = requested == null ? List.of() : requested;
-        if (ids.isEmpty()) {
+        List<Long> requestedIds = requested == null ? List.of() : requested.stream()
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        List<Long> bound = conversation == null ? List.of() : parseKbIds(conversation.getKbIds());
+        if (!bound.isEmpty()) {
+            List<Long> outOfBinding = requestedIds.stream()
+                    .filter(id -> !bound.contains(id)).toList();
+            if (!outOfBinding.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "请求的知识库超出会话绑定范围");
+            }
+        }
+        List<Long> ids;
+        if (!requestedIds.isEmpty()) {
+            ids = requestedIds;
+        } else if (!bound.isEmpty()) {
+            ids = bound;
+        } else {
             ids = knowledgeBaseService.listAccessible().stream()
                     .map(KnowledgeBaseVO::getId)
                     .toList();
@@ -243,24 +279,33 @@ public class UnifiedChatController {
         return ids;
     }
 
-    private ChatConversation resolveConversation(Long userId, String mode, UnifiedChatRequest request) {
-        String conversationId = request.conversationId();
-        if (conversationId != null && !conversationId.isBlank()) {
-            UUID id;
+    private List<Long> parseKbIds(String raw) {
+        if (raw == null || raw.isBlank()) return List.of();
+        String cleaned = raw.replace("[", "").replace("]", "").replace("\"", "").trim();
+        if (cleaned.isEmpty()) return List.of();
+        List<Long> result = new java.util.ArrayList<>();
+        for (String part : cleaned.split(",")) {
             try {
-                id = UUID.fromString(conversationId);
-            } catch (IllegalArgumentException e) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "conversationId 格式错误");
+                result.add(Long.parseLong(part.trim()));
+            } catch (NumberFormatException ignored) {
+                // 忽略损坏的历史绑定项
             }
-            ChatConversation conversation = conversationService.getOwned(id, userId);
-            if (!mode.equals(conversation.getMode())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "mode 与已有会话不一致");
-            }
-            return conversation;
         }
-        String question = request.question();
-        String title = question.length() > 50 ? question.substring(0, 50) : question;
-        return conversationService.create(userId, mode, title, request.kbIds());
+        return result.stream().distinct().toList();
+    }
+
+    private boolean isTimeout(Throwable e) {
+        Throwable current = e;
+        while (current != null) {
+            if (current instanceof java.util.concurrent.TimeoutException
+                    || current.getClass().getSimpleName().contains("Timeout")
+                    || (current.getMessage() != null
+                    && current.getMessage().toLowerCase().contains("timeout"))) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     private Long currentUserId() {

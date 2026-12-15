@@ -34,12 +34,19 @@ public class KnowledgeSearchTool {
             @ToolParam(description = "检索关键词或问题") String query,
             @ToolParam(description = "返回片段数，默认 3，最大 5", required = false) Integer topK,
             ToolContext toolContext) {
+        if (query == null || query.isBlank()) {
+            return "参数错误：检索关键词不能为空。";
+        }
+        if (query.length() > 500) {
+            query = query.substring(0, 500);
+        }
         try {
             Object idsObj = toolContext == null || toolContext.getContext() == null
                     ? null : toolContext.getContext().get("kbIds");
             @SuppressWarnings("unchecked")
             List<Long> kbIds = idsObj instanceof List<?> list
-                    ? list.stream().filter(Long.class::isInstance).map(Long.class::cast).toList()
+                    ? list.stream().filter(Number.class::isInstance)
+                        .map(n -> ((Number) n).longValue()).distinct().toList()
                     : List.of();
             if (kbIds.isEmpty()) {
                 return "当前没有可访问的知识库，无法检索文档依据";
@@ -56,8 +63,12 @@ public class KnowledgeSearchTool {
             int i = 1;
             for (HybridRetrieverService.ScoredChunk chunk : chunks) {
                 DocChunk c = chunk.chunk();
-                String fileName = documentRepository.findById(c.getDocId())
-                        .map(KbDocument::getFileName).orElse("文档#" + c.getDocId());
+                KbDocument doc = documentRepository.findById(c.getDocId()).orElse(null);
+                if (doc == null || Boolean.TRUE.equals(doc.getIsDeleted())
+                        || !java.util.Objects.equals(doc.getKbId(), c.getKbId())) {
+                    continue;
+                }
+                String fileName = doc.getFileName();
                 sb.append(String.format("[%d] 来源：%s", i++, fileName));
                 if (c.getSectionTitle() != null && !c.getSectionTitle().isBlank()) {
                     sb.append(" / ").append(c.getSectionTitle());
@@ -67,10 +78,13 @@ public class KnowledgeSearchTool {
                 }
                 sb.append("\n").append(c.getContent()).append("\n\n");
             }
+            if (i == 1) {
+                return "知识库中没有找到可引用的有效文档片段，请告知用户未检索到依据。";
+            }
             return sb.toString();
         } catch (Exception e) {
             log.warn("searchKnowledge 失败", e);
-            return "知识库检索失败：" + e.getMessage();
+            return "知识库检索失败，请稍后重试。";
         }
     }
 }

@@ -42,6 +42,16 @@ public class HybridRetrieverService {
      * @return 按 RRF 分数排序的 chunk 列表（含分数信息）
      */
     public List<ScoredChunk> retrieve(String question, List<Long> kbIds, int topN) {
+        List<Long> allowedKbIds = resolveAccessibleKbIds(kbIds);
+        if (allowedKbIds.isEmpty()) {
+            log.warn("[HybridRetriever] 无可访问知识库，拒绝检索：userId={}，requested={}",
+                    UserContext.getUserId(), kbIds);
+            return List.of();
+        }
+        return retrieveAllowed(question, allowedKbIds, topN);
+    }
+
+    private List<ScoredChunk> retrieveAllowed(String question, List<Long> kbIds, int topN) {
         // Step 1：向量检索
         float[] queryEmbedding = embeddingService.embed(question);
         String embeddingStr = toVectorString(queryEmbedding);
@@ -83,35 +93,58 @@ public class HybridRetrieverService {
     public List<ScoredChunk> retrieveWithPermissionCheck(
             String question, List<Long> requestedKbIds, int topN) {
 
-        List<Long> allowedKbIds = filterAllowedKbIds(requestedKbIds);
+        List<Long> allowedKbIds = resolveAccessibleKbIds(requestedKbIds);
 
         if (allowedKbIds.isEmpty()) {
-            throw new RuntimeException("您对所请求的知识库没有访问权限");
+            throw com.jiangwei.ragkb.exception.BizException.forbidden("您对所请求的知识库没有访问权限");
         }
 
-        if (allowedKbIds.size() < requestedKbIds.size()) {
-            List<Long> denied = requestedKbIds.stream()
+        List<Long> requested = requestedKbIds == null ? List.of() : requestedKbIds.stream()
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (allowedKbIds.size() < requested.size()) {
+            List<Long> denied = requested.stream()
                     .filter(id -> !allowedKbIds.contains(id))
                     .toList();
             log.warn("[权限过滤] userId={} 无权访问 kbIds={}，已过滤",
                     UserContext.getUserId(), denied);
         }
 
-        return retrieve(question, allowedKbIds, topN);
+        return retrieveAllowed(question, allowedKbIds, topN);
     }
 
-    private List<Long> filterAllowedKbIds(List<Long> kbIds) {
-        if (UserContext.isAdmin()) return kbIds;
-
+    /**
+     * 统一的可访问知识库解析：过滤不存在的、已删除的、无权限的 KB。
+     * 管理员可访问全部未删除 KB；销售角色只能访问公开未删除 KB；其他角色按公开/用户/部门授权。
+     */
+    public List<Long> resolveAccessibleKbIds(List<Long> requestedKbIds) {
+        if (requestedKbIds == null || requestedKbIds.isEmpty()) {
+            return List.of();
+        }
+        List<Long> distinct = requestedKbIds.stream()
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        if (UserContext.isAdmin()) {
+            return distinct.stream()
+                    .filter(id -> kbRepository.findById(id)
+                            .map(kb -> !Boolean.TRUE.equals(kb.getIsDeleted()))
+                            .orElse(false))
+                    .toList();
+        }
+        String role = UserContext.getRole();
+        boolean salesRole = role != null && role.startsWith("SALES_");
         String userId = String.valueOf(UserContext.getUserId());
         String deptId = UserContext.getDepartmentId();
 
-        return kbIds.stream()
+        return distinct.stream()
                 .filter(kbId -> {
-                    boolean isPublic = kbRepository.findById(kbId)
-                            .map(kb -> kb.getIsPublic())
-                            .orElse(false);
+                    var kbOpt = kbRepository.findById(kbId);
+                    if (kbOpt.isEmpty() || Boolean.TRUE.equals(kbOpt.get().getIsDeleted())) {
+                        return false;
+                    }
+                    boolean isPublic = Boolean.TRUE.equals(kbOpt.get().getIsPublic());
                     if (isPublic) return true;
+                    if (salesRole) return false;
 
                     return permissionRepository.existsByKbIdAndSubjectTypeAndSubjectId(
                             kbId, "USER", userId)

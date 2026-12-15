@@ -1,6 +1,7 @@
 package com.jiangwei.ragkb.service;
 
 import com.jiangwei.ragkb.dto.RagResponse;
+import com.jiangwei.ragkb.exception.BizException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -26,6 +27,9 @@ public class FullRagPipeline {
     private int rerankerTopN;
 
     public RagResponse query(String question, List<Long> kbIds) {
+        if (question == null || question.isBlank()) {
+            throw BizException.badRequest("问题不能为空");
+        }
         long pipelineStart = System.currentTimeMillis();
 
         // Step 1：增强检索（混合检索 + HyDE）
@@ -52,7 +56,16 @@ public class FullRagPipeline {
 
         // Step 5：构建带引用编号的 context + 用 RagPromptTemplate 生成 System Prompt
         String context = buildContext(trimmed);
-        String answer = generateAnswer(question, context, trimmed.size());
+        String answer;
+        try {
+            answer = generateAnswer(question, context, trimmed.size());
+        } catch (Exception e) {
+            log.error("[FullRagPipeline] 生成回答失败：{}", e.getMessage(), e);
+            if (isTimeout(e)) {
+                throw new BizException(504, "知识库回答生成超时，请稍后重试");
+            }
+            throw new BizException(503, "知识库回答生成失败，请稍后重试");
+        }
 
         // Step 6：用 SourceBuilder 解析引用标注，关联到文档信息
         List<RagResponse.Source> sources = sourceBuilder.buildSources(answer, trimmed);
@@ -98,5 +111,19 @@ public class FullRagPipeline {
                 .user(question)
                 .call()
                 .content();
+    }
+
+    private boolean isTimeout(Throwable e) {
+        Throwable current = e;
+        while (current != null) {
+            if (current instanceof java.util.concurrent.TimeoutException
+                    || current.getClass().getSimpleName().contains("Timeout")
+                    || (current.getMessage() != null
+                    && current.getMessage().toLowerCase().contains("timeout"))) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 }

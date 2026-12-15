@@ -118,6 +118,12 @@ public class ApprovalService {
         if (!"PENDING".equals(currentStatus)) {
             throw conflict("审批单已处理，当前状态：" + currentStatus);
         }
+        String bizType = row.get("biz_type") == null ? "" : String.valueOf(row.get("biz_type"));
+        String approvalType = row.get("type") == null ? "" : String.valueOf(row.get("type"));
+        if ("OA".equalsIgnoreCase(bizType) || "OA_REQUEST".equalsIgnoreCase(bizType)
+                || "OA".equalsIgnoreCase(approvalType) || "OA_REQUEST".equalsIgnoreCase(approvalType)) {
+            throw conflict("OA申请应通过 OA 审批接口按节点审批，避免重复审批");
+        }
         int currentStep = row.get("current_step") == null ? 1 : ((Number) row.get("current_step")).intValue();
         int totalSteps = row.get("total_steps") == null ? 1 : ((Number) row.get("total_steps")).intValue();
 

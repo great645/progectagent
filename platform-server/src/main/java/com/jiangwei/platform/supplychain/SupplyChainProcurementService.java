@@ -1,7 +1,9 @@
 package com.jiangwei.platform.supplychain;
 
 import com.jiangwei.platform.audit.AuditLogService;
+import com.jiangwei.platform.finance.FinanceApService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -32,6 +34,13 @@ public class SupplyChainProcurementService {
 
     private final JdbcTemplate jdbcTemplate;
     private final AuditLogService auditLogService;
+
+    /**
+     * 财务联动可选钩子：GRN 放行后生成应付（fin.ap_payable）。
+     * 使用字段注入以保持既有构造函数/供应链单元测试兼容；Bean 缺失时不影响供应链原有行为。
+     */
+    @Autowired(required = false)
+    private FinanceApService financeApService;
 
     // ==================== 查询 ====================
 
@@ -698,6 +707,9 @@ public class SupplyChainProcurementService {
         auditLogService.log("GRN_RELEASE", "sc.inbound_receipt", id,
                 "入库验收单 " + receipt.get("receipt_no") + " 放行，行数 " + released.size()
                         + "，明细 " + released);
+        if (financeApService != null) {
+            financeApService.createPayablesForGrn(id);
+        }
         return inboundReceiptDetail(id);
     }
 

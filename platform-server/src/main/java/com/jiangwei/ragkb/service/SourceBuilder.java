@@ -51,19 +51,31 @@ public class SourceBuilder {
 
         // 组装来源信息
         List<RagResponse.Source> sources = new ArrayList<>();
+        Set<Long> seenChunkIds = new HashSet<>();
         for (int idx : citedIndices) {
             if (idx < 1 || idx > chunks.size()) continue;
 
             HybridRetrieverService.ScoredChunk sc = chunks.get(idx - 1);
             KbDocument doc = docMap.get(sc.chunk().getDocId());
+            // 只返回真实存在、未删除且确实属于该 chunk 所处知识库的来源，禁止返回不存在的来源
+            if (doc == null || Boolean.TRUE.equals(doc.getIsDeleted())
+                    || !java.util.Objects.equals(doc.getKbId(), sc.chunk().getKbId())) {
+                log.warn("[SourceBuilder] 跳过无效来源：chunkId={}，docId={}，chunkKbId={}",
+                        sc.id(), sc.chunk().getDocId(), sc.chunk().getKbId());
+                continue;
+            }
+            if (!seenChunkIds.add(sc.id())) {
+                continue;
+            }
+            String content = sc.content() == null ? "" : sc.content();
 
             sources.add(RagResponse.Source.builder()
                     .chunkId(sc.id())
                     .docId(sc.chunk().getDocId())
-                    .docName(doc != null ? doc.getFileName() : "未知文档")
+                    .docName(doc.getFileName())
                     .pageNum(sc.chunk().getPageNum())
                     .sectionTitle(sc.chunk().getSectionTitle())
-                    .excerpt(sc.content().substring(0, Math.min(200, sc.content().length())))
+                    .excerpt(content.substring(0, Math.min(200, content.length())))
                     .score(sc.score())
                     .build());
         }

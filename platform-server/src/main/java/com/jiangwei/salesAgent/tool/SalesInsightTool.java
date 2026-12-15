@@ -1,5 +1,6 @@
 package com.jiangwei.salesAgent.tool;
 
+import com.jiangwei.salesAgent.security.UserContext;
 import com.jiangwei.salesAgent.service.SalesInsightService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -8,6 +9,8 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.Set;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -25,6 +28,11 @@ import java.util.stream.Collectors;
 @Slf4j
 public class SalesInsightTool {
 
+    private static final Set<String> SALES_ROLES = Set.of("SALES_REP", "SALES_MANAGER", "SALES_DIRECTOR");
+    private static final Set<String> RANK_DIMENSIONS = Set.of("REGION", "REP", "PRODUCT");
+    private static final Set<String> METRICS = Set.of("SALES", "ORDERS", "GROSS_MARGIN", "REFUND_RATE");
+    private static final Set<String> CHART_TYPES = Set.of("LINE", "BAR", "PIE");
+
     private final SalesInsightService insightService;
 
     @Tool(description = """
@@ -40,10 +48,22 @@ public class SalesInsightTool {
             @ToolParam(description = "大区名称，如 华东区；不传则按当前用户权限范围", required = false) String regionName,
             @ToolParam(description = "产品名称关键字，如 手机；不传则不按产品过滤", required = false) String productName,
             @ToolParam(description = "销售员ID；仅区域经理/总监可指定，专员会被强制为本人", required = false) Long repId) {
+        String denied = denyReason();
+        if (denied != null) return denied;
+        LocalDate start;
+        LocalDate end;
         try {
-            LocalDate start = LocalDate.parse(startDate);
-            LocalDate end = LocalDate.parse(endDate);
-            var c = insightService.compareMetrics(start, end, regionName, productName, repId);
+            start = LocalDate.parse(startDate);
+            end = LocalDate.parse(endDate);
+            if (start.isAfter(end)) return "参数错误：开始日期不能晚于结束日期。";
+        } catch (Exception e) {
+            return "参数错误：日期格式应为 yyyy-MM-dd。";
+        }
+        UserContext.UserInfo principal = UserContext.get();
+        String scopedRegion = scopedRegionName(principal, regionName);
+        Long scopedRepId = "SALES_DIRECTOR".equals(principal.role()) ? repId : null;
+        try {
+            var c = insightService.compareMetrics(start, end, scopedRegion, productName, scopedRepId);
             var m = c.current();
             var p = c.previous();
             return String.format("""
@@ -66,7 +86,7 @@ public class SalesInsightTool {
                             : pct(m.targetAchievement()) + "%（目标 " + money(m.targetAmount()) + "）");
         } catch (Exception e) {
             log.warn("queryMetrics 失败", e);
-            return "查询指标失败：" + e.getMessage();
+            return "查询指标失败，请稍后重试。";
         }
     }
 
@@ -82,13 +102,32 @@ public class SalesInsightTool {
             @ToolParam(description = "结束日期，yyyy-MM-dd") String endDate,
             @ToolParam(description = "大区名称；不传则按权限范围", required = false) String regionName,
             @ToolParam(description = "返回前 N 名，默认 5，最大 20", required = false) Integer topN) {
+        String denied = denyReason();
+        if (denied != null) return denied;
+        String dim = dimension == null ? "" : dimension.trim().toUpperCase();
+        if (!RANK_DIMENSIONS.contains(dim)) return "参数错误：dimension 必须是 REGION / REP / PRODUCT。";
+        String metricValue = metric == null || metric.isBlank() ? "SALES" : metric.trim().toUpperCase();
+        if (!METRICS.contains(metricValue)) {
+            return "参数错误：metric 必须是 SALES / ORDERS / GROSS_MARGIN / REFUND_RATE。";
+        }
+        LocalDate start;
+        LocalDate end;
+        try {
+            start = LocalDate.parse(startDate);
+            end = LocalDate.parse(endDate);
+            if (start.isAfter(end)) return "参数错误：开始日期不能晚于结束日期。";
+        } catch (Exception e) {
+            return "参数错误：日期格式应为 yyyy-MM-dd。";
+        }
+        UserContext.UserInfo principal = UserContext.get();
+        String scopedRegion = scopedRegionName(principal, regionName);
         try {
             List<SalesInsightService.RankRow> rows = insightService.rank(
-                    dimension, metric, LocalDate.parse(startDate), LocalDate.parse(endDate),
-                    regionName, null, topN == null ? 5 : topN);
+                    dim, metricValue, start, end,
+                    scopedRegion, null, topN == null ? 5 : Math.max(1, Math.min(topN, 20)));
             if (rows.isEmpty()) return "当前条件下没有排名数据";
-            StringBuilder sb = new StringBuilder("【" + dimensionLabel(dimension) + "排名｜"
-                    + metricLabel(metric) + "】" + startDate + " ~ " + endDate + "\n");
+            StringBuilder sb = new StringBuilder("【" + dimensionLabel(dim) + "排名｜"
+                    + metricLabel(metricValue) + "】" + startDate + " ~ " + endDate + "\n");
             int i = 1;
             for (SalesInsightService.RankRow r : rows) {
                 sb.append(String.format("%d. %s：销售额 %s，订单 %d，毛利率 %s%%，退货率 %s%%%n",
@@ -98,7 +137,7 @@ public class SalesInsightTool {
             return sb.toString();
         } catch (Exception e) {
             log.warn("rankSales 失败", e);
-            return "排名查询失败：" + e.getMessage();
+            return "排名查询失败，请稍后重试。";
         }
     }
 
@@ -111,9 +150,21 @@ public class SalesInsightTool {
             @ToolParam(description = "结束日期，yyyy-MM-dd") String endDate,
             @ToolParam(description = "大区名称；不传则按权限范围", required = false) String regionName,
             @ToolParam(description = "产品名称关键字；不传则全部产品", required = false) String productName) {
+        String denied = denyReason();
+        if (denied != null) return denied;
+        LocalDate start;
+        LocalDate end;
+        try {
+            start = LocalDate.parse(startDate);
+            end = LocalDate.parse(endDate);
+            if (start.isAfter(end)) return "参数错误：开始日期不能晚于结束日期。";
+        } catch (Exception e) {
+            return "参数错误：日期格式应为 yyyy-MM-dd。";
+        }
+        String scopedRegion = scopedRegionName(UserContext.get(), regionName);
         try {
             List<SalesInsightService.TrendPoint> points = insightService.trend(
-                    LocalDate.parse(startDate), LocalDate.parse(endDate), regionName, productName, null);
+                    start, end, scopedRegion, productName, null);
             if (points.isEmpty()) return "当前条件下没有趋势数据";
             return "【月度趋势】" + startDate + " ~ " + endDate + "\n" +
                     points.stream().map(p -> String.format(
@@ -123,7 +174,7 @@ public class SalesInsightTool {
                             .collect(Collectors.joining("\n"));
         } catch (Exception e) {
             log.warn("analyzeTrend 失败", e);
-            return "趋势查询失败：" + e.getMessage();
+            return "趋势查询失败，请稍后重试。";
         }
     }
 
@@ -137,9 +188,21 @@ public class SalesInsightTool {
             @ToolParam(description = "开始日期，yyyy-MM-dd") String startDate,
             @ToolParam(description = "结束日期，yyyy-MM-dd") String endDate,
             @ToolParam(description = "大区名称；不传则按权限范围", required = false) String regionName) {
+        String denied = denyReason();
+        if (denied != null) return denied;
+        LocalDate start;
+        LocalDate end;
+        try {
+            start = LocalDate.parse(startDate);
+            end = LocalDate.parse(endDate);
+            if (start.isAfter(end)) return "参数错误：开始日期不能晚于结束日期。";
+        } catch (Exception e) {
+            return "参数错误：日期格式应为 yyyy-MM-dd。";
+        }
+        String scopedRegion = scopedRegionName(UserContext.get(), regionName);
         try {
             SalesInsightService.Diagnosis d = insightService.diagnose(
-                    LocalDate.parse(startDate), LocalDate.parse(endDate), regionName);
+                    start, end, scopedRegion);
             StringBuilder sb = new StringBuilder();
             sb.append("【诊断摘要】").append(d.summary()).append("\n");
             sb.append("【异常发现】\n");
@@ -158,7 +221,7 @@ public class SalesInsightTool {
             return sb.toString();
         } catch (Exception e) {
             log.warn("diagnoseAnomaly 失败", e);
-            return "异常诊断失败：" + e.getMessage();
+            return "异常诊断失败，请稍后重试。";
         }
     }
 
@@ -176,13 +239,59 @@ public class SalesInsightTool {
             @ToolParam(description = "结束日期，yyyy-MM-dd") String endDate,
             @ToolParam(description = "大区名称；不传则按权限范围", required = false) String regionName,
             @ToolParam(description = "图表标题", required = false) String title) {
+        String denied = denyReason();
+        if (denied != null) return denied;
+        String type = chartType == null ? "" : chartType.trim().toUpperCase();
+        if (!CHART_TYPES.contains(type)) return "参数错误：chartType 必须是 LINE / BAR / PIE。";
+        String dim = dimension == null ? "" : dimension.trim().toUpperCase();
+        if (!dim.isEmpty() && !"MONTH".equals(dim) && !RANK_DIMENSIONS.contains(dim)) {
+            return "参数错误：dimension 必须是 REGION / REP / PRODUCT / MONTH。";
+        }
+        String metricValue = metric == null || metric.isBlank() ? "SALES" : metric.trim().toUpperCase();
+        if (!METRICS.contains(metricValue)) {
+            return "参数错误：metric 必须是 SALES / ORDERS / GROSS_MARGIN / REFUND_RATE。";
+        }
+        LocalDate start;
+        LocalDate end;
         try {
-            return insightService.chart(chartType, dimension, metric,
-                    LocalDate.parse(startDate), LocalDate.parse(endDate), regionName, title);
+            start = LocalDate.parse(startDate);
+            end = LocalDate.parse(endDate);
+            if (start.isAfter(end)) return "参数错误：开始日期不能晚于结束日期。";
+        } catch (Exception e) {
+            return "参数错误：日期格式应为 yyyy-MM-dd。";
+        }
+        String scopedRegion = scopedRegionName(UserContext.get(), regionName);
+        try {
+            return insightService.chart(type, dim, metricValue,
+                    start, end, scopedRegion, title);
         } catch (Exception e) {
             log.warn("generateSalesChart 失败", e);
-            return "图表生成失败：" + e.getMessage();
+            return "图表生成失败，请稍后重试。";
         }
+    }
+
+    /** 权限失败关闭：未知角色/缺失 repId 或 regionId 一律拒绝，避免查询层默认放开成全量。 */
+    private String denyReason() {
+        UserContext.UserInfo p = UserContext.get();
+        if (p == null || p.userId() == null) return "无权查看销售数据：缺少登录身份。";
+        if (p.role() == null || !SALES_ROLES.contains(p.role())) {
+            return "无权查看销售数据：当前角色不在允许范围。";
+        }
+        if ("SALES_REP".equals(p.role()) && p.repId() == null) {
+            return "无权查看销售数据：销售专员缺少本人销售员归属。";
+        }
+        if ("SALES_MANAGER".equals(p.role()) && p.regionId() == null) {
+            return "无权查看销售数据：区域经理缺少大区归属。";
+        }
+        return null;
+    }
+
+    /** 仅销售总监可显式指定大区；经理/专员忽略入参，由查询层按会话归属范围过滤。 */
+    private String scopedRegionName(UserContext.UserInfo p, String requested) {
+        if (p != null && "SALES_DIRECTOR".equals(p.role())) {
+            return requested;
+        }
+        return null;
     }
 
     private static String dimensionLabel(String dimension) {

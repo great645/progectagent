@@ -1,5 +1,6 @@
 package com.jiangwei.ragkb.service;
 
+import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.ragkb.entity.KnowledgeBase;
 import com.jiangwei.ragkb.exception.BizException;
 import com.jiangwei.ragkb.repository.KbPermissionRepository;
@@ -8,29 +9,37 @@ import com.jiangwei.ragkb.security.UserContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 @Service
 @RequiredArgsConstructor
 public class PermissionService {
 
     private final KbPermissionRepository permissionRepository;
     private final KnowledgeBaseRepository kbRepository;
+    private final AuditLogService auditLogService;
 
     /** 检查当前用户对知识库是否有读权限 */
     public void requireRead(Long kbId) {
         if (isSalesRole()) {
             // 销售角色不再拥有知识库 ACL，但允许读公开库
-            boolean isPublic = kbRepository.findById(kbId)
-                    .map(KnowledgeBase::getIsPublic)
-                    .orElse(false);
+            KnowledgeBase kb = kbRepository.findById(kbId).orElse(null);
+            boolean isPublic = kb != null && !Boolean.TRUE.equals(kb.getIsDeleted())
+                    && Boolean.TRUE.equals(kb.getIsPublic());
             if (isPublic) return;
+            auditDenied("READ", kbId, "销售角色只能访问公开知识库");
             throw BizException.forbidden("销售角色只能访问公开知识库");
         }
         if (UserContext.isAdmin()) return;  // 管理员直接放行
 
         // 知识库是公开的——注意不能用 ifPresent + return，lambda 里的 return 只退出 lambda 本身
-        boolean isPublic = kbRepository.findById(kbId)
-                .map(KnowledgeBase::getIsPublic)
-                .orElse(false);
+        KnowledgeBase kb = kbRepository.findById(kbId).orElse(null);
+        if (kb != null && Boolean.TRUE.equals(kb.getIsDeleted())) {
+            auditDenied("READ", kbId, "知识库已删除");
+            throw BizException.forbidden("无权访问该知识库");
+        }
+        boolean isPublic = kb != null && Boolean.TRUE.equals(kb.getIsPublic());
         if (isPublic) return;
 
         // 检查用户或部门权限
@@ -43,6 +52,7 @@ public class PermissionService {
                 kbId, "DEPARTMENT", deptId);
 
         if (!hasPermission) {
+            auditDenied("READ", kbId, "无知识库读权限");
             throw BizException.forbidden("无权访问该知识库");
         }
     }
@@ -50,6 +60,7 @@ public class PermissionService {
     /** 检查当前用户对知识库是否有写权限 */
     public void requireWrite(Long kbId) {
         if (isSalesRole()) {
+            auditDenied("WRITE", kbId, "销售角色无权访问知识库");
             throw BizException.forbidden("销售角色无权访问知识库");
         }
         if (UserContext.isAdmin()) return;
@@ -65,6 +76,7 @@ public class PermissionService {
                         kbId, "DEPARTMENT", deptId, java.util.List.of("WRITE", "ADMIN"));
 
         if (!hasWritePermission) {
+            auditDenied("WRITE", kbId, "无文档管理权限");
             throw BizException.forbidden("无文档管理权限");
         }
     }
@@ -83,6 +95,7 @@ public class PermissionService {
      */
     public void requireAdmin() {
         if (!UserContext.isAdmin()) {
+            auditDenied("ADMIN", null, "需要管理员权限");
             throw BizException.forbidden("需要管理员权限");
         }
     }
@@ -93,7 +106,21 @@ public class PermissionService {
      */
     public void requireLogin() {
         if (UserContext.getUserId() == null || UserContext.getUserId() == 0L) {
+            auditDenied("LOGIN", null, "未登录");
             throw BizException.unauthorized("请先登录");
         }
+    }
+
+    private void auditDenied(String action, Long kbId, String reason) {
+        if (auditLogService == null) {
+            return;
+        }
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("action", action);
+        detail.put("reason", reason);
+        detail.put("kbId", kbId);
+        detail.put("actorRole", UserContext.getRole());
+        auditLogService.log("PERMISSION_DENIED", kbId == null ? "kb" : "kb:" + kbId,
+                kbId, detail);
     }
 }

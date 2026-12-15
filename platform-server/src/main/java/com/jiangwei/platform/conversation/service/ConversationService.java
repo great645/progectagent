@@ -2,6 +2,7 @@ package com.jiangwei.platform.conversation.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.platform.conversation.entity.ChatConversation;
 import com.jiangwei.platform.conversation.entity.ConversationMessage;
 import com.jiangwei.platform.conversation.repository.ChatConversationRepository;
@@ -13,8 +14,10 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -28,6 +31,7 @@ public class ConversationService {
     private final ChatConversationRepository conversationRepository;
     private final ConversationMessageRepository messageRepository;
     private final ObjectMapper objectMapper;
+    private final AuditLogService auditLogService;
 
     @Transactional
     public ChatConversation create(Long userId, String mode, String title, List<Long> kbIds) {
@@ -40,7 +44,13 @@ public class ConversationService {
         conversation.setMode(normalized);
         conversation.setTitle(title == null || title.isBlank() ? null : title.trim());
         conversation.setKbIds(toJson(kbIds));
-        return conversationRepository.save(conversation);
+        ChatConversation saved = conversationRepository.save(conversation);
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("message", "创建对话");
+        detail.put("mode", normalized);
+        detail.put("kbIdCount", kbIds == null ? 0 : kbIds.size());
+        auditLogService.logStrictAs(userId, "CONVERSATION_CREATE", "conversation", saved.getId(), detail);
+        return saved;
     }
 
     public List<ChatConversation> list(Long userId) {
@@ -80,6 +90,14 @@ public class ConversationService {
             conversation.setTitle(content.substring(0, Math.min(50, content.length())));
         }
         conversationRepository.save(conversation);
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("message", "追加对话消息");
+        detail.put("conversationId", conversation.getId().toString());
+        detail.put("messageId", saved.getId());
+        detail.put("role", normalizedRole);
+        detail.put("contentLength", content == null ? 0 : content.length());
+        auditLogService.logStrictAs(userId, "CONVERSATION_MESSAGE_APPEND", "conversation_message",
+                saved.getId(), detail);
         return saved;
     }
 
@@ -93,6 +111,12 @@ public class ConversationService {
         getOwned(message.getConversationId(), userId);
         message.setFeedback(feedback);
         messageRepository.save(message);
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("message", "对话消息反馈");
+        detail.put("messageId", messageId);
+        detail.put("feedback", feedback);
+        auditLogService.logStrictAs(userId, "CONVERSATION_FEEDBACK", "conversation_message",
+                messageId, detail);
     }
 
     @Transactional
@@ -100,6 +124,11 @@ public class ConversationService {
         ChatConversation conversation = getOwned(conversationId, userId);
         conversation.setIsDeleted(true);
         conversationRepository.save(conversation);
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("message", "删除对话");
+        detail.put("conversationId", conversationId.toString());
+        auditLogService.logStrictAs(userId, "CONVERSATION_DELETE", "conversation",
+                conversationId, detail);
     }
 
     private String toJson(List<Long> kbIds) {

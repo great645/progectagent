@@ -40,17 +40,24 @@ public class EnhancedRetrieverService {
      */
     public List<HybridRetrieverService.ScoredChunk> retrieveWithHyde(
             String question, List<Long> kbIds, int topN) {
+        // 防御深度：无论调用方是否已校验，检索层都只使用当前用户可访问且未删除的知识库
+        List<Long> allowedKbIds = hybridRetriever.resolveAccessibleKbIds(kbIds);
+        if (allowedKbIds.isEmpty()) {
+            log.warn("[EnhancedRetriever] 无可访问知识库，拒绝检索：userId={}，requested={}",
+                    com.jiangwei.ragkb.security.UserContext.getUserId(), kbIds);
+            return List.of();
+        }
 
         // 路线1：原始问题的混合检索结果
         List<HybridRetrieverService.ScoredChunk> originalResults =
-                hybridRetriever.retrieve(question, kbIds, vectorTopK);
+                hybridRetriever.retrieve(question, allowedKbIds, vectorTopK);
 
         // 路线2：HyDE 假设答案的向量检索结果
         String hydeAnswer = queryRewriter.generateHypotheticalAnswer(question);
         float[] hydeEmbedding = embeddingService.embed(hydeAnswer);
         String hydeEmbeddingStr = toVectorString(hydeEmbedding);
 
-        List<com.jiangwei.ragkb.entity.DocChunk> hydeResults = kbIds.stream()
+        List<com.jiangwei.ragkb.entity.DocChunk> hydeResults = allowedKbIds.stream()
                 .flatMap(kbId -> chunkRepository.findByVectorSimilarity(kbId, hydeEmbeddingStr, vectorTopK).stream())
                 .collect(Collectors.toList());
 

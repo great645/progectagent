@@ -5,6 +5,10 @@ import com.jiangwei.platform.conversation.entity.ChatConversation;
 import com.jiangwei.platform.conversation.entity.ConversationMessage;
 import com.jiangwei.platform.conversation.service.ConversationService;
 import com.jiangwei.ragkb.dto.ApiResponse;
+import com.jiangwei.ragkb.dto.KnowledgeBaseVO;
+import com.jiangwei.ragkb.exception.BizException;
+import com.jiangwei.ragkb.service.KnowledgeBaseService;
+import com.jiangwei.ragkb.service.PermissionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,6 +24,8 @@ import java.util.UUID;
 public class ConversationController {
 
     private final ConversationService conversationService;
+    private final PermissionService permissionService;
+    private final KnowledgeBaseService knowledgeBaseService;
 
     @GetMapping("/conversations")
     public ApiResponse<List<ChatConversation>> list() {
@@ -28,8 +34,26 @@ public class ConversationController {
 
     @PostMapping("/conversations")
     public ApiResponse<ChatConversation> create(@RequestBody CreateRequest request) {
+        List<Long> kbIds = request.kbIds();
+        if ("DOC".equalsIgnoreCase(request.mode() == null ? "" : request.mode().trim())) {
+            if (kbIds == null || kbIds.isEmpty()) {
+                kbIds = knowledgeBaseService.listAccessible().stream()
+                        .map(KnowledgeBaseVO::getId)
+                        .toList();
+            }
+            if (kbIds.isEmpty()) {
+                throw BizException.badRequest("当前没有可访问的知识库");
+            }
+            if (kbIds.stream().anyMatch(java.util.Objects::isNull)) {
+                throw BizException.badRequest("kbIds 包含非法值");
+            }
+            kbIds = kbIds.stream().distinct().toList();
+            kbIds.forEach(permissionService::requireRead);
+        } else {
+            kbIds = null;
+        }
         return ApiResponse.ok(conversationService.create(
-                currentUserId(), request.mode(), request.title(), request.kbIds()));
+                currentUserId(), request.mode(), request.title(), kbIds));
     }
 
     @GetMapping("/conversations/{id}")

@@ -37,8 +37,17 @@ public class SalesToolCallback implements ToolCallback {
     public String call(String toolInput, ToolContext toolContext) {
         UserContext.UserInfo principal = resolve(toolContext);
         UserContext.UserInfo previous = UserContext.get();
+        Long previousRagUserId = com.jiangwei.ragkb.security.UserContext.getUserId();
+        String previousRagDept = com.jiangwei.ragkb.security.UserContext.getDepartmentId();
+        String previousRagRole = com.jiangwei.ragkb.security.UserContext.getRole();
         try {
             UserContext.set(principal);
+            Object deptObj = toolContext.getContext() == null
+                    ? null : toolContext.getContext().get("departmentId");
+            String deptId = deptObj == null ? "" : String.valueOf(deptObj);
+            com.jiangwei.ragkb.security.UserContext.set(
+                    principal.userId(), deptId,
+                    principal.role() == null ? "USER" : principal.role());
             // Spring AI 的 MethodToolCallback 会把 String 返回值再 JSON 编码一次，
             // 结果形如 "\"CHART_JSON:{...}\""；这里先还原成原始文本。
             String result = normalize(delegate.call(toolInput, toolContext));
@@ -56,6 +65,7 @@ public class SalesToolCallback implements ToolCallback {
             } else {
                 UserContext.set(previous);
             }
+            com.jiangwei.ragkb.security.UserContext.set(previousRagUserId, previousRagDept, previousRagRole);
         }
     }
 
@@ -78,6 +88,9 @@ public class SalesToolCallback implements ToolCallback {
         Object principal = toolContext.getContext().get("principal");
         if (!(principal instanceof UserContext.UserInfo info) || info.userId() == null) {
             throw new SecurityException("非法的工具执行身份，拒绝访问销售数据");
+        }
+        if (info.role() == null || info.role().isBlank()) {
+            throw new SecurityException("非法的工具执行角色，拒绝访问销售数据");
         }
         return info;
     }

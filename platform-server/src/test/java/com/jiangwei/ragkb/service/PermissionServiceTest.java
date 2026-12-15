@@ -1,6 +1,7 @@
 package com.jiangwei.ragkb.service;
 
 import com.jiangwei.ragkb.entity.KnowledgeBase;
+import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.ragkb.exception.BizException;
 import com.jiangwei.ragkb.repository.KbPermissionRepository;
 import com.jiangwei.ragkb.repository.KnowledgeBaseRepository;
@@ -47,6 +48,8 @@ class PermissionServiceTest {
 
     @Mock
     private KnowledgeBaseRepository kbRepository;
+    @Mock
+    private AuditLogService auditLogService;
 
     @InjectMocks
     private PermissionService permissionService;

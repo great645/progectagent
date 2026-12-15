@@ -1,5 +1,6 @@
 package com.jiangwei.ragkb.service;
 
+import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.ragkb.dto.KnowledgeBaseCreateRequest;
 import com.jiangwei.ragkb.dto.KnowledgeBaseVO;
 import com.jiangwei.ragkb.entity.*;
@@ -25,6 +26,7 @@ public class KnowledgeBaseService {
     private final IndexTaskRepository taskRepository;
     private final MinioStorageService minioService;
     private final IndexService indexService;
+    private final AuditLogService auditLogService;
 
     @Transactional
     public KnowledgeBase create(KnowledgeBaseCreateRequest req) {
@@ -45,6 +47,13 @@ public class KnowledgeBaseService {
         perm.setPermission("ADMIN");
         perm.setGrantedBy(UserContext.getUserId());
         permissionRepository.save(perm);
+
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("message", "创建知识库");
+        detail.put("name", saved.getName());
+        detail.put("departmentId", saved.getDepartmentId());
+        detail.put("public", saved.getIsPublic());
+        auditLogService.logStrictAs(UserContext.getUserId(), "KB_CREATE", "kb", saved.getId(), detail);
 
         log.info("[KB] 知识库创建：id={}，name={}，creator={}", saved.getId(), saved.getName(), UserContext.getUserId());
         return saved;
@@ -138,6 +147,15 @@ public class KnowledgeBaseService {
         doc.setUploadedBy(UserContext.getUserId());
         KbDocument saved = documentRepository.save(doc);
 
+        Map<String, Object> uploadDetail = new LinkedHashMap<>();
+        uploadDetail.put("message", "上传知识库文档");
+        uploadDetail.put("kbId", kbId);
+        uploadDetail.put("fileName", saved.getFileName());
+        uploadDetail.put("fileType", saved.getFileType());
+        uploadDetail.put("fileSize", saved.getFileSize());
+        auditLogService.logStrictAs(UserContext.getUserId(), "KB_DOCUMENT_UPLOAD",
+                "kb_document", saved.getId(), uploadDetail);
+
         // 异步提交索引任务
         indexService.submitIndexTask(saved.getId());
 
@@ -170,6 +188,14 @@ public class KnowledgeBaseService {
         // 硬删除向量数据（向量数据不做软删除，占空间且不需要恢复）
         chunkRepository.deleteByDocId(docId);
 
+        Map<String, Object> deleteDetail = new LinkedHashMap<>();
+        deleteDetail.put("message", "删除知识库文档");
+        deleteDetail.put("kbId", kbId);
+        deleteDetail.put("docId", docId);
+        deleteDetail.put("fileName", doc.getFileName());
+        auditLogService.logStrictAs(UserContext.getUserId(), "KB_DOCUMENT_DELETE",
+                "kb_document", docId, deleteDetail);
+
         // 异步删除 MinIO 文件（不影响主流程）
         minioService.delete(doc.getMinioPath());
 
@@ -199,6 +225,14 @@ public class KnowledgeBaseService {
         doc.setStatus(KbDocument.DocumentStatus.PENDING);
         doc.setErrorMsg(null);
         documentRepository.save(doc);
+
+        Map<String, Object> reindexDetail = new LinkedHashMap<>();
+        reindexDetail.put("message", "重建知识库文档索引");
+        reindexDetail.put("kbId", kbId);
+        reindexDetail.put("docId", docId);
+        reindexDetail.put("newVersion", doc.getVersion());
+        auditLogService.logStrictAs(UserContext.getUserId(), "KB_DOCUMENT_REINDEX",
+                "kb_document", docId, reindexDetail);
 
         indexService.submitIndexTask(docId);
         log.info("[KB] 触发重建索引：docId={}，newVersion={}", docId, doc.getVersion());

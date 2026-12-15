@@ -41,6 +41,11 @@ public class PnlService {
                 WHERE to_char(expense_date, 'YYYY-MM') = ? AND status IN ('PENDING', 'PENDING_FINANCE', 'DRAFT')
                 """, m);
         Map<String, Object> result = build(invoice, approved, dec(pending.get("total")), longVal(pending.get("cnt")));
+        BigDecimal credit = jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(amount), 0) FROM fin.credit_note
+                WHERE status = 'ISSUED' AND to_char(credit_date, 'YYYY-MM') = ?
+                """, BigDecimal.class, m);
+        applyCreditNotes(result, credit);
         result.put("month", m);
         return result;
     }
@@ -66,8 +71,35 @@ public class PnlService {
                 WHERE to_char(expense_date, 'YYYY') = ? AND status IN ('PENDING', 'PENDING_FINANCE', 'DRAFT')
                 """, y);
         Map<String, Object> result = build(invoice, approved, dec(pending.get("total")), longVal(pending.get("cnt")));
+        BigDecimal credit = jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(amount), 0) FROM fin.credit_note
+                WHERE status = 'ISSUED' AND to_char(credit_date, 'YYYY-MM') = ?
+                """, BigDecimal.class, y);
+        applyCreditNotes(result, credit);
         result.put("year", year);
         return result;
+    }
+
+    /** 退货红字贷项冲减收入/毛利/利润（按贷项日期计入期间）。 */
+    static void applyCreditNotes(Map<String, Object> result, BigDecimal credit) {
+        BigDecimal safeCredit = credit == null ? BigDecimal.ZERO : credit;
+        result.put("creditNoteTotal", safeCredit);
+        if (safeCredit.signum() == 0) return;
+        BigDecimal revenue = dec(result.get("revenue")).subtract(safeCredit);
+        BigDecimal cogs = dec(result.get("cogs"));
+        BigDecimal gross = revenue.subtract(cogs);
+        BigDecimal profitBeforeTax = dec(result.get("profitBeforeTax")).subtract(safeCredit);
+        BigDecimal netWithRnd = dec(result.get("netProfitWithRnd")).subtract(safeCredit);
+        BigDecimal netWithoutRnd = dec(result.get("netProfitWithoutRnd")).subtract(safeCredit);
+        result.put("revenue", revenue);
+        result.put("grossProfit", gross);
+        result.put("grossMargin", pct(gross, revenue));
+        result.put("profitBeforeTax", profitBeforeTax);
+        result.put("netProfitWithRnd", netWithRnd);
+        result.put("netProfitWithoutRnd", netWithoutRnd);
+        result.put("netProfit", netWithRnd);
+        result.put("netMargin", pct(netWithRnd, revenue));
+        result.put("netMarginWithRnd", pct(netWithRnd, revenue));
     }
 
     /** 纯计算入口，便于单元测试费用口径与利润公式。 */

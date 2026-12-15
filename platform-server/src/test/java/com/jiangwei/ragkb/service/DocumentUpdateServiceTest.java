@@ -1,6 +1,7 @@
 package com.jiangwei.ragkb.service;
 
 import com.jiangwei.ragkb.entity.KbDocument;
+import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.ragkb.repository.KbDocumentRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -42,6 +43,8 @@ class DocumentUpdateServiceTest {
     private MinioStorageService minioService;
     @Mock
     private IndexService indexService;
+    @Mock
+    private AuditLogService auditLogService;
 
     @InjectMocks
     private DocumentUpdateService documentUpdateService;

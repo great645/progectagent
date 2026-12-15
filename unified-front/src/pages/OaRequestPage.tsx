@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { App, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Select, Table, Tag } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { oaApi } from '@/api/oaApi';
+import { orgApi } from '@/api/orgApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
 import { useAuthStore } from '@/store/useAuthStore';
 
@@ -22,7 +23,9 @@ export default function OaRequestPage() {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [comment, setComment] = useState('');
+  const [positions, setPositions] = useState<any[]>([]);
   const [form] = Form.useForm();
+  const requestType = Form.useWatch('requestType', form) || 'PERMISSION';
 
   const load = useCallback(() => {
     setLoading(true);
@@ -31,6 +34,10 @@ export default function OaRequestPage() {
   }, [message]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!open) return;
+    orgApi.overview().then((res) => setPositions(res.data.data?.positions || [])).catch(() => undefined);
+  }, [open]);
 
   const create = async () => {
     try {
@@ -43,6 +50,12 @@ export default function OaRequestPage() {
         startDate: v.startDate ? v.startDate.format('YYYY-MM-DD') : null,
         endDate: v.endDate ? v.endDate.format('YYYY-MM-DD') : null,
         days: v.days,
+        targetPositionId: v.targetPositionId,
+        targetJobLevel: v.targetJobLevel,
+        targetAmount: v.targetAmount,
+        adjustmentType: v.adjustmentType,
+        periodMonth: v.periodMonth,
+        permissionCode: v.permissionCode,
       });
       message.success('申请已提交，按审批路由流转');
       setOpen(false);
@@ -132,15 +145,63 @@ export default function OaRequestPage() {
           <Form.Item name="content" label="申请说明">
             <Input.TextArea rows={3} />
           </Form.Item>
-          <Form.Item name="startDate" label="开始日期（请假时填写）">
-            <DatePicker className="w-full" />
-          </Form.Item>
-          <Form.Item name="endDate" label="结束日期（请假时填写）">
-            <DatePicker className="w-full" />
-          </Form.Item>
-          <Form.Item name="days" label="天数（请假时填写）">
-            <InputNumber min={0.5} step={0.5} className="w-full" />
-          </Form.Item>
+          {requestType === 'PROMOTION' && (
+            <>
+              <Form.Item name="targetPositionId" label="目标岗位" rules={[{ required: true, message: '请选择目标岗位' }]}>
+                <Select
+                  showSearch
+                  optionFilterProp="label"
+                  onChange={(id) => {
+                    const p = positions.find((x) => x.id === id);
+                    if (p?.job_level) form.setFieldValue('targetJobLevel', p.job_level);
+                  }}
+                  options={positions.map((p) => ({
+                    value: p.id,
+                    label: `${p.name}（${p.code || p.id}·${p.job_level || '—'}）`,
+                  }))}
+                />
+              </Form.Item>
+              <Form.Item name="targetJobLevel" label="目标职级" rules={[{ required: true, message: '请选择目标职级' }]}>
+                <Select options={['P4', 'P5', 'P6', 'P7', 'P8', 'P9'].map((x) => ({ value: x, label: x }))} />
+              </Form.Item>
+            </>
+          )}
+          {requestType === 'SALARY_ADJUST' && (
+            <>
+              <Form.Item name="targetAmount" label="调整金额（正数）" rules={[{ required: true, message: '请填写金额' }]}>
+                <InputNumber min={0.01} precision={2} className="w-full" addonBefore="¥" />
+              </Form.Item>
+              <Form.Item name="adjustmentType" label="调整类型" initialValue="BONUS" rules={[{ required: true }]}>
+                <Select options={[
+                  { label: '奖金补发', value: 'BONUS' },
+                  { label: '工资补发', value: 'SALARY' },
+                  { label: '扣款/追回', value: 'CLAWBACK' },
+                  { label: '其他扣款', value: 'DEDUCTION' },
+                ]} />
+              </Form.Item>
+              <Form.Item name="periodMonth" label="归属期间 YYYY-MM" initialValue={new Date().toISOString().slice(0, 7)} rules={[{ required: true, pattern: /^\d{4}-\d{2}$/, message: '格式 YYYY-MM' }]}>
+                <Input placeholder="2026-12" />
+              </Form.Item>
+            </>
+          )}
+          {requestType === 'PERMISSION' && (
+            <Form.Item name="permissionCode" label="权限编码" rules={[{ required: true, message: '请填写权限编码' }, { pattern: /^[A-Za-z][A-Za-z0-9_.:-]{1,79}$/, message: '2-80位，字母开头' }]}>
+              <Input placeholder="例如 SC_COST_VIEW / FIN_VOUCHER_EXPORT" />
+            </Form.Item>
+          )}
+          {requestType === 'LEAVE' && (
+            <>
+              <Form.Item name="startDate" label="开始日期">
+                <DatePicker className="w-full" />
+              </Form.Item>
+              <Form.Item name="endDate" label="结束日期">
+                <DatePicker className="w-full" />
+              </Form.Item>
+              <Form.Item name="days" label="天数">
+                <InputNumber min={0.5} step={0.5} className="w-full" />
+              </Form.Item>
+            </>
+          )}
         </Form>
       </Modal>
     </div>

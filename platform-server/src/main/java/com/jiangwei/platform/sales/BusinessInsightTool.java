@@ -31,7 +31,16 @@ public class BusinessInsightTool {
         if (!hasAny("FINANCE", "MANAGEMENT", "ADMIN")) {
             return "无权查看财务数据：当前角色不是财务/管理层/管理员。";
         }
-        Map<String, Object> d = financeService.overview(month);
+        String normalizedMonth = normalizeMonth(month);
+        if (normalizedMonth == INVALID_MONTH) {
+            return "参数错误：月份格式应为 YYYY-MM，例如 2026-11。";
+        }
+        Map<String, Object> d;
+        try {
+            d = financeService.overview(normalizedMonth);
+        } catch (Exception e) {
+            return "查询财务数据失败，请稍后重试。";
+        }
         return "【财务中心 " + d.get("month") + "】\n" +
                 "营收：" + d.get("revenue") + "，成本：" + d.get("cost") + "，毛利：" + d.get("grossProfit") + "\n" +
                 "毛利率：" + d.get("grossMargin") + "%，费用：" + d.get("expenseTotal") + "，净利：" + d.get("netProfit") + "\n" +
@@ -47,8 +56,23 @@ public class BusinessInsightTool {
         }
         UserContext.UserInfo principal = UserContext.get();
         if (principal == null) return "缺少用户身份，无法查看销售绩效。";
-        Map<String, Object> d = salesPerformanceService.overview(month, principal.role(),
-                principal.repId(), principal.regionId());
+        if ("SALES_REP".equals(principal.role()) && principal.repId() == null) {
+            return "无权查看销售绩效：销售专员缺少本人销售员归属，拒绝访问全量数据。";
+        }
+        if ("SALES_MANAGER".equals(principal.role()) && principal.regionId() == null) {
+            return "无权查看销售绩效：区域经理缺少大区归属，拒绝访问全量数据。";
+        }
+        String normalizedMonth = normalizeMonth(month);
+        if (normalizedMonth == INVALID_MONTH) {
+            return "参数错误：月份格式应为 YYYY-MM，例如 2026-11。";
+        }
+        Map<String, Object> d;
+        try {
+            d = salesPerformanceService.overview(normalizedMonth, principal.role(),
+                    principal.repId(), principal.regionId());
+        } catch (Exception e) {
+            return "查询销售绩效失败，请稍后重试。";
+        }
         return "【销售绩效 " + d.get("month") + "】" + d.get("summary") + "\n" +
                 "明细已按评分排序，可在销售绩效页面查看；奖金为试算值，审批后进入财务工资调整。";
     }
@@ -58,7 +82,12 @@ public class BusinessInsightTool {
         if (!hasAny("SUPPLY_CHAIN", "MANAGEMENT", "ADMIN")) {
             return "无权查看供应链数据：当前角色不是供应链/管理层/管理员。";
         }
-        Map<String, Object> d = supplyChainService.overview();
+        Map<String, Object> d;
+        try {
+            d = supplyChainService.overview();
+        } catch (Exception e) {
+            return "查询供应链数据失败，请稍后重试。";
+        }
         return "【供应链】\n" +
                 "库存价值：" + d.get("inventoryValue") + "，近效期批次：" + d.get("nearExpiryCount") + "\n" +
                 "低库存产品：" + d.get("lowStockCount") + "，未结采购单：" + d.get("openPoCount") + "\n" +
@@ -72,8 +101,22 @@ public class BusinessInsightTool {
         if (!hasAny("ADMIN", "MANAGEMENT", "FINANCE", "SUPPLY_CHAIN", "SALES_REP", "SALES_MANAGER", "SALES_DIRECTOR", "MEMBER")) {
             return "无权查看组织数据。";
         }
-        Map<String, Object> d = orgService.overview();
+        Map<String, Object> d;
+        try {
+            d = orgService.overview();
+        } catch (Exception e) {
+            return "查询组织数据失败，请稍后重试。";
+        }
         return "【组织】" + d.get("counts");
+    }
+
+    private static final String INVALID_MONTH = "__INVALID__";
+
+    private String normalizeMonth(String month) {
+        if (month == null || month.isBlank()) return null;
+        String trimmed = month.trim();
+        if (!trimmed.matches("^\\d{4}-(0[1-9]|1[0-2])$")) return INVALID_MONTH;
+        return trimmed;
     }
 
     private boolean hasAny(String... roles) {

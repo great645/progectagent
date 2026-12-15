@@ -21,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -146,5 +147,17 @@ class ApprovalServiceTest {
         verify(auditLogService).log(eq("APPROVAL_ACTION"), eq("biz_approval"), eq(1L),
                 contains("REJECTED"));
         assertTrue(String.valueOf(result.get("comment")).contains("金额有误"));
+    }
+
+    @Test
+    @DisplayName("act: OA 类型通用审批单不允许走通用审批接口（避免与 OA 重复审批）")
+    void rejectsOaLinkedGenericApproval() {
+        when(jdbcTemplate.queryForList(contains("FROM public.biz_approval WHERE id"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("id", 1L, "approval_no", "AP-OA-1", "status", "PENDING",
+                        "current_step", 1, "total_steps", 1, "biz_type", "OA_REQUEST", "biz_id", 5L,
+                        "type", "OA_REQUEST")));
+        expectStatus(() -> service.act(1L, "APPROVED", "", 5L, "FINANCE"), HttpStatus.CONFLICT);
+        verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+        verify(auditLogService, never()).log(anyString(), anyString(), any(), anyString());
     }
 }
