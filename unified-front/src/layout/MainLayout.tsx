@@ -116,7 +116,8 @@ export default function MainLayout() {
     ...(canSupply
       ? [
           { type: 'group' as const, label: '供应链', key: 'group-sc' },
-          { key: '/supply-chain/inventory', icon: <ClusterOutlined />, label: '库存与效期' },
+          { key: '/supply-chain', icon: <ClusterOutlined />, label: '供应链总览' },
+          { key: '/supply-chain/inventory', icon: <ApartmentOutlined />, label: '库存与效期' },
           { key: '/supply-chain/procurement', icon: <ApartmentOutlined />, label: '采购与验收' },
           { key: '/supply-chain/production', icon: <FundOutlined />, label: '生产与质量' },
           { key: '/supply-chain/planning', icon: <AuditOutlined />, label: '计划与召回' },

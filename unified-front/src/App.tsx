@@ -18,6 +18,7 @@ import TerminalSkuPage from '@/pages/TerminalSkuPage';
 import TerminalEmailPage from '@/pages/TerminalEmailPage';
 import TerminalReviewPage from '@/pages/TerminalReviewPage';
 import SupplyChainPage from '@/pages/SupplyChainPage';
+import SupplyOverviewPage from '@/pages/SupplyOverviewPage';
 import FinancePage from '@/pages/FinancePage';
 import FinancePayrollAdjustmentPage from '@/pages/FinancePayrollAdjustmentPage';
 import PayrollPaymentPage from '@/pages/PayrollPaymentPage';
@@ -160,7 +161,7 @@ export default function App() {
         <Route path="terminal-diagnosis" element={<Navigate to="/terminal-warning" replace />} />
         <Route path="terminal-email" element={<PrivateRoute><RoleRoute roles={TERMINAL_ALL}><TerminalEmailPage /></RoleRoute></PrivateRoute>} />
         <Route path="terminal-review" element={<PrivateRoute><RoleRoute roles={TERMINAL_ALL}><TerminalReviewPage /></RoleRoute></PrivateRoute>} />
-        <Route path="supply-chain" element={<Navigate to="/supply-chain/inventory" replace />} />
+        <Route path="supply-chain" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyOverviewPage /></RoleRoute></PrivateRoute>} />
         <Route path="supply-chain/inventory" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyChainPage mode="inventory" /></RoleRoute></PrivateRoute>} />
         <Route path="supply-chain/procurement" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyChainPage mode="procurement" /></RoleRoute></PrivateRoute>} />
         <Route path="supply-chain/production" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyChainPage mode="production" /></RoleRoute></PrivateRoute>} />
