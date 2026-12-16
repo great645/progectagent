@@ -16,14 +16,23 @@ public class ApprovalCenterController {
     private final ApprovalCenterService service;
 
     @GetMapping("/center")
-    public ApiResponse<List<Map<String, Object>>> center() {
+    public ApiResponse<List<Map<String, Object>>> center(
+            @RequestParam(required = false) String view,
+            @RequestParam(required = false) String source,
+            @RequestParam(required = false) String status) {
         String role = String.valueOf(StpUtil.getSession().get("role"));
         if (!"ADMIN".equals(role) && !"MANAGEMENT".equals(role) && !"FINANCE".equals(role)
-                && !"SALES_MANAGER".equals(role) && !"HR".equals(role)
+                && !"SALES_MANAGER".equals(role) && !"SALES_DIRECTOR".equals(role) && !"HR".equals(role)
                 && !"DEPT_MANAGER".equals(role)) {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.FORBIDDEN, "无权查看审批中心");
         }
-        return ApiResponse.ok(service.allForRole(role));
+        Long userId = null;
+        try {
+            userId = StpUtil.getLoginIdAsLong();
+        } catch (Exception ignored) {
+            // 无登录上下文时仅按角色展示，canApprove 由 ADMIN 兜底
+        }
+        return ApiResponse.ok(service.allForRole(role, userId, view, source, status));
     }
 }

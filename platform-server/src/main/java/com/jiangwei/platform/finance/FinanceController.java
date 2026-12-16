@@ -23,6 +23,16 @@ public class FinanceController {
         return ApiResponse.ok(service.overview(month));
     }
 
+    /**
+     * 财务视角 ToB 销售绩效只读汇总（销售额/回款/毛利/退货/目标达成/评级/奖金）。
+     * 仅 FINANCE/MANAGEMENT/ADMIN 可见；销售角色按现有范围继续使用 /api/v1/sales-perf/overview。
+     */
+    @GetMapping("/tob-performance")
+    public ApiResponse<Map<String, Object>> tobPerformance(@RequestParam(required = false) String month) {
+        requireFinanceRead();
+        return ApiResponse.ok(service.tobPerformance(month));
+    }
+
     /** 旧版单步审批已下线（D2）：保留映射并返回 410 明确错误，不再写 payment_plan。 */
     @PostMapping("/payroll-adjustments/{id}/approve")
     public ApiResponse<Map<String, Object>> approvePayroll(@PathVariable long id) {

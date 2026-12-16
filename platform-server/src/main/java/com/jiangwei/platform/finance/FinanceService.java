@@ -26,6 +26,7 @@ public class FinanceService {
     private final JdbcTemplate jdbcTemplate;
     private final PnlService pnlService;
     private final AuditLogService auditLogService;
+    private final FinanceOverviewService financeOverviewService;
 
     public Map<String, Object> overview(String month) {
         String requested = month;
@@ -129,7 +130,26 @@ public class FinanceService {
                 FROM fin.ap_payable a LEFT JOIN public.md_supplier s ON s.id = a.supplier_id
                 ORDER BY a.due_date LIMIT 20
                 """));
+
+        // 财务总览 v2：责任中心、应收/应付、工资调整与支付批次、ToB 销售绩效汇总。
+        // 仅新增字段，不改动以上既有字段与损益/预算口径。
+        FinanceOverviewService.CenterReport centerReport = financeOverviewService.centerReport(m);
+        result.put("byResponsibilityCenter", centerReport.byResponsibilityCenter());
+        result.put("profitCenterSummary", centerReport.profitCenterSummary());
+        result.put("costCenterSummary", centerReport.costCenterSummary());
+        result.put("responsibilityCenterUnassigned", centerReport.unassigned());
+        result.put("responsibilityCenterNotes", centerReport.notes());
+        result.put("arSummary", financeOverviewService.arSummary(m));
+        result.put("apSummary", financeOverviewService.apSummary());
+        result.put("payrollSummary", financeOverviewService.payrollSummary(m));
+        result.put("tobPerformance", financeOverviewService.tobPerformance(m));
         return result;
+    }
+
+    /** 财务口径 ToB 销售绩效只读汇总（由 FinanceController 在财务角色校验后调用）。 */
+    public Map<String, Object> tobPerformance(String month) {
+        String m = resolveMonth(month);
+        return financeOverviewService.tobPerformance(m);
     }
 
     public String resolveMonth(String month) {

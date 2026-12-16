@@ -41,7 +41,7 @@ class FinanceLegacyCallbackTest {
     }
 
     private FinanceService service(JdbcTemplate jdbc, AuditLogService audit) {
-        return new FinanceService(jdbc, mock(PnlService.class), audit);
+        return new FinanceService(jdbc, mock(PnlService.class), audit, mock(FinanceOverviewService.class));
     }
 
     @Test

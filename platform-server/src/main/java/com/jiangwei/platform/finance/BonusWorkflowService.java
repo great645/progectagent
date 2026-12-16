@@ -437,12 +437,137 @@ public class BonusWorkflowService {
     public List<Map<String, Object>> ratings(Long scopeRepId, Long scopeRegionId) {
         List<Object> args = new ArrayList<>();
         String sql = """
-                SELECT r.*, u.display_name AS rep_name
-                FROM perf.rating_adjustment r LEFT JOIN public.sys_user u ON u.id = r.rep_id
+                SELECT r.*, u.display_name AS rep_name, cu.display_name AS created_by_name
+                FROM perf.rating_adjustment r
+                LEFT JOIN public.sys_user u ON u.id = r.rep_id
+                LEFT JOIN public.sys_user cu ON cu.id = r.created_by_user_id
                 WHERE 1 = 1
                 """ + repScopeSql("r.rep_id", scopeRepId, scopeRegionId) + " ORDER BY r.id DESC";
         addScopeArgs(args, scopeRepId, scopeRegionId);
-        return jdbcTemplate.queryForList(sql, args.toArray());
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, args.toArray());
+        List<Map<String, Object>> enriched = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            enriched.add(enrichRating(row));
+        }
+        return enriched;
+    }
+
+    /**
+     * 评级调整展示审批链：部门/大区负责人（rep 所属部门负责人）→ 财务主管；
+     * 禁止申请人本人审批自己的申请（dept/finance 节点均返回 409）。
+     */
+    private Map<String, Object> enrichRating(Map<String, Object> source) {
+        Map<String, Object> row = new LinkedHashMap<>(source);
+        Long repId = ApprovalChainLookup.asLong(row.get("rep_id"));
+        ApprovalChainLookup.Approver dept = ApprovalChainLookup.deptApproverForRep(jdbcTemplate, repId);
+        ApprovalChainLookup.Approver finance = ApprovalChainLookup.financeManager(jdbcTemplate);
+        String deptApproverName = firstNonBlank(dept.name(), row.get("dept_approved_by"), "部门/大区负责人");
+        String financeApproverName = firstNonBlank(finance.name(), row.get("finance_approved_by"), "财务主管");
+        String createdByName = firstNonBlank(row.get("created_by_name"), row.get("created_by"),
+                row.get("created_by_name"), "");
+        row.put("createdByName", createdByName);
+        row.put("deptApproverName", deptApproverName);
+        row.put("financeApproverName", financeApproverName);
+        row.put("deptApprovedBy", row.get("dept_approved_by"));
+        row.put("deptApprovedAt", row.get("dept_approved_at"));
+        row.put("financeApprovedBy", row.get("finance_approved_by"));
+        row.put("financeApprovedAt", row.get("finance_approved_at"));
+        String status = str(row.get("status"));
+        row.put("statusLabel", ratingStatusLabel(status));
+
+        CurrentActor.Actor actor = CurrentActor.current();
+        Long actorEmployeeId = ApprovalChainLookup.byUserId(jdbcTemplate, actor.userId()).employeeId();
+        Long createdByUserId = ApprovalChainLookup.asLong(row.get("created_by_user_id"));
+        boolean selfCreated = actor.userId() != null && createdByUserId != null
+                && actor.userId().equals(createdByUserId);
+        boolean admin = actor.hasRole("ADMIN");
+        List<Map<String, Object>> steps = new ArrayList<>();
+        Map<String, Object> deptStep = ratingStep(1, "部门/大区负责人", deptApproverName,
+                row.get("dept_approved_by"), row.get("dept_approved_at"), null, false, deptApproverName);
+        Map<String, Object> financeStep = ratingStep(2, "财务主管", financeApproverName,
+                row.get("finance_approved_by"), row.get("finance_approved_at"), null, false, financeApproverName);
+        boolean deptPending = "PENDING_DEPT".equals(status) || "PENDING_DEPT_MANAGER".equals(status);
+        boolean financePending = "PENDING_FINANCE".equals(status);
+        if (deptPending) {
+            deptStep.put("status", "PENDING");
+            deptStep.put("statusLabel", "待审批");
+            deptStep.put("current", true);
+            deptStep.put("canAct", !selfCreated && (admin
+                    || (dept.employeeId() != null && dept.employeeId().equals(actorEmployeeId))));
+        } else if (financePending) {
+            financeStep.put("status", "PENDING");
+            financeStep.put("statusLabel", "待审批");
+            financeStep.put("current", true);
+            financeStep.put("canAct", !selfCreated && (admin || actor.hasRole("FINANCE")));
+        }
+        if (REJECTED.equals(status)) {
+            Map<String, Object> target = "APPROVED".equals(deptStep.get("status")) ? financeStep : deptStep;
+            target.put("status", "REJECTED");
+            target.put("statusLabel", "已驳回");
+            target.put("decidedAt", row.get("rejected_at"));
+            target.put("comment", row.get("reject_reason"));
+            target.put("decidedBy", row.get("rejected_by"));
+        }
+        if (APPROVED.equals(status)) {
+            if (!"APPROVED".equals(deptStep.get("status"))) {
+                deptStep.put("status", "APPROVED");
+                deptStep.put("statusLabel", "已通过");
+            }
+        }
+        steps.add(deptStep);
+        steps.add(financeStep);
+        row.put("steps", steps);
+        Map<String, Object> current = null;
+        for (Map<String, Object> step : steps) {
+            if (Boolean.TRUE.equals(step.get("current"))) {
+                current = step;
+                break;
+            }
+        }
+        row.put("currentStepLabel", current != null ? current.get("roleLabel") : ratingStatusLabel(status));
+        row.put("currentApproverName", current != null ? current.get("approverName") : "");
+        row.put("canApprove", steps.stream().anyMatch(s -> Boolean.TRUE.equals(s.get("canAct"))));
+        return row;
+    }
+
+    private Map<String, Object> ratingStep(int stepNo, String roleLabel, String approverName,
+                                           Object approvedBy, Object approvedAt, Object rejectedBy,
+                                           boolean current, String expected) {
+        Map<String, Object> step = new LinkedHashMap<>();
+        step.put("stepNo", stepNo);
+        step.put("roleLabel", roleLabel);
+        step.put("approverName", approverName);
+        boolean approved = (approvedAt != null && !String.valueOf(approvedAt).isBlank())
+                || (approvedBy != null && !String.valueOf(approvedBy).isBlank());
+        step.put("status", approved ? "APPROVED" : "PENDING");
+        step.put("statusLabel", approved ? "已通过" : "待审批");
+        step.put("decidedAt", approvedAt);
+        step.put("decidedBy", approvedBy);
+        step.put("comment", null);
+        step.put("current", current);
+        step.put("expected", expected);
+        step.put("canAct", false);
+        return step;
+    }
+
+    private String ratingStatusLabel(String status) {
+        if (status == null) return "未知";
+        return switch (status) {
+            case "PENDING_DEPT", "PENDING_DEPT_MANAGER", "PENDING_FINANCE" -> "审批中";
+            case "APPROVED" -> "已通过";
+            case "REJECTED" -> "已驳回";
+            case "CANCELLED" -> "已取消";
+            default -> status;
+        };
+    }
+
+    private String firstNonBlank(Object... values) {
+        for (Object v : values) {
+            if (v != null && !String.valueOf(v).isBlank()) {
+                return String.valueOf(v);
+            }
+        }
+        return "";
     }
 
     public List<Map<String, Object>> departmentBonus(String month) {
@@ -565,6 +690,10 @@ public class BonusWorkflowService {
         result.put("oldGrade", oldGrade);
         result.put("newGrade", newGrade);
         result.put("periodMonth", period);
+        result.put("createdByName", actor.name());
+        result.put("deptApproverName", ApprovalChainLookup.deptApproverForRep(jdbcTemplate, repId).name());
+        result.put("financeApproverName", ApprovalChainLookup.financeManager(jdbcTemplate).name());
+        result.put("statusLabel", ratingStatusLabel(PENDING_DEPT));
         return result;
     }
 
@@ -581,9 +710,13 @@ public class BonusWorkflowService {
         }
         Map<String, Object> before = requireRating(id);
         String beforeStatus = String.valueOf(before.get("status"));
+        if (isSelfCreated(before, actor)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "申请人不能审批自己提交的绩效评级调整");
+        }
         int rows;
         String afterStatus;
         if ("DEPT".equals(st)) {
+            requireDeptRatingApprover(before, actor);
             rows = jdbcTemplate.update("""
                     UPDATE perf.rating_adjustment
                     SET status = 'PENDING_FINANCE', dept_approved_by = ?, dept_approved_user_id = ?,
@@ -592,6 +725,9 @@ public class BonusWorkflowService {
                     """, actor.name(), actor.userId(), id);
             afterStatus = PENDING_FINANCE;
         } else {
+            if (!actor.hasRole("FINANCE", "ADMIN")) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅财务/ADMIN 可审批评级财务节点");
+            }
             rows = jdbcTemplate.update("""
                     UPDATE perf.rating_adjustment
                     SET status = 'APPROVED', finance_approved_by = ?, finance_approved_user_id = ?,
@@ -607,6 +743,7 @@ public class BonusWorkflowService {
         result.put("id", id);
         result.put("status", afterStatus);
         result.put("approvedBy", actor.name());
+        result.put("stage", st);
         return result;
     }
 
@@ -615,16 +752,51 @@ public class BonusWorkflowService {
         CurrentActor.Actor actor = CurrentActor.current();
         Map<String, Object> before = requireRating(id);
         String beforeStatus = String.valueOf(before.get("status"));
+        if (isSelfCreated(before, actor)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "申请人不能驳回自己提交的绩效评级调整");
+        }
+        if ("PENDING_DEPT".equals(beforeStatus) || "PENDING_DEPT_MANAGER".equals(beforeStatus)) {
+            requireDeptRatingApprover(before, actor);
+        } else if ("PENDING_FINANCE".equals(beforeStatus)) {
+            if (!actor.hasRole("FINANCE", "ADMIN")) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅财务/ADMIN 可驳回评级财务节点");
+            }
+        } else {
+            throw conflict("绩效评级调整", beforeStatus, "驳回");
+        }
         int rows = jdbcTemplate.update("""
                 UPDATE perf.rating_adjustment
                 SET status = 'REJECTED', rejected_by = ?, rejected_by_user_id = ?, rejected_at = now(),
                     reject_reason = ?, updated_at = now()
-                WHERE id = ? AND status IN ('PENDING_DEPT', 'PENDING_FINANCE')
+                WHERE id = ? AND status IN ('PENDING_DEPT', 'PENDING_DEPT_MANAGER', 'PENDING_FINANCE')
                 """, actor.name(), actor.userId(), reason == null ? "" : reason, id);
         if (rows == 0) throw conflict("绩效评级调整", beforeStatus, "驳回");
         FinanceAudit.log(auditLogService, "RATING_REJECT", "perf.rating_adjustment", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=REJECTED", "REJECTED", reason));
         return Map.of("id", id, "status", REJECTED);
+    }
+
+    /** 申请人本人不能审批自己的申请（适用于 dept/finance 节点，返回 409）。 */
+    private boolean isSelfCreated(Map<String, Object> row, CurrentActor.Actor actor) {
+        if (actor == null || actor.userId() == null) {
+            return false;
+        }
+        Long createdBy = ApprovalChainLookup.asLong(row.get("created_by_user_id"));
+        return createdBy != null && createdBy.equals(actor.userId());
+    }
+
+    /** 部门/大区负责人节点：预期审批人为 rep 所属部门负责人，ADMIN 可兜底。 */
+    private void requireDeptRatingApprover(Map<String, Object> rating, CurrentActor.Actor actor) {
+        if (actor.hasRole("ADMIN")) {
+            return;
+        }
+        Long repId = ApprovalChainLookup.asLong(rating.get("rep_id"));
+        ApprovalChainLookup.Approver dept = ApprovalChainLookup.deptApproverForRep(jdbcTemplate, repId);
+        Long actorEmployeeId = ApprovalChainLookup.byUserId(jdbcTemplate, actor.userId()).employeeId();
+        if (dept.employeeId() == null || actorEmployeeId == null
+                || !dept.employeeId().equals(actorEmployeeId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前评级部门节点指定审批人不是您");
+        }
     }
 
     // ------------------------------------------------------------------ 奖金生成

@@ -20,6 +20,12 @@ public class PayrollWorkflowController {
         return ApiResponse.ok(service.overview(month));
     }
 
+    @GetMapping("/payment-schedule")
+    public ApiResponse<Map<String, Object>> paymentSchedule(@RequestParam(required = false) String month) {
+        requireRead();
+        return ApiResponse.ok(service.paymentSchedule(month));
+    }
+
     @GetMapping("/adjustments")
     public ApiResponse<List<Map<String, Object>>> adjustments(@RequestParam(required = false) String month) {
         requireRead();
@@ -49,6 +55,30 @@ public class PayrollWorkflowController {
                                                           @RequestBody(required = false) Map<String, Object> body) {
         requireFinanceWrite();
         return ApiResponse.ok(service.financeRejectAdjustment(id, reason(body)));
+    }
+
+    /** 直属上级节点：审批权限由 service 按预期审批人/员工校验，ADMIN 可兜底并审计。 */
+    @PostMapping("/adjustments/{id}/direct-approve")
+    public ApiResponse<Map<String, Object>> directApprove(@PathVariable long id) {
+        return ApiResponse.ok(service.directApproveAdjustment(id));
+    }
+
+    @PostMapping("/adjustments/{id}/direct-reject")
+    public ApiResponse<Map<String, Object>> directReject(@PathVariable long id,
+                                                         @RequestBody(required = false) Map<String, Object> body) {
+        return ApiResponse.ok(service.directRejectAdjustment(id, reason(body)));
+    }
+
+    /** 部门主管节点：审批权限由 service 按预期审批人/员工校验，ADMIN 可兜底并审计。 */
+    @PostMapping("/adjustments/{id}/dept-approve")
+    public ApiResponse<Map<String, Object>> deptApprove(@PathVariable long id) {
+        return ApiResponse.ok(service.deptApproveAdjustment(id));
+    }
+
+    @PostMapping("/adjustments/{id}/dept-reject")
+    public ApiResponse<Map<String, Object>> deptReject(@PathVariable long id,
+                                                       @RequestBody(required = false) Map<String, Object> body) {
+        return ApiResponse.ok(service.deptRejectAdjustment(id, reason(body)));
     }
 
     @PostMapping("/adjustments/{id}/management-approve")

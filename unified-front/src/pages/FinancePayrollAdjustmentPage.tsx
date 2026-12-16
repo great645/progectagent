@@ -1,12 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
-import { App, Button, Card, Form, Input, InputNumber, Modal, Select, Table, Tag } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import { Alert, App, Button, Card, Form, Input, InputNumber, Modal, Select, Table, Tag, Tooltip } from 'antd';
+import { ApartmentOutlined, CheckOutlined, CloseOutlined, PlusOutlined } from '@ant-design/icons';
 import { payrollApi } from '@/api/financeWorkflowApi';
+import { orgApi } from '@/api/orgApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
+import {
+  ApprovalChain,
+  ApprovalChainDrawer,
+  buildApprovalChain,
+  getCurrentApprover,
+  getCurrentStepLabel,
+  pickValue,
+} from '@/components/ApprovalChain';
+import { useAuthStore } from '@/store/useAuthStore';
 
 const STATUS: Record<string, { color: string; label: string }> = {
   DRAFT: { color: 'default', label: '草稿' },
   PENDING: { color: 'orange', label: '待审批' },
+  PENDING_DIRECT_MANAGER: { color: 'orange', label: '待直属上级' },
+  PENDING_DEPT_MANAGER: { color: 'orange', label: '待部门主管' },
   PENDING_FINANCE: { color: 'orange', label: '待财务主管' },
   PENDING_MANAGEMENT: { color: 'blue', label: '待管理层' },
   APPROVED: { color: 'green', label: '已批准' },
@@ -14,97 +26,326 @@ const STATUS: Record<string, { color: string; label: string }> = {
   CANCELLED: { color: 'default', label: '已取消' },
 };
 
+const TYPE_LABEL: Record<string, string> = {
+  BONUS: '奖金补发',
+  SALARY: '工资补发',
+  CLAWBACK: '扣款/追回',
+  DEDUCTION: '其他扣款',
+};
+
+type Stage = 'direct' | 'dept' | 'finance' | 'management';
+
+const STAGE_LABEL: Record<Stage, string> = {
+  direct: '直属上级',
+  dept: '部门主管',
+  finance: '财务主管',
+  management: '管理层',
+};
+
+const RISK_THRESHOLD = 50000;
+
+function upper(v: any) {
+  return String(v || '').trim().toUpperCase();
+}
+
+function currentMonth() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function apiError(err: any, fallback: string) {
+  return err?.response?.data?.message || err?.response?.data?.error || err?.message || fallback;
+}
+
+function parseBool(value: any): boolean | undefined {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value !== 0;
+  if (typeof value === 'string') {
+    const s = value.trim().toLowerCase();
+    if (['true', '1', 'yes', 'y'].includes(s)) return true;
+    if (['false', '0', 'no', 'n'].includes(s)) return false;
+  }
+  return undefined;
+}
+
+function isPendingStatus(status: any): boolean {
+  return upper(status).startsWith('PENDING');
+}
+
+function stageForStatus(status: any): Stage | null {
+  const st = upper(status);
+  if (st === 'PENDING_DIRECT_MANAGER') return 'direct';
+  if (st === 'PENDING_DEPT_MANAGER') return 'dept';
+  if (st === 'PENDING_FINANCE' || st === 'PENDING') return 'finance';
+  if (st === 'PENDING_MANAGEMENT') return 'management';
+  return null;
+}
+
+function signedAmount(row: any) {
+  const value = pickValue(row, 'signedAmount', 'signed_amount');
+  if (value !== undefined && value !== null && value !== '') return Number(value);
+  const raw = Number(row?.amount ?? 0);
+  if (upper(row?.direction) === 'DEDUCTION') return -Math.abs(raw);
+  return raw;
+}
+
+function rowRisks(row: any): string[] {
+  const risks: string[] = [];
+  const abs = Math.abs(signedAmount(row) || 0);
+  if (abs >= RISK_THRESHOLD) risks.push('大额调整');
+  if (
+    ['CLAWBACK', 'DEDUCTION'].includes(upper(row?.adjustment_type)) ||
+    upper(row?.direction) === 'DEDUCTION'
+  ) {
+    risks.push('扣款/追回');
+  }
+  if (upper(row?.status) === 'REJECTED') risks.push('已驳回');
+  return risks;
+}
+
+function statusTag(v: any) {
+  const meta = STATUS[upper(v)];
+  return <Tag color={meta?.color}>{meta?.label || v || '—'}</Tag>;
+}
+
 export default function FinancePayrollAdjustmentPage() {
   const { message } = App.useApp();
+  const role = upper(useAuthStore((s) => s.user?.role || ''));
+  const userId = useAuthStore((s) => s.user?.userId);
+  const canCreate = role === 'FINANCE' || role === 'ADMIN';
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [actingKey, setActingKey] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<any>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [chainRow, setChainRow] = useState<any>(null);
+  const [myName, setMyName] = useState('');
   const [form] = Form.useForm();
 
   const load = useCallback(() => {
     setLoading(true);
-    payrollApi.overview('2026-11')
+    payrollApi
+      .overview()
       .then((res) => setData(res.data.data))
-      .catch(() => message.error('工资调整数据加载失败'))
+      .catch((err: any) => message.error(apiError(err, '工资调整数据加载失败')))
       .finally(() => setLoading(false));
   }, [message]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
-  const approve = async (id: number, stage: 'finance' | 'management') => {
+  useEffect(() => {
+    if (!userId || role === 'ADMIN' || role === 'AUDIT') return;
+    let cancelled = false;
+    orgApi
+      .employees()
+      .then((res) => {
+        if (cancelled) return;
+        const list = res.data.data || [];
+        const me = list.find((e: any) => Number(e.user_id ?? e.userId) === Number(userId));
+        if (me?.name) setMyName(String(me.name));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, role]);
+
+  const canApproveRow = (r: any): boolean => {
+    if (!isPendingStatus(r?.status)) return false;
+    const backend = parseBool(pickValue(r, 'canApprove', 'can_approve', 'actionable'));
+    if (backend !== undefined) return backend;
+    if (role === 'ADMIN' || role === 'AUDIT') return true;
+    const currentApproverId = Number(
+      pickValue(
+        r,
+        'currentApproverId',
+        'current_approver_id',
+        'currentApproverUserId',
+        'current_approver_user_id',
+      ),
+    );
+    if (userId && currentApproverId && Number(userId) === currentApproverId) return true;
+    const stage = stageForStatus(r?.status);
+    if (!stage) return false;
+    if (stage === 'direct' || stage === 'dept') {
+      const approverName = getCurrentApprover(r).trim();
+      const roleLabels = ['直属上级', '部门主管', '财务主管', '管理层', '当前节点审批人', '待分配'];
+      if (myName && approverName && !roleLabels.includes(approverName)) {
+        return approverName === myName;
+      }
+      if (stage === 'direct') {
+        return ['SALES_MANAGER', 'SALES_DIRECTOR', 'DEPT_MANAGER', 'MANAGEMENT'].includes(role);
+      }
+      return ['DEPT_MANAGER', 'SALES_MANAGER', 'SALES_DIRECTOR', 'MANAGEMENT'].includes(role);
+    }
+    if (stage === 'finance') return role === 'FINANCE';
+    if (stage === 'management') return role === 'MANAGEMENT';
+    return false;
+  };
+
+  const approve = async (r: any) => {
+    const stage = stageForStatus(r?.status);
+    if (!stage) {
+      message.warning('当前状态没有可执行动作，请刷新后重试');
+      return;
+    }
+    const key = `approve-${r.id}`;
+    setActingKey(key);
     try {
-      if (stage === 'finance') await payrollApi.financeApproveAdjustment(id);
-      else await payrollApi.managementApproveAdjustment(id);
-      message.success(stage === 'finance' ? '财务主管已通过，待管理层审批' : '管理层已批准');
+      if (stage === 'direct') await payrollApi.directApproveAdjustment(r.id);
+      else if (stage === 'dept') await payrollApi.deptApproveAdjustment(r.id);
+      else if (stage === 'finance') await payrollApi.financeApproveAdjustment(r.id);
+      else await payrollApi.managementApproveAdjustment(r.id);
+      message.success(`${STAGE_LABEL[stage]}已通过`);
       load();
     } catch (err: any) {
-      message.error(err?.response?.data?.message || '审批失败，请检查当前角色或刷新后重试');
+      message.error(apiError(err, '审批失败，请检查当前角色或刷新后重试'));
+    } finally {
+      setActingKey(null);
     }
   };
 
-  const reject = async (id: number, stage: 'finance' | 'management') => {
+  const openReject = (r: any) => {
+    setRejectReason('');
+    setRejectTarget(r);
+  };
+
+  const submitReject = async () => {
+    if (!rejectTarget) return;
+    if (!rejectReason.trim()) {
+      message.warning('驳回原因不能为空');
+      return;
+    }
+    const stage = stageForStatus(rejectTarget.status);
+    if (!stage) {
+      message.warning('当前状态不支持驳回，请刷新后重试');
+      return;
+    }
+    const key = `reject-${rejectTarget.id}`;
+    setActingKey(key);
     try {
-      if (stage === 'finance') await payrollApi.financeRejectAdjustment(id, '财务主管驳回');
-      else await payrollApi.managementRejectAdjustment(id, '管理层驳回');
-      message.success('已驳回');
+      if (stage === 'direct') await payrollApi.directRejectAdjustment(rejectTarget.id, rejectReason.trim());
+      else if (stage === 'dept') await payrollApi.deptRejectAdjustment(rejectTarget.id, rejectReason.trim());
+      else if (stage === 'finance') await payrollApi.financeRejectAdjustment(rejectTarget.id, rejectReason.trim());
+      else await payrollApi.managementRejectAdjustment(rejectTarget.id, rejectReason.trim());
+      message.success(`${STAGE_LABEL[stage]}已驳回`);
+      setRejectTarget(null);
+      setRejectReason('');
       load();
     } catch (err: any) {
-      message.error(err?.response?.data?.message || '驳回失败');
+      message.error(apiError(err, '驳回失败，请检查当前角色或刷新后重试'));
+    } finally {
+      setActingKey(null);
     }
   };
 
   const create = async () => {
+    let values: any;
     try {
-      const v = await form.validateFields();
-      setSaving(true);
+      values = await form.validateFields();
+    } catch {
+      return;
+    }
+    setSaving(true);
+    try {
+      const periodMonth = data?.month || currentMonth();
       await payrollApi.createAdjustment({
-        employeeId: v.employeeId,
-        amount: v.amount,
-        adjustmentType: v.adjustmentType,
-        reason: v.reason,
-        periodMonth: '2026-11',
+        employeeId: values.employeeId,
+        amount: values.amount,
+        adjustmentType: values.adjustmentType,
+        reason: values.reason,
+        periodMonth,
       });
-      message.success('调整单已创建，进入财务主管审批');
+      message.success('调整单已创建，进入审批链');
       setOpen(false);
       form.resetFields();
       load();
-    } catch {
-      // form validation
+    } catch (err: any) {
+      message.error(apiError(err, '创建调整单失败，请检查员工与金额'));
     } finally {
       setSaving(false);
     }
   };
 
-  const rows = data?.adjustments || [];
-  const pendingFinance = rows.filter((r: any) => r.status === 'PENDING_FINANCE').length;
-  const pendingManagement = rows.filter((r: any) => r.status === 'PENDING_MANAGEMENT').length;
-  const approved = rows.filter((r: any) => r.status === 'APPROVED').length;
+  const rows: any[] = data?.adjustments || [];
+  const pendingDirect = rows.filter((r) => upper(r.status) === 'PENDING_DIRECT_MANAGER').length;
+  const pendingDept = rows.filter((r) => upper(r.status) === 'PENDING_DEPT_MANAGER').length;
+  const pendingFinance = rows.filter((r) => ['PENDING_FINANCE', 'PENDING'].includes(upper(r.status))).length;
+  const pendingManagement = rows.filter((r) => upper(r.status) === 'PENDING_MANAGEMENT').length;
+  const approved = rows.filter((r) => upper(r.status) === 'APPROVED').length;
+
+  const chainSteps = chainRow ? buildApprovalChain(chainRow, { source: 'PAYROLL' }) : [];
+  const chainSummary = chainRow
+    ? [
+        { label: '调整单', value: chainRow.adjustment_no || `#${chainRow.id}` },
+        { label: '员工', value: chainRow.employee_name || chainRow.employee_no || '—' },
+        {
+          label: '大区/部门',
+          value: `${chainRow.region_name || '—'} / ${chainRow.department_name || '—'}`,
+        },
+        { label: '类型', value: TYPE_LABEL[upper(chainRow.adjustment_type)] || chainRow.adjustment_type || '—' },
+        {
+          label: '金额',
+          value: `¥${Number(signedAmount(chainRow) || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`,
+        },
+        { label: '当前节点', value: getCurrentStepLabel(chainRow) || STATUS[upper(chainRow.status)]?.label || '—' },
+        { label: '当前审批人', value: getCurrentApprover(chainRow) || '—' },
+        { label: '状态', value: statusTag(chainRow.status) },
+      ]
+    : [];
 
   return (
     <div>
       <PageHeader
         title="工资调整"
-        subtitle="调整金额/奖金补发先由财务主管审批，再由管理层审批；通过后进入工资支付"
-        extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setOpen(true)}>新建调整单</Button>}
+        subtitle="工资调整按直属上级 → 部门主管 → 财务主管逐级审批（兼容旧数据的财务主管 → 管理层）；通过后进入工资支付"
+        extra={
+          <div className="flex items-center gap-2">
+            <Tag color={data?.demoFallback ? 'orange' : 'blue'}>
+              期间 {data?.month || '—'}
+              {data?.demoFallback ? '（演示回退）' : ''}
+            </Tag>
+            {canCreate && (
+              <Button type="primary" icon={<PlusOutlined />} onClick={() => setOpen(true)}>
+                新建调整单
+              </Button>
+            )}
+          </div>
+        }
       />
       <div className="report-page-kpis">
-        <MetricCard label="待财务主管" value={pendingFinance} tone="amber" />
-        <MetricCard label="待管理层" value={pendingManagement} tone="blue" />
+        <MetricCard label="待直属上级" value={pendingDirect} tone="amber" />
+        <MetricCard label="待部门主管" value={pendingDept} tone="amber" />
+        <MetricCard
+          label="待财务/管理层"
+          value={pendingFinance + pendingManagement}
+          tone="blue"
+          hint={`财务 ${pendingFinance} · 管理层 ${pendingManagement}`}
+        />
         <MetricCard label="已批准" value={approved} tone="green" />
-        <MetricCard label="全部调整单" value={rows.length} />
       </div>
 
-      <Card className="!mt-4" title="审批规则" styles={{ body: { padding: 14 } }}>
-        <div className="text-sm text-slate-600 leading-7">
-          工资调整采用<strong>两层审批</strong>：
-          <Tag color="orange" className="!mx-1">财务主管</Tag>
-          →
-          <Tag color="blue" className="!mx-1">管理层</Tag>
-          → 批准后进入“工资支付”的月度待支付确认表。
-          财务主管只负责金额/口径复核，管理层负责最终批准；未批准调整不得进入支付批次。
-        </div>
-      </Card>
+      <Alert
+        className="!mt-4"
+        type="warning"
+        showIcon
+        message="审批链与风险提示"
+        description={
+          <div className="text-sm leading-7">
+            <div>
+              审批链：<strong>直属上级</strong> → <strong>部门主管</strong> → <strong>财务主管</strong> → 生效；
+              旧流程保留财务主管 → 管理层。每个节点按当前审批人校验，非当前审批人不可操作（ADMIN / AUDIT 兜底）。
+            </div>
+            <div>
+              风险提示：大额调整（≥ ¥50,000）与扣款/追回单请重点复核；仅批准后的调整才可进入工资支付批次；驳回必须填写原因，审批意见与状态以接口返回为准。
+            </div>
+          </div>
+        }
+      />
 
       <Card className="!mt-4" title="工资调整单" styles={{ body: { padding: 12 } }}>
         <Table
@@ -113,46 +354,209 @@ export default function FinancePayrollAdjustmentPage() {
           loading={loading}
           dataSource={rows}
           pagination={{ pageSize: 10, showSizeChanger: false }}
+          scroll={{ x: 1650 }}
+          expandable={{
+            expandedRowRender: (r: any) => (
+              <div className="rounded border border-slate-200 bg-slate-50 p-3">
+                <div className="mb-1 text-xs font-semibold text-slate-600">
+                  审批链 · {r.adjustment_no}（当前审批人：{getCurrentApprover(r) || '—'}）
+                </div>
+                <ApprovalChain steps={buildApprovalChain(r, { source: 'PAYROLL' })} compact />
+              </div>
+            ),
+          }}
           columns={[
             { title: '调整单', dataIndex: 'adjustment_no', width: 180 },
-            { title: '员工', dataIndex: 'employee_name', width: 100 },
-            { title: '大区/部门', width: 150, render: (_v, r: any) => `${r.region_name || '—'} / ${r.department_name || '—'}` },
-            { title: '类型', dataIndex: 'adjustment_type', width: 100 },
-            { title: '金额', dataIndex: 'amount', width: 100, align: 'right', render: (v: any) => `¥${Number(v || 0).toLocaleString()}` },
-            { title: '原因', dataIndex: 'reason', ellipsis: true },
-            { title: '状态', dataIndex: 'status', width: 120, render: (v: string) => <Tag color={STATUS[v]?.color}>{STATUS[v]?.label || v}</Tag> },
             {
-              title: '操作', width: 150, render: (_v, r: any) => (
-                <div className="flex gap-1">
-                  {r.status === 'PENDING_FINANCE' && <Button size="small" onClick={() => approve(r.id, 'finance')}>财务通过</Button>}
-                  {r.status === 'PENDING_MANAGEMENT' && <Button size="small" type="primary" onClick={() => approve(r.id, 'management')}>管理层批准</Button>}
-                  {r.status === 'PENDING_FINANCE' && <Button size="small" danger onClick={() => reject(r.id, 'finance')}>驳回</Button>}
-                  {r.status === 'PENDING_MANAGEMENT' && <Button size="small" danger onClick={() => reject(r.id, 'management')}>驳回</Button>}
+              title: '员工',
+              width: 120,
+              render: (_v: any, r: any) => (
+                <div className="leading-5">
+                  <div>{r.employee_name || '—'}</div>
+                  <div className="text-xs text-slate-400">{r.employee_no || ''}</div>
                 </div>
               ),
+            },
+            {
+              title: '大区/部门',
+              width: 160,
+              render: (_v: any, r: any) => `${r.region_name || '—'} / ${r.department_name || '—'}`,
+            },
+            {
+              title: '类型',
+              dataIndex: 'adjustment_type',
+              width: 100,
+              render: (v: string) => <Tag color="blue">{TYPE_LABEL[upper(v)] || v || '—'}</Tag>,
+            },
+            {
+              title: '金额',
+              dataIndex: 'amount',
+              width: 120,
+              align: 'right',
+              render: (_v: any, r: any) => {
+                const value = signedAmount(r);
+                return (
+                  <span className={value < 0 ? 'text-red-600' : ''}>
+                    ¥{Math.abs(Number(value) || 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                    {value < 0 ? '（扣）' : ''}
+                  </span>
+                );
+              },
+            },
+            {
+              title: '当前审批人',
+              width: 130,
+              render: (_v: any, r: any) => getCurrentApprover(r) || '—',
+            },
+            {
+              title: '状态',
+              dataIndex: 'status',
+              width: 120,
+              render: (v: string) => statusTag(v),
+            },
+            {
+              title: '风险',
+              width: 130,
+              render: (_v: any, r: any) => {
+                const risks = rowRisks(r);
+                if (!risks.length) return <span className="text-slate-300">—</span>;
+                return (
+                  <span className="inline-flex flex-wrap gap-1">
+                    {risks.map((risk) => (
+                      <Tag key={risk} color={risk === '大额调整' ? 'red' : risk === '已驳回' ? 'red' : 'orange'}>
+                        {risk}
+                      </Tag>
+                    ))}
+                  </span>
+                );
+              },
+            },
+            {
+              title: '原因 / 驳回原因',
+              dataIndex: 'reason',
+              ellipsis: true,
+              render: (v: any, r: any) => (
+                <div className="leading-5">
+                  <div>{v || '—'}</div>
+                  {r.reject_reason && <div className="text-xs text-red-500">驳回：{r.reject_reason}</div>}
+                </div>
+              ),
+            },
+            {
+              title: '操作',
+              width: 260,
+              fixed: 'right',
+              render: (_v: any, r: any) => {
+                const pending = isPendingStatus(r.status);
+                const allowed = canApproveRow(r);
+                return (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button size="small" icon={<ApartmentOutlined />} onClick={() => setChainRow(r)}>
+                      审批链
+                    </Button>
+                    {pending && allowed && (
+                      <>
+                        <Button
+                          size="small"
+                          type="primary"
+                          icon={<CheckOutlined />}
+                          loading={actingKey === `approve-${r.id}`}
+                          onClick={() => approve(r)}
+                        >
+                          通过
+                        </Button>
+                        <Button
+                          size="small"
+                          danger
+                          icon={<CloseOutlined />}
+                          loading={actingKey === `reject-${r.id}`}
+                          onClick={() => openReject(r)}
+                        >
+                          驳回
+                        </Button>
+                      </>
+                    )}
+                    {pending && !allowed && (
+                      <Tooltip title="当前节点仅指定审批人可操作">
+                        <span>
+                          <Button size="small" type="primary" icon={<CheckOutlined />} disabled>
+                            通过
+                          </Button>
+                          <Button size="small" danger icon={<CloseOutlined />} disabled className="!ml-1">
+                            驳回
+                          </Button>
+                        </span>
+                      </Tooltip>
+                    )}
+                    {!pending && <span className="text-xs text-slate-400">已处理</span>}
+                  </div>
+                );
+              },
             },
           ]}
         />
       </Card>
 
-      <Modal title="新建工资调整单" open={open} onCancel={() => setOpen(false)} onOk={create} confirmLoading={saving}>
+      <Modal
+        title={`驳回工资调整单${rejectTarget?.adjustment_no ? ` · ${rejectTarget.adjustment_no}` : ''}`}
+        open={!!rejectTarget}
+        onCancel={() => setRejectTarget(null)}
+        onOk={submitReject}
+        okText="确认驳回"
+        cancelText="取消"
+        okButtonProps={{ danger: true, loading: actingKey === `reject-${rejectTarget?.id}` }}
+      >
+        <div className="mb-2 text-sm text-slate-600">
+          当前节点：{rejectTarget ? STAGE_LABEL[stageForStatus(rejectTarget.status) || 'finance'] : ''}
+          {rejectTarget?.employee_name ? ` · 员工：${rejectTarget.employee_name}` : ''}
+        </div>
+        <Input.TextArea
+          rows={3}
+          value={rejectReason}
+          onChange={(e) => setRejectReason(e.target.value)}
+          placeholder="请填写驳回原因（必填）"
+          maxLength={300}
+          showCount
+        />
+      </Modal>
+
+      <ApprovalChainDrawer
+        open={!!chainRow}
+        onClose={() => setChainRow(null)}
+        title={`审批链${chainRow?.adjustment_no ? ` · ${chainRow.adjustment_no}` : ''}`}
+        steps={chainSteps}
+        summary={chainSummary}
+      />
+
+      <Modal
+        title="新建工资调整单"
+        open={open}
+        onCancel={() => setOpen(false)}
+        onOk={create}
+        confirmLoading={saving}
+        okText="创建"
+      >
         <Form form={form} layout="vertical" className="pt-2">
-          <Form.Item name="employeeId" label="员工 ID" rules={[{ required: true }]}>
+          <Form.Item name="employeeId" label="员工 ID" rules={[{ required: true, message: '请输入员工 ID' }]}>
             <InputNumber min={1} className="w-full" placeholder="例如 1（陈静）" />
           </Form.Item>
           <Form.Item name="adjustmentType" label="调整类型" initialValue="BONUS">
-            <Select options={[
-              { label: '奖金补发', value: 'BONUS' },
-              { label: '工资补发', value: 'SALARY' },
-              { label: '扣款/追回', value: 'CLAWBACK' },
-            ]} />
+            <Select
+              options={[
+                { label: '奖金补发', value: 'BONUS' },
+                { label: '工资补发', value: 'SALARY' },
+                { label: '扣款/追回', value: 'CLAWBACK' },
+                { label: '其他扣款', value: 'DEDUCTION' },
+              ]}
+            />
           </Form.Item>
-          <Form.Item name="amount" label="调整金额" rules={[{ required: true }]}>
-            <InputNumber min={0} precision={2} className="w-full" addonBefore="¥" />
+          <Form.Item name="amount" label="调整金额" rules={[{ required: true, message: '请输入调整金额' }]}>
+            <InputNumber min={0.01} precision={2} className="w-full" />
           </Form.Item>
           <Form.Item name="reason" label="调整原因">
-            <Input.TextArea rows={3} />
+            <Input.TextArea rows={3} maxLength={300} showCount />
           </Form.Item>
+          <div className="text-xs text-slate-400">归属期间：{data?.month || currentMonth()}（由后端当前期间返回）</div>
         </Form>
       </Modal>
     </div>

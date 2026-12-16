@@ -88,4 +88,37 @@ class FinanceMigrationContractTest {
         assertTrue(sql.contains("SET outbound_delivery_id = d.id"));
         assertTrue(sql.contains("'AP-GRN-' || rl.id"));
     }
+
+    @Test
+    void v51AddsPayrollApprovalChainColumnsAndStatuses() throws Exception {
+        String sql = read("db/migration/V51__approval_chains_v2.sql");
+        assertTrue(sql.contains("direct_approver_employee_id"));
+        assertTrue(sql.contains("direct_approver_name"));
+        assertTrue(sql.contains("direct_approved_by"));
+        assertTrue(sql.contains("direct_approved_user_id"));
+        assertTrue(sql.contains("direct_approved_at"));
+        assertTrue(sql.contains("dept_approver_employee_id"));
+        assertTrue(sql.contains("dept_approver_name"));
+        assertTrue(sql.contains("dept_approved_by"));
+        assertTrue(sql.contains("dept_approved_user_id"));
+        assertTrue(sql.contains("dept_approved_at"));
+        assertTrue(sql.contains("chk_payroll_adjustment_status"));
+        assertTrue(sql.contains("PENDING_DIRECT_MANAGER"));
+        assertTrue(sql.contains("PENDING_DEPT_MANAGER"));
+        assertTrue(sql.contains("PENDING_FINANCE"));
+        assertTrue(sql.contains("PENDING_MANAGEMENT"));
+    }
+
+    @Test
+    void v52SeedsTwentyEightIdempotentApprovedPayrollDemoRows() throws Exception {
+        String sql = read("db/migration/V52__payroll_payment_demo_v2.sql");
+        assertTrue(sql.contains("DEMO_PAYROLL_202612"));
+        assertTrue(sql.contains("'演示数据'"));
+        assertTrue(sql.contains("'PA-DEMO-202612-01'"));
+        assertTrue(sql.contains("'PA-DEMO-202612-28'"));
+        assertTrue(sql.contains("WHERE a.source_type = 'DEMO_PAYROLL_202612' AND a.source_id = v.source_id"));
+        assertTrue(sql.contains("ON CONFLICT (adjustment_no) DO NOTHING"));
+        long demoRows = sql.lines().filter(l -> l.contains("'E-DEMO-")).count();
+        assertTrue(demoRows >= 24 && demoRows <= 30, "demo rows should be 24-30, was " + demoRows);
+    }
 }

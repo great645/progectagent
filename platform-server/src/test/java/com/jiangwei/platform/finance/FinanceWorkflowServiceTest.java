@@ -69,9 +69,11 @@ class FinanceWorkflowServiceTest {
         try (MockedStatic<CurrentActor> m = Mockito.mockStatic(CurrentActor.class)) {
             m.when(CurrentActor::current).thenReturn(finance);
             Map<String, Object> result = service.financeApproveAdjustment(1L);
-            assertEquals("PENDING_MANAGEMENT", result.get("status"));
+            assertEquals("APPROVED", result.get("status"));
             verify(audit).log(eq("PAYROLL_FINANCE_APPROVE"), eq("fin.payroll_adjustment"), eq(1L),
                     contains("before=status=PENDING_FINANCE"));
+            verify(audit).log(eq("PAYROLL_FINANCE_APPROVE"), eq("fin.payroll_adjustment"), eq(1L),
+                    contains("after=status=APPROVED"));
         }
     }
 
@@ -109,8 +111,15 @@ class FinanceWorkflowServiceTest {
         employee.put("name", "张磊");
         employee.put("user_id", 8L);
         employee.put("status", "ACTIVE");
+        // 无直属上级/部门负责人：链只剩财务主管，初始状态 PENDING_FINANCE
+        employee.put("manager_id", null);
+        employee.put("department_id", null);
         when(jdbc.queryForList(contains("FROM org.employee WHERE id"), any(Object[].class)))
                 .thenReturn(List.of(employee));
+        when(jdbc.queryForList(contains("WHERE employee_no = ?"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("id", 1L, "name", "陈静", "user_id", 20L, "status", "ACTIVE")));
+        when(jdbc.queryForList(contains("WHERE e.id = ? AND COALESCE(e.status"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("id", 1L, "name", "陈静", "user_id", 20L)));
         when(jdbc.queryForObject(contains("COUNT(*) FROM fin.payroll_adjustment"), eq(Long.class), any(Object[].class)))
                 .thenReturn(0L);
         when(jdbc.queryForObject(contains("nextval('fin.payroll_adjustment_no_seq')"), eq(Long.class), any(Object[].class)))

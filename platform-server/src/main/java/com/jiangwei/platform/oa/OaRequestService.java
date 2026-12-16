@@ -276,7 +276,9 @@ public class OaRequestService {
         }
         String departmentCode = deptCodes.get(0);
 
-        List<Map<String, Object>> route = approvalRouteService.resolve(type, employeeId);
+        // 晋升按目标岗位/职级动态生成审批链；其他类型仍按 APPROVAL_ROUTE 配置解析
+        List<Map<String, Object>> route = approvalRouteService.resolve(
+                type, employeeId, targetJobLevel, targetPositionId);
         if (route == null || route.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
                     "当前申请类型没有可用审批人，请检查部门负责人、账号绑定与审批路由配置");
@@ -384,9 +386,16 @@ public class OaRequestService {
         }
 
         boolean rejected = "REJECTED".equals(normalizedDecision);
+        boolean virtualStep = "SHAREHOLDER".equalsIgnoreCase(String.valueOf(step.get("step_role")))
+                && approverIdObj == null;
+        boolean adminFallback = admin && virtualStep;
         int stepUpdated = jdbcTemplate.update("""
                 UPDATE oa.request_step
-                SET status = ?, approver = ?, approver_id = COALESCE(approver_id, ?),
+                SET status = ?,
+                    approver = CASE WHEN approver_id IS NULL AND step_role = 'SHAREHOLDER'
+                                    THEN approver ELSE ? END,
+                    approver_id = CASE WHEN approver_id IS NULL AND step_role = 'SHAREHOLDER'
+                                       THEN approver_id ELSE COALESCE(approver_id, ?) END,
                     comment = ?, decided_at = now()
                 WHERE id = ? AND status = 'PENDING'
                 """, rejected ? "REJECTED" : "APPROVED", actorName, actorEmployeeId, safeComment, step.get("id"));
@@ -444,6 +453,7 @@ public class OaRequestService {
         }
         String auditMessage = "OA审批 " + row.get("request_no") + "：" + normalizedDecision
                 + "，意见：" + safeComment + "；before=PENDING,after=" + resultStatus
+                + (adminFallback ? "；管理员代录股东会决议（虚拟步骤）" : "")
                 + (writeback == null || writeback.type() == null ? ""
                     : "；writeback=" + writeback.type() + ":" + writeback.refId() + ":" + writeback.status());
         auditLogService.log("OA_APPROVE", "oa.request", id, auditMessage);

@@ -45,7 +45,7 @@ const ROUTE_TAGS: Record<string, string> = {
   '/supply-chain/procurement': '采购与验收',
   '/supply-chain/production': '生产与质量',
   '/supply-chain/planning': '计划与召回',
-  '/finance': '财务中心',
+  '/finance': '财务总览',
   '/finance/payroll-adjustments': '工资调整',
   '/finance/payroll-payments': '工资支付',
   '/finance/bonus': '绩效奖金',
@@ -60,7 +60,7 @@ const ROUTE_TAGS: Record<string, string> = {
   '/sales/orders': '客户与订单',
   '/acceptance': '操作日志',
   '/approvals': '审批中心',
-  '/audit': '操作日志',
+  '/audit': '全员操作日志',
   '/approval-center': '审批中心',
   '/finance-approvals': '财务审批',
   '/oa': 'OA 申请',
@@ -93,6 +93,7 @@ export default function MainLayout() {
   const canSalesPerf = isSalesUser || isAdmin || isExec;
   const canTob = isAdmin || isExec || isFinance || isSalesUser;
   const canApprovals = isAdmin || isExec || isFinance || isHr || isDeptManager || role === 'SALES_MANAGER';
+  const canFinanceApproval = isAdmin || isExec || isFinance;
   const selectedKey = location.pathname;
 
   const handleLogout = async () => {
@@ -122,8 +123,23 @@ export default function MainLayout() {
     ...(canTob
       ? [{ key: '/sales/tob', icon: <ShopOutlined />, label: '客户与订单' }]
       : []),
-    { type: 'group' as const, label: '协同办公', key: 'group-oa' },
+    ...(canGovernance
+      ? [{ key: '/audit', icon: <DashboardOutlined />, label: '全员操作日志' }]
+      : []),
+    {
+      type: 'group' as const,
+      label: '审批',
+      key: 'group-approval',
+    },
     { key: '/oa', icon: <AuditOutlined />, label: 'OA 申请' },
+    ...(canApprovals
+      ? [
+          { key: '/approval-center', icon: <AuditOutlined />, label: '审批中心' },
+          ...(canFinanceApproval
+            ? [{ key: '/finance-approvals', icon: <AuditOutlined />, label: '财务审批' }]
+            : []),
+        ]
+      : []),
     ...(canSupply
       ? [
           { type: 'group' as const, label: '供应链', key: 'group-sc' },
@@ -145,19 +161,11 @@ export default function MainLayout() {
                 { key: '/finance/payroll-payments', icon: <AccountBookOutlined />, label: '工资支付' },
                 { key: '/finance/bonus', icon: <CalculatorOutlined />, label: '绩效奖金' },
                 { key: '/finance/budget', icon: <LineChartOutlined />, label: '费用与预算' },
-                { key: '/finance-approvals', icon: <AuditOutlined />, label: '财务审批' },
               ]
             : canBonus
               ? [{ key: '/finance/bonus', icon: <CalculatorOutlined />, label: '绩效奖金' }]
               : []),
           ...(canSalesPerf ? [{ key: '/sales-performance', icon: <FundOutlined />, label: 'ToB 销售绩效' }] : []),
-        ]
-      : []),
-    ...(canApprovals
-      ? [
-          { type: 'group' as const, label: '平台治理', key: 'group-governance' },
-          { key: '/approval-center', icon: <AuditOutlined />, label: '审批中心' },
-          ...(canGovernance ? [{ key: '/audit', icon: <DashboardOutlined />, label: '操作日志' }] : []),
         ]
       : []),
     { type: 'group' as const, label: '智能助手', key: 'group-chat' },

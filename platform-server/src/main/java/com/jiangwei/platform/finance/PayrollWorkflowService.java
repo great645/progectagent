@@ -16,6 +16,7 @@ import java.math.RoundingMode;
 import java.sql.Date;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -24,8 +25,11 @@ import java.util.Set;
 
 /**
  * 工资调整与工资支付工作流（D2 单一支付账本 fin.payroll_batch / payroll_batch_line）。
- * 调整：财务主管 → 管理层；支付批次：DRAFT → PENDING_FINANCE → APPROVED → DISPATCHED → PAID，
+ * 调整链（v2）：直属上级(PENDING_DIRECT_MANAGER) → 部门主管(PENDING_DEPT_MANAGER) → 财务主管(PENDING_FINANCE)，
+ * 财务终审通过即 APPROVED；旧 PENDING_MANAGEMENT/management 接口仅兼容历史单据。
+ * 支付批次：DRAFT → PENDING_FINANCE → APPROVED → DISPATCHED → PAID，
  * 以及 REJECTED / CANCELLED / FAILED 终态与释放。
+ * 支付规则：每月 4 日财务审核、5 日全公司统一发放（演示模式不强制日期）。
  */
 @Service
 @RequiredArgsConstructor
@@ -33,6 +37,8 @@ public class PayrollWorkflowService {
 
     private static final Set<String> ADJUSTMENT_TYPES = Set.of("BONUS", "SALARY", "CLAWBACK", "DEDUCTION");
     private static final Set<String> DIRECTIONS = Set.of("INCOME", "DEDUCTION");
+    private static final String PENDING_DIRECT_MANAGER = "PENDING_DIRECT_MANAGER";
+    private static final String PENDING_DEPT_MANAGER = "PENDING_DEPT_MANAGER";
     private static final String PENDING_FINANCE = "PENDING_FINANCE";
     private static final String PENDING_MANAGEMENT = "PENDING_MANAGEMENT";
     private static final String APPROVED = "APPROVED";
@@ -42,6 +48,21 @@ public class PayrollWorkflowService {
     private final JdbcTemplate jdbcTemplate;
     private final AuditLogService auditLogService;
     private final FinExpenseService finExpenseService;
+
+    private record ChainNode(Long employeeId, String name, Long userId, String stepRole) {
+    }
+
+    private record PayrollChain(ChainNode direct, ChainNode dept, ChainNode finance) {
+        String initialStatus() {
+            if (direct != null) return PENDING_DIRECT_MANAGER;
+            if (dept != null) return PENDING_DEPT_MANAGER;
+            return PENDING_FINANCE;
+        }
+
+        boolean empty() {
+            return direct == null && dept == null && finance == null;
+        }
+    }
 
     // ------------------------------------------------------------------ 查询
 
@@ -61,6 +82,19 @@ public class PayrollWorkflowService {
         return cnt != null && cnt > 0;
     }
 
+    /** 固定支付日历：每月 4 日审核、5 日全公司统一发放；演示模式随时可确认。 */
+    public Map<String, Object> paymentSchedule(String month) {
+        String m = resolveMonth(month);
+        Map<String, Object> schedule = new LinkedHashMap<>();
+        schedule.put("month", m);
+        schedule.put("reviewDate", m + "-04");
+        schedule.put("payDate", m + "-05");
+        schedule.put("companyWide", true);
+        schedule.put("demoMode", true);
+        schedule.put("note", "每月 4 日财务审核、5 日全公司统一发放；演示模式不强制日期，可随时确认/审核/发放");
+        return schedule;
+    }
+
     public Map<String, Object> overview(String month) {
         String requested = month;
         String m = resolveMonth(month);
@@ -68,6 +102,7 @@ public class PayrollWorkflowService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("month", m);
         result.put("demoFallback", fallback);
+        result.put("schedule", paymentSchedule(m));
         result.put("adjustments", adjustments(m));
         List<Map<String, Object>> candidates = candidates(m);
         result.put("candidates", candidates);
@@ -84,7 +119,8 @@ public class PayrollWorkflowService {
         summary.put("adjustmentPending", jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM fin.payroll_adjustment
                 WHERE to_char(period_month, 'YYYY-MM') = ?
-                  AND status IN ('DRAFT', 'PENDING', 'PENDING_FINANCE', 'PENDING_MANAGEMENT')
+                  AND status IN ('DRAFT', 'PENDING', 'PENDING_DIRECT_MANAGER', 'PENDING_DEPT_MANAGER',
+                                 'PENDING_FINANCE', 'PENDING_MANAGEMENT')
                 """, Long.class, m));
         summary.put("approvedUnpaid", approvedUnpaid);
         summary.put("candidateCount", candidates.size());
@@ -95,18 +131,24 @@ public class PayrollWorkflowService {
 
     public List<Map<String, Object>> adjustments(String month) {
         String m = resolveMonth(month);
-        return jdbcTemplate.queryForList("""
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT a.id, a.adjustment_no, a.employee_id, a.rep_id, a.period_month,
                        a.adjustment_type, a.direction, a.amount,
                        CASE WHEN a.direction = 'DEDUCTION' THEN -ABS(a.amount) ELSE ABS(a.amount) END AS signed_amount,
                        a.reason, a.status, a.source_type, a.source_id,
-                       a.finance_approved_by, a.finance_approved_at,
-                       a.management_approved_by, a.management_approved_at,
-                       a.rejected_by, a.rejected_at, a.reject_reason,
+                       a.direct_approver_employee_id, a.direct_approver_name,
+                       a.direct_approved_by, a.direct_approved_user_id, a.direct_approved_at,
+                       a.dept_approver_employee_id, a.dept_approver_name,
+                       a.dept_approved_by, a.dept_approved_user_id, a.dept_approved_at,
+                       a.finance_approved_by, a.finance_approved_user_id, a.finance_approved_at,
+                       a.management_approved_by, a.management_approved_user_id, a.management_approved_at,
+                       a.rejected_by, a.rejected_by_user_id, a.rejected_at, a.reject_reason,
                        a.cancelled_by, a.cancelled_at, a.cancel_reason,
-                       a.created_by, a.created_at,
+                       a.created_by, a.created_by_user_id, a.created_at,
                        e.name AS employee_name, e.employee_no,
-                       r.name AS region_name, d.name AS department_name
+                       r.name AS region_name, d.name AS department_name,
+                       (SELECT f.name FROM org.employee f WHERE f.employee_no = 'E-FIN-01' LIMIT 1)
+                           AS finance_approver_name
                 FROM fin.payroll_adjustment a
                 LEFT JOIN org.employee e ON e.id = a.employee_id
                 LEFT JOIN org.region r ON r.id = e.region_id
@@ -114,6 +156,104 @@ public class PayrollWorkflowService {
                 WHERE to_char(a.period_month, 'YYYY-MM') = ?
                 ORDER BY a.id DESC
                 """, m);
+        List<Map<String, Object>> enriched = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            enriched.add(enrichAdjustmentRow(row));
+        }
+        return enriched;
+    }
+
+    private Map<String, Object> enrichAdjustmentRow(Map<String, Object> source) {
+        Map<String, Object> row = new LinkedHashMap<>(source);
+        String status = str(row.get("status"));
+        String directName = firstNonBlank(row.get("direct_approver_name"), row.get("direct_approved_by"));
+        String deptName = firstNonBlank(row.get("dept_approver_name"), row.get("dept_approved_by"));
+        String financeName = firstNonBlank(row.get("finance_approver_name"), row.get("finance_approved_by"));
+        String managementName = firstNonBlank(row.get("management_approved_by"), "管理层");
+        row.put("directApproverName", directName);
+        row.put("deptApproverName", deptName);
+        row.put("financeApproverName", financeName);
+        row.put("directApprovedBy", row.get("direct_approved_by"));
+        row.put("directApprovedAt", row.get("direct_approved_at"));
+        row.put("deptApprovedBy", row.get("dept_approved_by"));
+        row.put("deptApprovedAt", row.get("dept_approved_at"));
+        row.put("financeApprovedBy", row.get("finance_approved_by"));
+        row.put("financeApprovedAt", row.get("finance_approved_at"));
+        row.put("managementApprovedBy", row.get("management_approved_by"));
+        row.put("managementApprovedAt", row.get("management_approved_at"));
+        String stepLabel;
+        String approverName;
+        if (status == null) {
+            stepLabel = "待审批";
+            approverName = "";
+        } else {
+            switch (status) {
+                case PENDING_DIRECT_MANAGER -> {
+                    stepLabel = "直属上级审批";
+                    approverName = directName;
+                }
+                case PENDING_DEPT_MANAGER -> {
+                    stepLabel = "部门主管审批";
+                    approverName = deptName;
+                }
+                case PENDING_FINANCE -> {
+                    stepLabel = "财务主管审批";
+                    approverName = financeName;
+                }
+                case PENDING_MANAGEMENT -> {
+                    stepLabel = "管理层审批";
+                    approverName = managementName;
+                }
+                case "DRAFT", "PENDING" -> {
+                    stepLabel = "待提交";
+                    approverName = "";
+                }
+                case APPROVED -> {
+                    stepLabel = "已通过";
+                    approverName = firstNonBlank(row.get("finance_approved_by"),
+                            row.get("dept_approved_by"), row.get("direct_approved_by"),
+                            row.get("management_approved_by"));
+                }
+                case REJECTED -> {
+                    stepLabel = "已驳回";
+                    approverName = str(row.get("rejected_by"));
+                }
+                case CANCELLED -> {
+                    stepLabel = "已取消";
+                    approverName = str(row.get("cancelled_by"));
+                }
+                default -> {
+                    stepLabel = status;
+                    approverName = "";
+                }
+            }
+        }
+        row.put("currentStepLabel", stepLabel);
+        row.put("currentApproverName", approverName == null ? "" : approverName);
+        row.put("statusLabel", statusLabel(status));
+        return row;
+    }
+
+    private String firstNonBlank(Object... values) {
+        for (Object v : values) {
+            if (v != null && !String.valueOf(v).isBlank()) {
+                return String.valueOf(v);
+            }
+        }
+        return "";
+    }
+
+    private String statusLabel(String status) {
+        if (status == null) return "未知";
+        return switch (status) {
+            case "DRAFT" -> "草稿";
+            case "PENDING", "PENDING_DIRECT_MANAGER", "PENDING_DEPT_MANAGER", "PENDING_FINANCE",
+                 "PENDING_MANAGEMENT" -> "审批中";
+            case "APPROVED" -> "已通过";
+            case "REJECTED" -> "已驳回";
+            case "CANCELLED" -> "已取消";
+            default -> status;
+        };
     }
 
     public List<Map<String, Object>> candidates(String month) {
@@ -143,6 +283,65 @@ public class PayrollWorkflowService {
                   )
                 ORDER BY r.name, d.name, e.name
                 """, m);
+    }
+
+    // ------------------------------------------------------------------ 审批链解析
+
+    private PayrollChain resolveChain(Map<String, Object> employee) {
+        long employeeId = ((Number) employee.get("id")).longValue();
+        Set<Long> seen = new HashSet<>();
+        seen.add(employeeId);
+        Long managerId = ApprovalChainLookup.asLong(employee.get("manager_id"));
+        ChainNode direct = acceptNode(seen, managerId, "DIRECT");
+        Long departmentId = ApprovalChainLookup.asLong(employee.get("department_id"));
+        Long deptLeaderId = ApprovalChainLookup.departmentLeader(jdbcTemplate, departmentId).employeeId();
+        ChainNode dept = acceptNode(seen, deptLeaderId, "DEPT");
+        ApprovalChainLookup.Approver finance = ApprovalChainLookup.financeManager(jdbcTemplate);
+        ChainNode financeNode = acceptNode(seen, finance.employeeId(), "FINANCE");
+        return new PayrollChain(direct, dept, financeNode);
+    }
+
+    private ChainNode acceptNode(Set<Long> seen, Long employeeId, String stepRole) {
+        if (employeeId == null || seen.contains(employeeId)) {
+            return null;
+        }
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+                SELECT e.id, e.name, e.user_id
+                FROM org.employee e
+                JOIN public.sys_user u ON u.id = e.user_id
+                WHERE e.id = ? AND COALESCE(e.status, 'ACTIVE') = 'ACTIVE'
+                """, employeeId);
+        if (rows.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> row = rows.get(0);
+        seen.add(employeeId);
+        return new ChainNode(employeeId, str(row.get("name")), ApprovalChainLookup.asLong(row.get("user_id")),
+                stepRole);
+    }
+
+    private boolean financeNodeAvailable(Map<String, Object> adjustment) {
+        Long employeeId = ApprovalChainLookup.asLong(adjustment.get("employee_id"));
+        ApprovalChainLookup.Approver finance = ApprovalChainLookup.financeManager(jdbcTemplate);
+        if (finance.employeeId() == null || finance.userId() == null) {
+            return false;
+        }
+        if (finance.employeeId().equals(employeeId)) {
+            return false;
+        }
+        Long directId = ApprovalChainLookup.asLong(adjustment.get("direct_approver_employee_id"));
+        Long deptId = ApprovalChainLookup.asLong(adjustment.get("dept_approver_employee_id"));
+        return !finance.employeeId().equals(directId) && !finance.employeeId().equals(deptId);
+    }
+
+    private String initialStatusFor(Map<String, Object> adjustment) {
+        if (ApprovalChainLookup.asLong(adjustment.get("direct_approver_employee_id")) != null) {
+            return PENDING_DIRECT_MANAGER;
+        }
+        if (ApprovalChainLookup.asLong(adjustment.get("dept_approver_employee_id")) != null) {
+            return PENDING_DEPT_MANAGER;
+        }
+        return PENDING_FINANCE;
     }
 
     // ------------------------------------------------------------------ 调整单
@@ -208,14 +407,28 @@ public class PayrollWorkflowService {
         if (duplicate != null && duplicate > 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "已存在相同员工/期间/类型/金额的工资调整单");
         }
+        PayrollChain chain = resolveChain(employee);
+        if (chain.empty()) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "没有可用的工资调整审批人（直属上级/部门主管/财务主管均不可用）");
+        }
+        String initialStatus = chain.initialStatus();
         Long seq = jdbcTemplate.queryForObject("SELECT nextval('fin.payroll_adjustment_no_seq')", Long.class);
         String no = "PA-" + period.replace("-", "") + "-" + String.format("%06d", seq == null ? 0 : seq);
         jdbcTemplate.update("""
                 INSERT INTO fin.payroll_adjustment
                 (adjustment_no, employee_id, rep_id, period_month, adjustment_type, direction, amount, reason, status,
+                 direct_approver_employee_id, direct_approver_name,
+                 dept_approver_employee_id, dept_approver_name,
                  created_by, created_by_user_id, updated_at)
-                VALUES (?, ?, ?, ?::date, ?, ?, ?, ?, 'PENDING_FINANCE', ?, ?, now())
+                VALUES (?, ?, ?, ?::date, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, now())
                 """, no, employeeId, repId, period + "-01", type, direction, magnitude, reason == null ? "" : reason,
+                initialStatus,
+                chain.direct() == null ? null : chain.direct().employeeId(),
+                chain.direct() == null ? null : chain.direct().name(),
+                chain.dept() == null ? null : chain.dept().employeeId(),
+                chain.dept() == null ? null : chain.dept().name(),
                 actor.name(), actor.userId());
         Long id = jdbcTemplate.queryForObject(
                 "SELECT id FROM fin.payroll_adjustment WHERE adjustment_no = ?", Long.class, no);
@@ -223,17 +436,36 @@ public class PayrollWorkflowService {
                 FinanceAudit.stageDetail(actor, "none",
                         "adjustmentNo=" + no + ",employeeId=" + employeeId + ",repId=" + repId
                                 + ",period=" + period + ",type=" + type + ",direction=" + direction
-                                + ",amount=" + magnitude + ",status=PENDING_FINANCE", "CREATE", null));
+                                + ",amount=" + magnitude + ",status=" + initialStatus
+                                + ",direct=" + chainName(chain.direct()) + ",dept=" + chainName(chain.dept())
+                                + ",finance=" + chainName(chain.finance()), "CREATE", null));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
         result.put("adjustmentNo", no);
-        result.put("status", PENDING_FINANCE);
+        result.put("status", initialStatus);
         result.put("employeeId", employeeId);
         result.put("repId", repId);
         result.put("direction", direction);
         result.put("amount", magnitude);
         result.put("signedAmount", "DEDUCTION".equals(direction) ? magnitude.negate() : magnitude);
+        result.put("directApproverName", chain.direct() == null ? null : chain.direct().name());
+        result.put("deptApproverName", chain.dept() == null ? null : chain.dept().name());
+        result.put("financeApproverName", chain.finance() == null ? null : chain.finance().name());
+        result.put("currentStepLabel", initialStepLabel(initialStatus));
         return result;
+    }
+
+    private String chainName(ChainNode node) {
+        return node == null ? "SKIP" : node.employeeId() + ":" + node.name();
+    }
+
+    private String initialStepLabel(String status) {
+        return switch (status) {
+            case PENDING_DIRECT_MANAGER -> "直属上级审批";
+            case PENDING_DEPT_MANAGER -> "部门主管审批";
+            case PENDING_FINANCE -> "财务主管审批";
+            default -> status;
+        };
     }
 
     /** 奖金等来源单生成工资调整（按 source_type+source_id 幂等）。 */
@@ -252,6 +484,13 @@ public class PayrollWorkflowService {
             return result;
         }
         CurrentActor.Actor actor = CurrentActor.current();
+        Map<String, Object> employee = requireEmployee(employeeId);
+        PayrollChain chain = resolveChain(employee);
+        if (chain.empty()) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "没有可用的工资调整审批人（直属上级/部门主管/财务主管均不可用）");
+        }
+        String initialStatus = chain.initialStatus();
         BigDecimal magnitude = amount.abs().setScale(2, RoundingMode.HALF_UP);
         String direction = amount.signum() < 0 ? "DEDUCTION" : "INCOME";
         Long seq = jdbcTemplate.queryForObject("SELECT nextval('fin.payroll_adjustment_no_seq')", Long.class);
@@ -260,10 +499,18 @@ public class PayrollWorkflowService {
             jdbcTemplate.update("""
                     INSERT INTO fin.payroll_adjustment
                     (adjustment_no, employee_id, rep_id, period_month, adjustment_type, direction, amount, reason,
-                     status, source_type, source_id, created_by, created_by_user_id, updated_at)
-                    VALUES (?, ?, ?, ?::date, ?, ?, ?, ?, 'PENDING_FINANCE', ?, ?, ?, ?, now())
+                     status, direct_approver_employee_id, direct_approver_name,
+                     dept_approver_employee_id, dept_approver_name,
+                     source_type, source_id, created_by, created_by_user_id, updated_at)
+                    VALUES (?, ?, ?, ?::date, ?, ?, ?, ?, ?,
+                            ?, ?, ?, ?, ?, ?, ?, ?, now())
                     """, no, employeeId, repId, period + "-01", type, direction, magnitude,
-                    reason == null ? "" : reason, sourceType, sourceId, actor.name(), actor.userId());
+                    reason == null ? "" : reason, initialStatus,
+                    chain.direct() == null ? null : chain.direct().employeeId(),
+                    chain.direct() == null ? null : chain.direct().name(),
+                    chain.dept() == null ? null : chain.dept().employeeId(),
+                    chain.dept() == null ? null : chain.dept().name(),
+                    sourceType, sourceId, actor.name(), actor.userId());
         } catch (DuplicateKeyException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "来源单已生成工资调整单，请勿重复生成");
         }
@@ -272,12 +519,15 @@ public class PayrollWorkflowService {
         FinanceAudit.log(auditLogService, "PAYROLL_CREATE", "fin.payroll_adjustment", id,
                 FinanceAudit.stageDetail(actor, "none",
                         "source=" + sourceType + ":" + sourceId + ",adjustmentNo=" + no + ",amount=" + magnitude
-                                + ",status=PENDING_FINANCE", "CREATE", null));
+                                + ",status=" + initialStatus, "CREATE", null));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
         result.put("adjustmentNo", no);
-        result.put("status", PENDING_FINANCE);
+        result.put("status", initialStatus);
         result.put("existing", false);
+        result.put("directApproverName", chain.direct() == null ? null : chain.direct().name());
+        result.put("deptApproverName", chain.dept() == null ? null : chain.dept().name());
+        result.put("financeApproverName", chain.finance() == null ? null : chain.finance().name());
         return result;
     }
 
@@ -286,43 +536,193 @@ public class PayrollWorkflowService {
         CurrentActor.Actor actor = CurrentActor.current();
         Map<String, Object> before = requireAdjustment(id);
         String beforeStatus = String.valueOf(before.get("status"));
+        String targetStatus = initialStatusFor(before);
         int rows = jdbcTemplate.update("""
                 UPDATE fin.payroll_adjustment
-                SET status = 'PENDING_FINANCE', updated_at = now()
+                SET status = ?, updated_at = now()
                 WHERE id = ? AND status IN ('DRAFT', 'PENDING')
-                """, id);
+                """, targetStatus, id);
         if (rows == 0) {
             throw conflict("工资调整", beforeStatus, "提交");
         }
         FinanceAudit.log(auditLogService, "PAYROLL_SUBMIT", "fin.payroll_adjustment", id,
-                FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=PENDING_FINANCE", "SUBMIT", null));
-        return Map.of("id", id, "status", PENDING_FINANCE);
+                FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=" + targetStatus, "SUBMIT", null));
+        return Map.of("id", id, "status", targetStatus);
+    }
+
+    // ------------------------------------------------------------------ 新三级审批节点
+
+    @Transactional
+    public Map<String, Object> directApproveAdjustment(long id) {
+        return decideAdjustment(id, "DIRECT", true, null);
+    }
+
+    @Transactional
+    public Map<String, Object> directRejectAdjustment(long id, String reason) {
+        return decideAdjustment(id, "DIRECT", false, reason);
+    }
+
+    @Transactional
+    public Map<String, Object> deptApproveAdjustment(long id) {
+        return decideAdjustment(id, "DEPT", true, null);
+    }
+
+    @Transactional
+    public Map<String, Object> deptRejectAdjustment(long id, String reason) {
+        return decideAdjustment(id, "DEPT", false, reason);
+    }
+
+    private Map<String, Object> decideAdjustment(long id, String stage, boolean approve, String reason) {
+        CurrentActor.Actor actor = CurrentActor.current();
+        Map<String, Object> before = requireAdjustment(id);
+        String beforeStatus = str(before.get("status"));
+        String expectedStatus;
+        String actionLabel;
+        String actionKey;
+        String approvedByColumn;
+        String approvedUserColumn;
+        String approvedAtColumn;
+        String stageLabel;
+        switch (stage) {
+            case "DIRECT" -> {
+                expectedStatus = PENDING_DIRECT_MANAGER;
+                actionLabel = "直属上级审批";
+                actionKey = "PAYROLL_DIRECT";
+                approvedByColumn = "direct_approved_by";
+                approvedUserColumn = "direct_approved_user_id";
+                approvedAtColumn = "direct_approved_at";
+                stageLabel = "直属上级";
+            }
+            case "DEPT" -> {
+                expectedStatus = PENDING_DEPT_MANAGER;
+                actionLabel = "部门主管审批";
+                actionKey = "PAYROLL_DEPT";
+                approvedByColumn = "dept_approved_by";
+                approvedUserColumn = "dept_approved_user_id";
+                approvedAtColumn = "dept_approved_at";
+                stageLabel = "部门主管";
+            }
+            default -> throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "不支持的审批节点");
+        }
+        if (!expectedStatus.equals(beforeStatus)) {
+            throw conflict("工资调整", beforeStatus, actionLabel);
+        }
+        boolean admin = actor.hasRole("ADMIN");
+        boolean adminFallback = false;
+        Long expectedEmployeeId = ApprovalChainLookup.asLong(
+                before.get("DIRECT".equals(stage) ? "direct_approver_employee_id" : "dept_approver_employee_id"));
+        if (expectedEmployeeId == null) {
+            if (!admin) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前节点未指定预期审批人，仅管理员可兜底处理");
+            }
+            adminFallback = true;
+        } else {
+            Long actorEmployeeId = ApprovalChainLookup.byUserId(jdbcTemplate, actor.userId()).employeeId();
+            if (admin) {
+                adminFallback = !expectedEmployeeId.equals(actorEmployeeId);
+            } else if (actorEmployeeId == null || !expectedEmployeeId.equals(actorEmployeeId)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前审批节点指定审批人不是您");
+            }
+        }
+
+        if (!approve) {
+            String safeReason = reason == null ? "" : reason;
+            if (safeReason.length() > 300) safeReason = safeReason.substring(0, 300);
+            int rows = jdbcTemplate.update("""
+                    UPDATE fin.payroll_adjustment
+                    SET status = 'REJECTED', rejected_by = ?, rejected_by_user_id = ?, rejected_at = now(),
+                        reject_reason = ?, updated_at = now()
+                    WHERE id = ? AND status = ?
+                    """, actor.name(), actor.userId(), safeReason, id, expectedStatus);
+            if (rows == 0) {
+                throw conflict("工资调整", beforeStatus, actionLabel + "驳回");
+            }
+            FinanceAudit.log(auditLogService, actionKey + "_REJECT", "fin.payroll_adjustment", id,
+                    FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=REJECTED",
+                            "REJECTED", safeReason + (adminFallback ? "；管理员兜底" : "")));
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("id", id);
+            result.put("status", REJECTED);
+            result.put("stage", stage);
+            result.put("rejectedBy", actor.name());
+            result.put("rejectReason", safeReason);
+            result.put("adminFallback", adminFallback);
+            return result;
+        }
+
+        String afterStatus;
+        if ("DIRECT".equals(stage)) {
+            if (ApprovalChainLookup.asLong(before.get("dept_approver_employee_id")) != null) {
+                afterStatus = PENDING_DEPT_MANAGER;
+            } else if (financeNodeAvailable(before)) {
+                afterStatus = PENDING_FINANCE;
+            } else {
+                afterStatus = APPROVED;
+            }
+        } else {
+            afterStatus = financeNodeAvailable(before) ? PENDING_FINANCE : APPROVED;
+        }
+        int rows = jdbcTemplate.update("""
+                UPDATE fin.payroll_adjustment
+                SET status = ?, %s = ?, %s = ?, %s = now(), updated_at = now()
+                WHERE id = ? AND status = ?
+                """.formatted(approvedByColumn, approvedUserColumn, approvedAtColumn),
+                afterStatus, actor.name(), actor.userId(), id, expectedStatus);
+        if (rows == 0) {
+            throw conflict("工资调整", beforeStatus, actionLabel + "通过");
+        }
+        FinanceAudit.log(auditLogService, actionKey + "_APPROVE", "fin.payroll_adjustment", id,
+                FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=" + afterStatus,
+                        "APPROVED", adminFallback ? "管理员兜底" : null));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", id);
+        result.put("status", afterStatus);
+        result.put("stage", stage);
+        result.put("approvedBy", actor.name());
+        result.put("stageLabel", stageLabel + "审批");
+        result.put("adminFallback", adminFallback);
+        if ("DIRECT".equals(stage)) {
+            result.put("directApprovedBy", actor.name());
+        } else {
+            result.put("deptApprovedBy", actor.name());
+        }
+        return result;
     }
 
     @Transactional
     public Map<String, Object> financeApproveAdjustment(long id) {
         CurrentActor.Actor actor = CurrentActor.current();
+        if (!actor.hasRole("FINANCE", "ADMIN")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅财务/ADMIN 可审批工资调整财务节点");
+        }
         Map<String, Object> before = requireAdjustment(id);
         String beforeStatus = String.valueOf(before.get("status"));
+        if (!PENDING_FINANCE.equals(beforeStatus)) {
+            throw conflict("工资调整", beforeStatus, "财务审批");
+        }
         int rows = jdbcTemplate.update("""
                 UPDATE fin.payroll_adjustment
-                SET status = 'PENDING_MANAGEMENT', finance_approved_by = ?, finance_approved_user_id = ?,
+                SET status = 'APPROVED', finance_approved_by = ?, finance_approved_user_id = ?,
                     finance_approved_at = now(), updated_at = now()
-                WHERE id = ? AND status IN ('DRAFT', 'PENDING', 'PENDING_FINANCE')
+                WHERE id = ? AND status = 'PENDING_FINANCE'
                 """, actor.name(), actor.userId(), id);
         if (rows == 0) {
             throw conflict("工资调整", beforeStatus, "财务审批");
         }
+        boolean adminFallback = actor.hasRole("ADMIN");
         FinanceAudit.log(auditLogService, "PAYROLL_FINANCE_APPROVE", "fin.payroll_adjustment", id,
-                FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=PENDING_MANAGEMENT",
-                        "APPROVED", null));
+                FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=APPROVED",
+                        "APPROVED", adminFallback ? "管理员兜底" : null));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
-        result.put("status", PENDING_MANAGEMENT);
+        result.put("status", APPROVED);
         result.put("financeApprovedBy", actor.name());
+        result.put("approvedBy", actor.name());
+        result.put("adminFallback", adminFallback);
         return result;
     }
 
+    /** 兼容旧单据：PENDING_MANAGEMENT 仍可由管理层通过，新单不会再进入该状态。 */
     @Transactional
     public Map<String, Object> managementApproveAdjustment(long id) {
         CurrentActor.Actor actor = CurrentActor.current();
@@ -335,7 +735,7 @@ public class PayrollWorkflowService {
                 WHERE id = ? AND status = 'PENDING_MANAGEMENT'
                 """, actor.name(), actor.userId(), id);
         if (rows == 0) {
-            throw conflict("工资调整", beforeStatus, "管理层审批");
+            throw conflict("工资调整", beforeStatus, "管理层审批（仅兼容历史单据）");
         }
         FinanceAudit.log(auditLogService, "PAYROLL_MANAGEMENT_APPROVE", "fin.payroll_adjustment", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=APPROVED", "APPROVED", null));
@@ -349,13 +749,16 @@ public class PayrollWorkflowService {
     @Transactional
     public Map<String, Object> financeRejectAdjustment(long id, String reason) {
         CurrentActor.Actor actor = CurrentActor.current();
+        if (!actor.hasRole("FINANCE", "ADMIN")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅财务/ADMIN 可驳回工资调整财务节点");
+        }
         Map<String, Object> before = requireAdjustment(id);
         String beforeStatus = String.valueOf(before.get("status"));
         int rows = jdbcTemplate.update("""
                 UPDATE fin.payroll_adjustment
                 SET status = 'REJECTED', rejected_by = ?, rejected_by_user_id = ?, rejected_at = now(),
                     reject_reason = ?, updated_at = now()
-                WHERE id = ? AND status IN ('DRAFT', 'PENDING', 'PENDING_FINANCE')
+                WHERE id = ? AND status = 'PENDING_FINANCE'
                 """, actor.name(), actor.userId(), reason == null ? "" : reason, id);
         if (rows == 0) {
             throw conflict("工资调整", beforeStatus, "财务驳回");
@@ -365,6 +768,7 @@ public class PayrollWorkflowService {
         return Map.of("id", id, "status", REJECTED);
     }
 
+    /** 兼容旧单据：PENDING_MANAGEMENT 管理层驳回，新单不会再进入该状态。 */
     @Transactional
     public Map<String, Object> managementRejectAdjustment(long id, String reason) {
         CurrentActor.Actor actor = CurrentActor.current();
@@ -377,7 +781,7 @@ public class PayrollWorkflowService {
                 WHERE id = ? AND status = 'PENDING_MANAGEMENT'
                 """, actor.name(), actor.userId(), reason == null ? "" : reason, id);
         if (rows == 0) {
-            throw conflict("工资调整", beforeStatus, "管理层驳回");
+            throw conflict("工资调整", beforeStatus, "管理层驳回（仅兼容历史单据）");
         }
         FinanceAudit.log(auditLogService, "PAYROLL_MANAGEMENT_REJECT", "fin.payroll_adjustment", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=REJECTED", "REJECTED", reason));
@@ -398,7 +802,8 @@ public class PayrollWorkflowService {
         int rows = jdbcTemplate.update("""
                 UPDATE fin.payroll_adjustment
                 SET status = 'CANCELLED', cancelled_by = ?, cancelled_at = now(), cancel_reason = ?, updated_at = now()
-                WHERE id = ? AND status IN ('DRAFT', 'PENDING', 'PENDING_FINANCE', 'PENDING_MANAGEMENT', 'APPROVED')
+                WHERE id = ? AND status IN ('DRAFT', 'PENDING', 'PENDING_DIRECT_MANAGER', 'PENDING_DEPT_MANAGER',
+                                            'PENDING_FINANCE', 'PENDING_MANAGEMENT', 'APPROVED')
                 """, actor.name(), reason == null ? "" : reason, id);
         if (rows == 0) {
             throw conflict("工资调整", beforeStatus, "取消");
@@ -413,6 +818,7 @@ public class PayrollWorkflowService {
     @Transactional
     public Map<String, Object> createBatch(String month) {
         String m = resolveMonth(month);
+        Map<String, Object> schedule = paymentSchedule(m);
         CurrentActor.Actor actor = CurrentActor.current();
         // 期间级事务锁，串行化同月批次创建
         jdbcTemplate.query("SELECT pg_advisory_xact_lock(hashtext(?))",
@@ -430,6 +836,9 @@ public class PayrollWorkflowService {
             result.put("batchId", active.get(0).get("id"));
             result.put("batchNo", active.get(0).get("batch_no"));
             result.put("status", active.get(0).get("status"));
+            result.put("companyWide", true);
+            result.put("month", m);
+            result.put("schedule", schedule);
             return result;
         }
         // 锁定候选调整单，避免与审批/取消并发
@@ -440,7 +849,13 @@ public class PayrollWorkflowService {
                 """, Long.class, m);
         List<Map<String, Object>> items = candidates(m);
         if (items.isEmpty()) {
-            return Map.of("created", false, "reason", "没有可支付的已审批工资调整");
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("created", false);
+            result.put("reason", "没有可支付的已审批工资调整");
+            result.put("companyWide", true);
+            result.put("month", m);
+            result.put("schedule", schedule);
+            return result;
         }
         BigDecimal total = items.stream()
                 .map(x -> dec(x.get("amount")))
@@ -474,7 +889,7 @@ public class PayrollWorkflowService {
         FinanceAudit.log(auditLogService, "PAYROLL_BATCH_CREATE", "fin.payroll_batch", batchId,
                 FinanceAudit.stageDetail(actor, "none",
                         "batchNo=" + batchNo + ",month=" + m + ",total=" + total + ",lineCount=" + items.size()
-                                + ",status=DRAFT", "CREATE", null));
+                                + ",status=DRAFT,companyWide=true", "CREATE", null));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("created", true);
         result.put("batchId", batchId);
@@ -482,6 +897,9 @@ public class PayrollWorkflowService {
         result.put("total", total);
         result.put("lineCount", items.size());
         result.put("status", "DRAFT");
+        result.put("companyWide", true);
+        result.put("month", m);
+        result.put("schedule", schedule);
         return result;
     }
 
@@ -506,6 +924,8 @@ public class PayrollWorkflowService {
                 """, id);
         Map<String, Object> result = new LinkedHashMap<>(batch);
         result.put("lines", lines);
+        result.put("companyWide", true);
+        result.put("schedule", paymentSchedule(str(batch.get("period_month"))));
         return result;
     }
 
@@ -660,7 +1080,8 @@ public class PayrollWorkflowService {
 
     private Map<String, Object> requireEmployee(long id) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT id, name, employee_no, user_id, status FROM org.employee WHERE id = ?
+                SELECT id, name, employee_no, user_id, status, manager_id, department_id
+                FROM org.employee WHERE id = ?
                 """, id);
         if (rows.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "员工不存在");
