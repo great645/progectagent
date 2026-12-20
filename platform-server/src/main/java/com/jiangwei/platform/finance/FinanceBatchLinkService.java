@@ -26,6 +26,29 @@ public class FinanceBatchLinkService {
     private final JdbcTemplate jdbcTemplate;
     private final AuditLogService auditLogService;
 
+    /** Read-only selector. The link transaction rechecks both records under row locks. */
+    public List<Map<String, Object>> options(String kind, String keyword) {
+        String q = keyword == null ? "" : keyword.trim();
+        return switch (kind) {
+            case "delivery" -> jdbcTemplate.queryForList("""
+                    SELECT d.id, d.delivery_no AS code, d.sales_order_id, o.order_no,
+                           d.invoice_id AS linked_id, d.delivery_date AS business_date
+                    FROM sc.outbound_delivery d LEFT JOIN sales.sales_order o ON o.id = d.sales_order_id
+                    WHERE d.status <> 'CANCELLED' AND
+                       (strpos(lower(d.delivery_no),lower(?))>0 OR strpos(lower(o.order_no),lower(?))>0)
+                    ORDER BY (d.delivery_no = ?) DESC, d.id DESC LIMIT 50
+                    """, q, q, q);
+            case "invoice" -> jdbcTemplate.queryForList("""
+                    SELECT i.id, i.invoice_no AS code, i.sales_order_id, o.order_no, i.amount,
+                           i.outbound_delivery_id AS linked_id, i.issue_date AS business_date
+                    FROM public.fin_invoice i LEFT JOIN sales.sales_order o ON o.id = i.sales_order_id
+                    WHERE strpos(lower(i.invoice_no),lower(?))>0 OR strpos(lower(o.order_no),lower(?))>0
+                    ORDER BY (i.invoice_no = ?) DESC, i.id DESC LIMIT 50
+                    """, q, q, q);
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择出库单或发票");
+        };
+    }
+
     /** 指定出库单与发票关联；已双向一致时幂等返回。 */
     @Transactional
     public Map<String, Object> link(long deliveryId, long invoiceId) {

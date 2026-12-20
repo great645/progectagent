@@ -19,6 +19,8 @@ export interface OrderListParams {
  * 后端路径见 SalesTobController（/api/v1/sales）。
  */
 export const salesTobApi = {
+  orderProducts: (keyword: string) =>
+    request.get<ApiResponse<any[]>>('/sales/order-products', { params: { keyword } }),
   listCustomers: (params: CustomerListParams = {}) =>
     request.get<ApiResponse<any>>('/sales/customers', { params }),
   createCustomer: (body: any) =>

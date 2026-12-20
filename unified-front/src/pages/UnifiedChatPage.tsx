@@ -8,6 +8,7 @@ import { consumeSse } from '@/api/sse';
 import EChartsRenderer from '@/components/EChartsRenderer';
 import { enterpriseApi } from '@/api/enterpriseApi';
 import type { KnowledgeBase } from '@/types';
+import { useAuthStore } from '@/store/useAuthStore';
 import { PageHeader } from '@/components/enterprise/EnterpriseUI';
 
 type Mode = 'DOC' | 'DATA';
@@ -30,54 +31,26 @@ interface UiMessage {
   status?: 'streaming' | 'done' | 'error';
 }
 
-const PRESET_GROUPS: Array<{ title: string; items: string[] }> = [
-  {
-    title: '经营总览',
-    items: [
-      '查询2026年5月全公司六项指标：销售额、订单量、客单价、毛利率、退货率和目标达成率',
-      '2026年5月目标达成率低于90%的大区有哪些？',
-    ],
-  },
-  {
-    title: '区域、产品与排名',
-    items: [
-      '2026年5月各大区销售额排名，并生成柱状图',
-      '2026年5月销售额Top5产品及毛利率',
-      '2026年5月各大区客单价和退货率对比',
-    ],
-  },
-  {
-    title: '趋势与对比',
-    items: [
-      '分析2025年12月至2026年5月的月度销售趋势，并生成折线图',
-      '对比2026年5月和4月的销售额、客单价变化',
-    ],
-  },
-  {
-    title: '异常诊断',
-    items: [
-      '诊断2026年3月至5月的销售异常，分析华北区3月销售额下滑原因',
-      '华南区2026年4月家用电器断供对销售有什么影响？',
-    ],
-  },
-  {
-    title: '文档与制度',
-    items: [
-      '销售手册中关于退货和售后政策的条款是什么？',
-      '退货率超过10%时应该怎么处理？请给出制度依据',
-    ],
-  },
-  {
-    title: '数据 + 文档混合',
-    items: [
-      '结合销售手册和2026年5月数据，判断华东区退货率是否异常，并给出依据',
-      '根据销售目标和当前达成率，给华东区一点经营建议',
-    ],
-  },
-];
+function presets(role: string) {
+  const common = { title: '制度与流程', items: [
+    '请假需要哪些材料，审批通过后还需要办理什么手续？请引用制度原文。',
+    '报销应提供哪些凭证？请列明制度名称、适用范围和条款。',
+  ] };
+  const items: Record<string, string[]> = {
+    HR: ['员工入职需要核实哪些档案和账号信息？请给出制度依据。'],
+    DEPT_MANAGER: ['审核部门请假申请时要核对哪些事项？'],
+    FINANCE: ['采购单、入库单与发票不一致时，应如何核对与处理？'],
+    SUPPLY_CHAIN: ['物料批次未放行时应如何处置？请列出操作依据。'],
+  };
+  const sales = role.startsWith('SALES_') || ['MANAGEMENT', 'ADMIN'].includes(role);
+  const questions = sales ? ['请列出我有权查看的上月销售额和目标达成率，并注明统计期间与范围。',
+    '客户申请退货时需要哪些凭证和审核步骤？'] : items[role];
+  return questions ? [{ title: '岗位常用问题', items: questions }, common] : [common];
+}
 
 export default function UnifiedChatPage() {
   const { message: antMsg } = App.useApp();
+  const role = useAuthStore(s => s.user?.role || '');
   const [resolvedMode, setResolvedMode] = useState<Mode | null>(null);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -89,19 +62,22 @@ export default function UnifiedChatPage() {
   const [kbIds, setKbIds] = useState<number[]>([]);
   const [attachments, setAttachments] = useState<Array<{ name: string; text: string }>>([]);
   const [loadingConversations, setLoadingConversations] = useState(false);
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const [librariesFailed, setLibrariesFailed] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const fetchConversations = useCallback(async () => {
     setLoadingConversations(true);
+    setHistoryFailed(false);
     try {
       const res = await conversationApi.list();
       if (res.data.code === 200) {
         setConversations((res.data.data as unknown as ConversationItem[]) || []);
       }
     } catch {
-      // 静默失败，页面仍可新建对话
+      setHistoryFailed(true);
     } finally {
       setLoadingConversations(false);
     }
@@ -111,7 +87,7 @@ export default function UnifiedChatPage() {
     fetchConversations();
     kbApi.list().then((res) => {
       if (res.data.code === 200) setKbList(res.data.data);
-    }).catch(() => {});
+    }).catch(() => setLibrariesFailed(true));
   }, [fetchConversations]);
 
   useEffect(() => {
@@ -119,9 +95,11 @@ export default function UnifiedChatPage() {
   }, [messages, statusText]);
 
   const openConversation = useCallback(async (conversation: ConversationItem) => {
-    if (streaming) return;
-    setActiveId(conversation.id);
-    setResolvedMode(conversation.mode);
+    if (streaming || loadingMessages) return;
+    if (attachments.length || input.trim()) {
+      antMsg.info('请先处理当前输入或移除附件，再切换会话。');
+      return;
+    }
     setLoadingMessages(true);
     try {
       const res = await conversationApi.messages(conversation.id);
@@ -140,6 +118,14 @@ export default function UnifiedChatPage() {
             status: 'done',
           };
         });
+        let ids: number[] = [];
+        try {
+          const saved = JSON.parse(conversation.kbIds || '[]');
+          if (Array.isArray(saved)) ids = saved.map(Number).filter(Number.isSafeInteger);
+        } catch { /* A legacy conversation may have no stored scope. */ }
+        setKbIds(ids);
+        setActiveId(conversation.id);
+        setResolvedMode(conversation.mode);
         setMessages(list);
       }
     } catch {
@@ -147,11 +133,12 @@ export default function UnifiedChatPage() {
     } finally {
       setLoadingMessages(false);
     }
-  }, [streaming, antMsg]);
+  }, [streaming, loadingMessages, antMsg, input, attachments]);
 
   const newConversation = useCallback(() => {
     if (streaming) return;
     setActiveId(null);
+    setKbIds([]);
     setMessages([]);
     setStatusText('');
     setResolvedMode(null);
@@ -181,14 +168,20 @@ export default function UnifiedChatPage() {
     }
   }, [antMsg]);
 
-  const send = useCallback(async (preset?: string) => {
-    const question = (preset ?? input).trim();
-    if ((!question && attachments.length === 0) || streaming) return;
+  const send = useCallback(async () => {
+    const question = input.trim();
+    if ((!question && attachments.length === 0) || streaming || loadingMessages) return;
     const attachmentContext = attachments
       .map((a) => `\n\n【附件：${a.name}】\n${a.text}`)
       .join('');
     const fullQuestion = (question || '请分析附件内容') + attachmentContext;
 
+    let ended = false;
+    const recover = () => {
+      ended = true;
+      setInput(value => value || question);
+      setAttachments(value => value.length ? value : attachments);
+    };
     const userMsg: UiMessage = {
       id: `user-${Date.now()}`,
       role: 'user',
@@ -202,7 +195,7 @@ export default function UnifiedChatPage() {
       status: 'streaming',
     };
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
-    if (!preset) setInput('');
+    setInput('');
     setAttachments([]);
     setStreaming(true);
     setStatusText('正在理解问题并选择数据源...');
@@ -239,6 +232,7 @@ export default function UnifiedChatPage() {
       }
 
       await consumeSse(response, ({ event, data }) => {
+        if (ended) return;
         if (event === 'meta') {
           try {
             const parsed = JSON.parse(data);
@@ -278,6 +272,7 @@ export default function UnifiedChatPage() {
           return;
         }
         if (event === 'done') {
+          ended = true;
           patchLastAssistant({
             status: 'done',
             sources: latestSources.length > 0 ? latestSources : undefined,
@@ -285,6 +280,7 @@ export default function UnifiedChatPage() {
           return;
         }
         if (event === 'error') {
+          recover();
           let errorMessage = '生成失败，请稍后重试。';
           try {
             const parsed = JSON.parse(data);
@@ -293,8 +289,10 @@ export default function UnifiedChatPage() {
           patchLastAssistant({ content: answer || errorMessage, status: 'error' });
         }
       });
-    } catch (err: any) {
-      if (err.name !== 'AbortError') {
+      if (!ended) throw new Error('响应中断');
+    } catch {
+      if (!ended) {
+        recover();
         patchLastAssistant({ content: answer || '请求失败，请检查后端服务。', status: 'error' });
       }
     } finally {
@@ -303,17 +301,20 @@ export default function UnifiedChatPage() {
       abortRef.current = null;
       fetchConversations();
     }
-  }, [input, streaming, kbIds, activeId, antMsg, patchLastAssistant, fetchConversations, setInput, attachments]);
+  }, [input, streaming, loadingMessages, kbIds, activeId, antMsg, patchLastAssistant, fetchConversations, setInput, attachments]);
 
   const renderSources = (sources?: Array<Record<string, unknown>>) => {
     if (!sources || sources.length === 0) return null;
     return (
       <div className="mt-3 flex flex-wrap gap-2">
         {sources.map((s, idx) => (
-          <Tag key={idx} color="blue" className="!m-0 text-xs">
+          <details key={idx} className="text-xs">
+            <summary className="cursor-pointer text-teal-700">
             {String(s.docName || s.sectionTitle || `来源${idx + 1}`)}
             {s.pageNum ? ` · p.${String(s.pageNum)}` : ''}
-          </Tag>
+            </summary>
+            <div className="mt-1 whitespace-pre-wrap break-words">{String(s.sectionTitle || '')} {String(s.snippet || s.content || s.text || '未返回原文片段，请按标题和页码核对原文。')}</div>
+          </details>
         ))}
       </div>
     );
@@ -323,18 +324,20 @@ export default function UnifiedChatPage() {
     <>
       <PageHeader
         title="智能经营助手"
-        subtitle="文档问答 + 经营数据问答，按角色自动路由并保留来源"
+        subtitle="输入经营问题或选择知识库检索文档，回答后可核对来源"
       />
-      <div className="flex h-[calc(100vh-278px)] min-h-[560px] bg-gray-50">
+      <div className="chat-layout">
       <aside className="w-72 shrink-0 border-r border-gray-200 bg-white flex flex-col">
         <div className="p-3 border-b border-gray-100">
-          <Button type="primary" block icon={<PlusOutlined />} onClick={newConversation} disabled={streaming}>
+          <Button type="primary" block icon={<PlusOutlined />} onClick={newConversation} disabled={streaming || loadingMessages}>
             新建对话
           </Button>
         </div>
         <div className="flex-1 overflow-y-auto p-2">
           {loadingConversations ? (
             <div className="flex justify-center py-6"><Spin /></div>
+          ) : historyFailed ? (
+            <div role="alert">会话历史读取失败<Button type="link" onClick={fetchConversations}>重试</Button></div>
           ) : conversations.length === 0 ? (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有会话" className="mt-8" />
           ) : (
@@ -343,7 +346,7 @@ export default function UnifiedChatPage() {
                 key={c.id}
                 onClick={() => openConversation(c)}
                 className={`w-full text-left px-3 py-2 rounded-lg mb-1 transition-colors ${
-                  activeId === c.id ? 'bg-indigo-50 text-indigo-700' : 'hover:bg-gray-50 text-gray-700'
+                  activeId === c.id ? 'bg-teal-50 text-teal-700' : 'hover:bg-gray-50 text-gray-700'
                 }`}
               >
                 <div className="flex items-center gap-2">
@@ -360,15 +363,16 @@ export default function UnifiedChatPage() {
         </div>
       </aside>
 
-      <section className="flex-1 flex flex-col min-w-0">
+      <section className="flex-1 flex flex-col min-w-0 min-h-0">
         <header className="px-5 py-3 border-b border-gray-200 bg-white flex items-center gap-3">
           <Tag color={resolvedMode === 'DOC' ? 'blue' : resolvedMode === 'DATA' ? 'cyan' : 'default'}>
             {resolvedMode === 'DOC' ? '文档问答' : resolvedMode === 'DATA' ? '数据问数' : '自动路由'}
           </Tag>
           <Select
             mode="multiple"
-            className="min-w-[280px]"
-            placeholder="可选：限定知识库（不选自动选择可访问库）"
+            disabled={!!activeId || loadingMessages || streaming || librariesFailed}
+            className="w-full sm:w-80"
+            placeholder={librariesFailed ? '知识库未加载，请刷新' : activeId ? '沿用本会话范围，切换请新建对话' : '可选知识库，默认检索可访问范围'}
             value={kbIds}
             onChange={setKbIds}
             options={kbList.map((kb) => ({ label: kb.name, value: kb.id }))}
@@ -386,10 +390,10 @@ export default function UnifiedChatPage() {
               <div className="text-center mb-6">
                 <div className="text-xl font-semibold text-gray-700">今天想先看哪一块？</div>
                 <div className="text-sm text-gray-400 mt-1">
-                  直接提问，系统会自动选择文档或数据；也可以点下面的预设问题
+                  选择预设问题填入输入框，核对内容后发送。
                 </div>
               </div>
-              {PRESET_GROUPS.map((group) => (
+              {presets(role).map((group) => (
                 <div key={group.title} className="mb-4">
                   <div className="text-xs font-medium text-gray-400 mb-2">{group.title}</div>
                   <div className="flex flex-wrap gap-2">
@@ -397,8 +401,8 @@ export default function UnifiedChatPage() {
                       <Button
                         key={question}
                         size="small"
-                        disabled={streaming}
-                        onClick={() => send(question)}
+                        disabled={streaming || loadingMessages}
+                        onClick={() => setInput(question)}
                         className="!h-auto !py-2 !px-3 !text-left !whitespace-normal"
                         style={{ maxWidth: '100%' }}
                       >
@@ -415,7 +419,7 @@ export default function UnifiedChatPage() {
                 <div
                   className={`max-w-[85%] rounded-2xl px-4 py-3 ${
                     m.role === 'user'
-                      ? 'bg-indigo-600 text-white'
+                      ? 'bg-teal-600 text-white'
                       : 'bg-white border border-gray-200 text-gray-800'
                   }`}
                 >
@@ -432,7 +436,7 @@ export default function UnifiedChatPage() {
                       )}
                       {renderSources(m.sources)}
                       {m.chart && <EChartsRenderer option={m.chart} />}
-                      {m.status === 'error' && <div className="text-red-500 text-xs mt-2">生成失败</div>}
+                      {m.status === 'error' && <div className="text-red-600 text-xs mt-2" role="alert"><span>生成失败</span> · 内容可能不完整，请核对输入后手动重试。</div>}
                     </>
                   )}
                 </div>
@@ -462,14 +466,15 @@ export default function UnifiedChatPage() {
             placeholder="问文档或销售数据；也可以上传 PDF / Word / Excel / 图片后提问"
             autoSize={{ minRows: 1, maxRows: 5 }}
             onPressEnter={(e) => {
-              if (!e.shiftKey) {
+              if (!e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 send();
               }
             }}
-            disabled={streaming}
+            disabled={streaming || loadingMessages}
           />
-          <div className="flex items-center justify-end gap-2 mt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 mt-2">
+            <span className="mr-auto text-xs text-slate-500 hidden sm:block">Enter 发送 · Shift + Enter 换行</span>
             <Upload
               accept=".pdf,.docx,.xlsx,.xls,.csv,.txt,.md,.png,.jpg,.jpeg,.webp,.gif"
               showUploadList={false}
@@ -477,11 +482,11 @@ export default function UnifiedChatPage() {
                 void handleAttachment(file as File);
                 return false;
               }}
-              disabled={streaming}
+              disabled={streaming || loadingMessages}
             >
-              <Button icon={<PaperClipOutlined />} disabled={streaming}>附件</Button>
+              <Button icon={<PaperClipOutlined />} disabled={streaming || loadingMessages}>附件</Button>
             </Upload>
-            <Button type="primary" icon={<SendOutlined />} loading={streaming} onClick={() => send()}>
+            <Button type="primary" icon={<SendOutlined />} disabled={loadingMessages || (!input.trim() && !attachments.length)} loading={streaming} onClick={() => send()}>
               发送
             </Button>
           </div>

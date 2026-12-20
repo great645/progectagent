@@ -1,5 +1,7 @@
+import { useDecision } from '@/components/enterprise/Decision';
+import TaskTabs from '@/components/enterprise/TaskTabs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, App, Button, Card, Form, Input, Modal, Select, Table, Tabs, Tag } from 'antd';
+import { Alert, App, Button, Card, Form, Input, Modal, Select, Table, Tag } from 'antd';
 import { ApartmentOutlined, CalculatorOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { bonusApi } from '@/api/financeWorkflowApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
@@ -134,6 +136,7 @@ function ratingStatusTag(status: any) {
 
 export default function BonusPage() {
   const { message } = App.useApp();
+  const confirm = useDecision();
   const role = upper(useAuthStore((s) => s.user?.role) || '');
   const canFinance = role === 'FINANCE' || role === 'ADMIN';
   const canApplyRating = role === 'ADMIN' || role === 'FINANCE';
@@ -328,19 +331,9 @@ export default function BonusPage() {
     <div>
       <PageHeader
         title="绩效奖金"
-        subtitle="月度奖金逐月发放 + 年终奖年度发放；评级调整按申请 → 部门/大区负责人 → 财务主管 → 生效流转"
+        subtitle="按月核对奖金和部门分配，按年核对年终奖。评级调整需经部门或大区负责人及财务主管批准。"
         extra={
-          <div className="flex items-center gap-2">
-            <Tag color="purple">奖金计算</Tag>
-            <Button
-              shape="circle"
-              title="奖金计算公式"
-              aria-label="奖金计算公式"
-              onClick={() => setFormulaOpen(true)}
-            >
-              ?
-            </Button>
-          </div>
+          <Button icon={<CalculatorOutlined />} onClick={() => setFormulaOpen(true)}>奖金计算公式</Button>
         }
       />
       <div className="report-page-kpis">
@@ -391,7 +384,7 @@ export default function BonusPage() {
       </Card>
 
       <Card className="!mt-4" styles={{ body: { padding: 12 } }}>
-        <Tabs
+        <TaskTabs
           items={[
             {
               key: 'monthly',
@@ -402,7 +395,7 @@ export default function BonusPage() {
                     <div className="mb-2 flex justify-end">
                       <Button
                         icon={<ThunderboltOutlined />}
-                        onClick={() => run(() => bonusApi.generateMonthly(month), '__MONTHLY_GENERATE__')}
+                        onClick={() => confirm('生成月度奖金', '奖金期间 ' + month, () => run(() => bonusApi.generateMonthly(month), '__MONTHLY_GENERATE__'))}
                       >
                         生成本月奖金
                       </Button>
@@ -445,13 +438,13 @@ export default function BonusPage() {
                     <div className="mb-2 flex flex-wrap justify-end gap-2">
                       <Button
                         icon={<ThunderboltOutlined />}
-                        onClick={() => run(() => bonusApi.generateDepartment(month), '__DEPT_GENERATE__')}
+                        onClick={() => confirm('生成部门奖金', '奖金期间 ' + month, () => run(() => bonusApi.generateDepartment(month), '__DEPT_GENERATE__'))}
                       >
                         生成/重算部门奖金
                       </Button>
                       <Button
                         type="primary"
-                        onClick={() => run(() => bonusApi.pushDepartmentPayroll(month), '__DEPT_PUSH__')}
+                        onClick={() => confirm('推送工资', '奖金期间 ' + month, () => run(() => bonusApi.pushDepartmentPayroll(month), '__DEPT_PUSH__'))}
                       >
                         推送工资调整
                       </Button>
@@ -488,12 +481,12 @@ export default function BonusPage() {
                         render: (_v: any, r: any) => (
                           <div className="flex flex-wrap gap-1">
                             {canFinance && r.status === 'CALCULATED' && (
-                              <Button size="small" onClick={() => run(() => bonusApi.submitDepartment(r.id), '部门奖金已提交财务审批')}>
+                              <Button size="small" onClick={() => confirm('提交部门奖金', '业务单号 #' + r.id, () => run(() => bonusApi.submitDepartment(r.id), '部门奖金已提交财务审批'))}>
                                 提交
                               </Button>
                             )}
                             {canFinance && ['CALCULATED', 'PENDING_FINANCE'].includes(r.status) && (
-                              <Button size="small" type="primary" onClick={() => run(() => bonusApi.approveDepartment(r.id), '部门奖金已批准')}>
+                              <Button size="small" type="primary" onClick={() => confirm('批准部门奖金', '业务单号 #' + r.id, () => run(() => bonusApi.approveDepartment(r.id), '部门奖金已批准'))}>
                                 审批通过
                               </Button>
                             )}
@@ -529,7 +522,7 @@ export default function BonusPage() {
                     <div className="mb-2 flex justify-end">
                       <Button
                         icon={<ThunderboltOutlined />}
-                        onClick={() => run(() => bonusApi.generateAnnual(year), '年终奖已生成，进入部门主管审批')}
+                        onClick={() => confirm('生成年终奖', '奖金期间 ' + year, () => run(() => bonusApi.generateAnnual(year), '年终奖已生成，进入部门主管审批'))}
                       >
                         生成年度年终奖
                       </Button>
@@ -574,17 +567,17 @@ export default function BonusPage() {
                         render: (_v: any, r: any) => (
                           <div className="flex flex-wrap gap-1">
                             {r.status === 'PENDING_DEPT' && (
-                              <Button size="small" onClick={() => run(() => bonusApi.deptApproveAnnual(r.id), '部门主管已通过')}>
+                              <Button size="small" onClick={() => confirm('通过部门审核', '业务单号 #' + r.id, () => run(() => bonusApi.deptApproveAnnual(r.id), '部门主管已通过'))}>
                                 部门主管
                               </Button>
                             )}
                             {r.status === 'PENDING_FINANCE' && (
-                              <Button size="small" onClick={() => run(() => bonusApi.financeApproveAnnual(r.id), '财务主管已通过')}>
+                              <Button size="small" onClick={() => confirm('通过财务审核', '业务单号 #' + r.id, () => run(() => bonusApi.financeApproveAnnual(r.id), '财务主管已通过'))}>
                                 财务主管
                               </Button>
                             )}
                             {r.status === 'PENDING_MANAGEMENT' && (
-                              <Button size="small" type="primary" onClick={() => run(() => bonusApi.managementApproveAnnual(r.id), '管理层已批准')}>
+                              <Button size="small" type="primary" onClick={() => confirm('批准年终奖', '业务单号 #' + r.id, () => run(() => bonusApi.managementApproveAnnual(r.id), '管理层已批准'))}>
                                 管理层
                               </Button>
                             )}
@@ -688,7 +681,7 @@ export default function BonusPage() {
                                 <Button
                                   size="small"
                                   type="primary"
-                                  onClick={() => run(() => bonusApi.deptApproveRating(r.id), '部门/大区负责人已通过')}
+                                  onClick={() => confirm('通过评级调整', '业务单号 #' + r.id, () => run(() => bonusApi.deptApproveRating(r.id), '部门/大区负责人已通过'))}
                                 >
                                   部门审批
                                 </Button>
@@ -697,7 +690,7 @@ export default function BonusPage() {
                                 <Button
                                   size="small"
                                   type="primary"
-                                  onClick={() => run(() => bonusApi.financeApproveRating(r.id), '财务主管已批准')}
+                                  onClick={() => confirm('批准评级调整', '业务单号 #' + r.id, () => run(() => bonusApi.financeApproveRating(r.id), '财务主管已批准'))}
                                 >
                                   财务审批
                                 </Button>

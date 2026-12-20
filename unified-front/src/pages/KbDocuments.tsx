@@ -1,3 +1,4 @@
+import { Input } from 'antd';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
@@ -36,10 +37,22 @@ export default function KbDocumentsPage() {
   const [documents, setDocuments] = useState<KbDocument[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [query, setQuery] = useState('');
+  const matches = documents.filter(item => item.fileName?.toLowerCase().includes(query.trim().toLowerCase()));
   const { message } = App.useApp();
   const pollingRef = useRef<ReturnType<typeof setInterval>>();
 
   const numKbId = Number(kbId);
+  const [library, setLibrary] = useState<{ id: number; name: string; permission?: string }>();
+  const canWrite = library?.id === numKbId && ['ADMIN', 'WRITE'].includes(library.permission || '');
+  useEffect(() => {
+    let active = true;
+    setLibrary(undefined);
+    kbApi.list().then(res => {
+      if (active) setLibrary(res.data.data.find(kb => kb.id === numKbId));
+    }).catch(() => { if (active) message.warning('未能确认维护权限，暂时只读'); });
+    return () => { active = false; };
+  }, [message, numKbId]);
 
   const fetchDocuments = useCallback(async () => {
     if (!kbId) return;
@@ -214,7 +227,7 @@ export default function KbDocumentsPage() {
               className="!text-gray-500 hover:!text-primary-400"
             />
           </Tooltip>
-          <Tooltip title="重建索引">
+          {canWrite && <><Tooltip title="重建索引">
             <Button
               type="text"
               size="small"
@@ -235,7 +248,7 @@ export default function KbDocumentsPage() {
               danger
               className="hover:!text-red-400"
             />
-          </Popconfirm>
+          </Popconfirm></>}
         </Space>
       ),
     },
@@ -245,41 +258,46 @@ export default function KbDocumentsPage() {
     <div className="space-y-6 animate-fade-in">
       <PageHeader
         title="文档管理"
-        subtitle={`知识库 #${kbId}`}
+        subtitle={`${library?.name || "知识库 #" + kbId} · ${canWrite ? "可维护" : "只读"}`}
         extra={
           <div className="flex items-center gap-2">
             <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/kb')}>返回</Button>
-            <Upload {...uploadProps}>
+            {canWrite && <Upload {...uploadProps}>
               <Button type="primary" icon={<UploadOutlined />} loading={uploading}>上传文档</Button>
-            </Upload>
+            </Upload>}
           </div>
         }
       />
 
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="report-page-kpis">
         {[
           { label: '文档总数', value: documents.length },
           { label: '已完成', value: documents.filter((d) => d.status === 'DONE').length },
           { label: '处理中', value: documents.filter((d) => d.status === 'PROCESSING' || d.status === 'PENDING').length },
           { label: '总 Chunks', value: documents.reduce((s, d) => s + (d.chunkCount || 0), 0) },
         ].map((stat) => (
-          <div key={stat.label} className="glass-card stat-card p-4">
+          <div key={stat.label} className="report-kpi">
             <div className="text-gray-500 text-xs">{stat.label}</div>
-            <div className="text-2xl font-bold text-primary-400 mt-1" style={{ color: '#4f46e5' }}>
+            <div className="report-kpi-value">
               {stat.value}
             </div>
           </div>
         ))}
       </div>
 
-      <div className="glass-card overflow-hidden">
-        <Table
-          dataSource={documents}
+      <div className="glass-card p-3">
+        <div className="filter-row">
+          <Input allowClear value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索文件名" />
+          <span role="status">匹配 {matches.length} 条</span>
+          <Button loading={loading} onClick={fetchDocuments}>刷新</Button>
+        </div>
+        <Table key={query} scroll={{ x: 780 }}
+          dataSource={matches}
           columns={columns}
           rowKey="id"
           loading={loading}
-          pagination={false}
+          pagination={{ pageSize: 12, showSizeChanger: false }}
           className="[&_.ant-table]:!bg-transparent"
         />
       </div>

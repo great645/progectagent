@@ -33,6 +33,12 @@ public class SupplyChainController {
         return ApiResponse.ok(service.inventory(expiringOnly));
     }
 
+    @GetMapping("/procurement-options")
+    public ApiResponse<Map<String, Object>> procurementOptions() {
+        requireSupplyWrite();
+        return ApiResponse.ok(procurementService.options());
+    }
+
     @GetMapping("/purchase-orders")
     public ApiResponse<List<Map<String, Object>>> purchaseOrders() {
         requireSupplyRead();

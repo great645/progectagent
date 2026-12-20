@@ -1,3 +1,4 @@
+import { useDecision } from '@/components/enterprise/Decision';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, App, Button, Card, Form, Input, InputNumber, Modal, Select, Table, Tag, Tooltip } from 'antd';
 import { ApartmentOutlined, CheckOutlined, CloseOutlined, PlusOutlined } from '@ant-design/icons';
@@ -110,6 +111,7 @@ function statusTag(v: any) {
 
 export default function FinancePayrollAdjustmentPage() {
   const { message } = App.useApp();
+  const confirm = useDecision();
   const role = upper(useAuthStore((s) => s.user?.role || ''));
   const userId = useAuthStore((s) => s.user?.userId);
   const canCreate = role === 'FINANCE' || role === 'ADMIN';
@@ -276,6 +278,9 @@ export default function FinancePayrollAdjustmentPage() {
   const pendingDept = rows.filter((r) => upper(r.status) === 'PENDING_DEPT_MANAGER').length;
   const pendingFinance = rows.filter((r) => ['PENDING_FINANCE', 'PENDING'].includes(upper(r.status))).length;
   const pendingManagement = rows.filter((r) => upper(r.status) === 'PENDING_MANAGEMENT').length;
+  const [search, setSearch] = useState('');
+  const visible = rows.filter(r => [r.adjustment_no, r.employee_name, r.employee_no, getCurrentApprover(r)]
+    .join(' ').toLowerCase().includes(search.trim().toLowerCase()));
   const approved = rows.filter((r) => upper(r.status) === 'APPROVED').length;
 
   const chainSteps = chainRow ? buildApprovalChain(chainRow, { source: 'PAYROLL' }) : [];
@@ -302,7 +307,7 @@ export default function FinancePayrollAdjustmentPage() {
     <div>
       <PageHeader
         title="工资调整"
-        subtitle="工资调整按直属上级 → 部门主管 → 财务主管逐级审批（兼容旧数据的财务主管 → 管理层）；通过后进入工资支付"
+        subtitle="查找调整单，核对金额和审批链。批准后才能进入工资支付批次。"
         extra={
           <div className="flex items-center gap-2">
             <Tag color={data?.demoFallback ? 'orange' : 'blue'}>
@@ -341,18 +346,22 @@ export default function FinancePayrollAdjustmentPage() {
               旧流程保留财务主管 → 管理层。每个节点按当前审批人校验，非当前审批人不可操作（ADMIN / AUDIT 兜底）。
             </div>
             <div>
-              风险提示：大额调整（≥ ¥50,000）与扣款/追回单请重点复核；仅批准后的调整才可进入工资支付批次；驳回必须填写原因，审批意见与状态以接口返回为准。
+              请重点复核 5 万元及以上的调整、扣款和追回单。驳回时必须填写原因。历史单据的审批顺序以审批链为准。
             </div>
           </div>
         }
       />
 
       <Card className="!mt-4" title="工资调整单" styles={{ body: { padding: 12 } }}>
-        <Table
+        <div className="filter-row">
+          <Input allowClear placeholder="调整单号、员工、工号或当前审批人" value={search} onChange={e => setSearch(e.target.value)} />
+          <span role="status">匹配 {visible.length} 条</span>
+        </div>
+        <Table key={search}
           size="small"
           rowKey="id"
           loading={loading}
-          dataSource={rows}
+          dataSource={visible}
           pagination={{ pageSize: 10, showSizeChanger: false }}
           scroll={{ x: 1650 }}
           expandable={{
@@ -461,7 +470,7 @@ export default function FinancePayrollAdjustmentPage() {
                           type="primary"
                           icon={<CheckOutlined />}
                           loading={actingKey === `approve-${r.id}`}
-                          onClick={() => approve(r)}
+                          onClick={() => confirm('通过调薪', <>{r.adjustment_no || r.id} · {r.employee_name} · {getCurrentApprover(r)}</>, () => approve(r))}
                         >
                           通过
                         </Button>

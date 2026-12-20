@@ -1,7 +1,8 @@
+import { useDecision } from '@/components/enterprise/Decision';
+import TaskTabs from '@/components/enterprise/TaskTabs';
 import { useState, useEffect, useCallback } from 'react';
 import {
-  Button, Select, Input, Table, Tag, Space, App, Empty, Tabs,
-  Modal, Form, Popconfirm, Tooltip,
+  Button, Select, Input, Table, Tag, Space, App, Empty, Modal, Form, Popconfirm, Tooltip,
 } from 'antd';
 import {
   PlayCircleOutlined, HistoryOutlined, RocketOutlined,
@@ -12,11 +13,14 @@ import {
 import dayjs from 'dayjs';
 import { kbApi, evalApi } from '@/api';
 import type { KnowledgeBase, EvalReport, EvalDataset, ChunkSummary } from '@/types';
+import { useAuthStore } from '@/store/useAuthStore';
 import { PageHeader } from '@/components/enterprise/EnterpriseUI';
 
 export default function EvalPage() {
   const [kbList, setKbList] = useState<KnowledgeBase[]>([]);
   const [selectedKbId, setSelectedKbId] = useState<number | null>(null);
+  const admin = useAuthStore(s => s.user?.role === 'ADMIN');
+  const canWrite = ['ADMIN', 'WRITE'].includes(kbList.find(k => k.id === selectedKbId)?.permission || '');
   const [version, setVersion] = useState('');
   const [running, setRunning] = useState(false);
   const [history, setHistory] = useState<EvalReport[]>([]);
@@ -35,12 +39,13 @@ export default function EvalPage() {
 
   const [form] = Form.useForm();
   const { message } = App.useApp();
+  const confirm = useDecision();
 
   useEffect(() => {
     kbApi.list().then((res) => {
       if (res.data.code === 200) setKbList(res.data.data);
-    }).catch(() => {});
-  }, []);
+    }).catch(() => message.error('知识库加载失败，请刷新重试'));
+  }, [message]);
 
   const fetchHistory = useCallback(async (kbId: number) => {
     setHistoryLoading(true);
@@ -255,7 +260,7 @@ export default function EvalPage() {
           ) : (
             <span className="text-red-400 text-xs">未标注</span>
           )}
-          <Tooltip title="标注关联 Chunk">
+          {canWrite && <Tooltip title="标注引用片段">
             <Button
               type="text"
               size="small"
@@ -263,7 +268,7 @@ export default function EvalPage() {
               onClick={() => openChunkModal(record)}
               className="!text-primary-500"
             />
-          </Tooltip>
+          </Tooltip>}
         </Space>
       ),
     },
@@ -275,7 +280,7 @@ export default function EvalPage() {
     },
     {
       title: '操作', key: 'actions', width: 120,
-      render: (_: unknown, record: EvalDataset) => (
+      render: (_: unknown, record: EvalDataset) => !canWrite ? '只读' : (
         <Space>
           <Tooltip title="编辑">
             <Button type="text" size="small" icon={<EditOutlined />}
@@ -332,7 +337,8 @@ export default function EvalPage() {
       <label className="text-sm text-gray-500 block mb-1.5">选择知识库</label>
       <Select
         value={selectedKbId}
-        onChange={setSelectedKbId}
+        showSearch optionFilterProp="label" disabled={running || historyLoading || datasetLoading}
+        onChange={id => { setDataset([]); setLatestReport(null); setChunks([]); setHistory([]); setSelectedKbId(id); }}
         placeholder="选择知识库"
         className="w-full"
         options={kbList.map((kb) => ({ label: kb.name, value: kb.id }))}
@@ -362,11 +368,12 @@ export default function EvalPage() {
               <Button
                 type="primary"
                 icon={<PlayCircleOutlined />}
-                onClick={handleRun}
+                disabled={!admin || !selectedKbId}
+                onClick={() => confirm('运行评估', (kbList.find(k => k.id === selectedKbId)?.name || '') + ' · ' + (version || '默认版本'), handleRun)}
                 loading={running}
-                className="!bg-gradient-to-r !from-primary-600 !to-primary-500 !border-none h-10 px-8"
+                className="h-10 px-8"
               >
-                {running ? '评估中...' : '开始评估'}
+                {!admin ? '仅管理员可运行评估' : running ? '评估中...' : '开始评估'}
               </Button>
             </div>
           </div>
@@ -394,7 +401,7 @@ export default function EvalPage() {
                     <QuestionCircleOutlined className="text-gray-400 cursor-help" />
                   </Tooltip>
                 </div>
-                <div className="text-3xl font-bold text-primary-400" style={{ color: '#4f46e5' }}>
+                <div className="text-3xl font-bold text-primary-400" style={{ color: '#096859' }}>
                   {latestReport.mrr.toFixed(4)}
                 </div>
                 <div className="text-xs text-gray-500 mt-1">平均倒数排名</div>
@@ -427,7 +434,7 @@ export default function EvalPage() {
 
           <div className="glass-card overflow-hidden">
             <div className="p-4 border-b border-gray-200 flex items-center gap-2">
-              <HistoryOutlined className="text-primary-400" style={{ color: '#4f46e5' }} />
+              <HistoryOutlined className="text-primary-400" style={{ color: '#096859' }} />
               <span className="font-semibold">评估历史</span>
             </div>
             <Table
@@ -445,7 +452,7 @@ export default function EvalPage() {
     },
     {
       key: 'dataset',
-      label: <span><DatabaseOutlined /> 评估数据集</span>,
+      label: <span><DatabaseOutlined />评估数据集</span>,
       children: (
         <div className="space-y-4">
           <div className="glass-card p-6">
@@ -455,29 +462,29 @@ export default function EvalPage() {
                 type="primary"
                 icon={<PlusOutlined />}
                 onClick={openAddModal}
-                disabled={!selectedKbId}
-                className="!bg-gradient-to-r !from-primary-600 !to-primary-500 !border-none h-10 px-6"
+                disabled={!selectedKbId || !canWrite}
+                className="h-10 px-6"
               >
-                添加评估问题
+                {selectedKbId && !canWrite ? '当前题集只读' : '添加评估问题'}
               </Button>
             </div>
           </div>
 
           {selectedKbId && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="glass-card stat-card p-4">
+            <div className="report-page-kpis">
+              <div className="report-kpi">
                 <div className="text-gray-500 text-xs">评估问题总数</div>
-                <div className="text-2xl font-bold mt-1" style={{ color: '#4f46e5' }}>
+                <div className="text-2xl font-bold mt-1" style={{ color: '#096859' }}>
                   {dataset.length}
                 </div>
               </div>
-              <div className="glass-card stat-card p-4">
+              <div className="report-kpi">
                 <div className="text-gray-500 text-xs">已标注 Chunk</div>
                 <div className="text-2xl font-bold text-green-500 mt-1">
                   {dataset.filter((d) => d.expectedChunkIds && d.expectedChunkIds.length > 0).length}
                 </div>
               </div>
-              <div className="glass-card stat-card p-4">
+              <div className="report-kpi">
                 <div className="text-gray-500 text-xs">知识库 Chunk 总数</div>
                 <div className="text-2xl font-bold text-gray-600 mt-1">
                   {chunks.length}
@@ -506,10 +513,10 @@ export default function EvalPage() {
     <div className="space-y-6 animate-fade-in">
       <PageHeader
         title="RAG 效果评估"
-        subtitle="管理评估数据集、运行评估流水线、对比不同版本的检索和生成质量"
+        subtitle="选择知识库，维护评估题集，然后运行评估并对比历史版本。"
       />
 
-      <Tabs items={tabItems} />
+      <TaskTabs items={tabItems} />
 
       {/* 新增/编辑问题 Modal */}
       <Modal

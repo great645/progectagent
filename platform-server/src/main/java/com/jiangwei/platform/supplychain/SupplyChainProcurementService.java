@@ -44,6 +44,24 @@ public class SupplyChainProcurementService {
 
     // ==================== 查询 ====================
 
+    public Map<String, Object> options() {
+        return Map.of(
+                "suppliers", jdbcTemplate.queryForList("""
+                        SELECT s.id, s.name, s.code,
+                               COALESCE(bool_and(q.expiry_date IS NOT NULL AND q.expiry_date >= CURRENT_DATE), false) AS qualified
+                        FROM public.md_supplier s LEFT JOIN sc.supplier_qualification q ON q.supplier_id = s.id
+                        WHERE s.status = 'ACTIVE' GROUP BY s.id, s.name, s.code ORDER BY s.code
+                        """),
+                "warehouses", jdbcTemplate.queryForList("SELECT id, name FROM public.md_warehouse ORDER BY id"),
+                "products", jdbcTemplate.queryForList("""
+                        SELECT id, sku_code AS code, name, unit FROM sales.product
+                        WHERE status = 'ACTIVE' ORDER BY sku_code
+                        """),
+                "materials", jdbcTemplate.queryForList("""
+                        SELECT id, code, name, unit FROM sc.material WHERE status = 'ACTIVE' ORDER BY code
+                        """));
+    }
+
     public Map<String, Object> purchaseOrderDetail(long id) {
         List<Map<String, Object>> headers = jdbcTemplate.queryForList("""
                 SELECT po.*, s.name AS supplier_name, w.name AS warehouse_name,
@@ -60,7 +78,10 @@ public class SupplyChainProcurementService {
         }
         List<Map<String, Object>> lines = jdbcTemplate.queryForList("""
                 SELECT l.*, m.code AS material_code, m.name AS material_name,
-                       p.name AS product_name, p.sku_code
+                       p.name AS product_name, p.sku_code,
+                       (SELECT COALESCE(SUM(rl.quantity),0) FROM sc.inbound_receipt_line rl
+                        JOIN sc.inbound_receipt r ON r.id = rl.receipt_id
+                        WHERE rl.po_line_id = l.id AND r.status IN ('RECEIVED','PENDING','DRAFT')) AS pending_qty
                 FROM sc.purchase_order_line l
                 LEFT JOIN sc.material m ON m.id = l.material_id
                 LEFT JOIN sales.product p ON p.id = l.drug_id

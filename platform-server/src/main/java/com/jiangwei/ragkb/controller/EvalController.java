@@ -10,6 +10,7 @@ import com.jiangwei.ragkb.repository.EvalDatasetRepository;
 import com.jiangwei.ragkb.security.UserContext;
 import com.jiangwei.ragkb.service.EvalService;
 import com.jiangwei.ragkb.service.PermissionService;
+import com.jiangwei.ragkb.service.KnowledgeBaseService;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -25,6 +26,19 @@ public class EvalController {
     private final EvalDatasetRepository datasetRepository;
     private final DocChunkRepository chunkRepository;
     private final PermissionService permissionService;
+    private final KnowledgeBaseService knowledgeBaseService;
+
+    public record DatasetSummary(Long kbId, String name, long questionCount, String permission) {}
+
+    /** Only metadata for accessible libraries. Question content stays behind the per-library check. */
+    @GetMapping("/datasets")
+    public ApiResponse<List<DatasetSummary>> datasets() {
+        permissionService.requireLogin();
+        return ApiResponse.ok(knowledgeBaseService.listAccessible().stream()
+                .map(kb -> new DatasetSummary(kb.getId(), kb.getName(),
+                        datasetRepository.countByKbId(kb.getId()), kb.getPermission()))
+                .toList());
+    }
 
     /**
      * 触发评估（管理员专用）

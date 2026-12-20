@@ -1,3 +1,5 @@
+import { useAuthStore } from '@/store/useAuthStore';
+import { useDecision } from '@/components/enterprise/Decision';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert, App, Badge, Button, Card, Col, Descriptions, Divider, Empty, Input, Modal,
@@ -9,6 +11,10 @@ import {
 } from '@ant-design/icons';
 import { enterpriseApi } from '@/api/enterpriseApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
+
+const seats: Record<string, string> = {
+  SALES: '销售', COMPLIANCE: '合规', FINANCE: '财务', SUPPLY_CHAIN: '供应链', MANAGEMENT: '管理层', ADMIN: '管理员',
+};
 
 const VERDICT_META: Record<string, { color: string; label: string }> = {
   EXCEEDED: { color: 'red', label: '层级超限' },
@@ -41,12 +47,20 @@ function riskColor(level?: string) {
 
 export default function TerminalReviewPage() {
   const { message } = App.useApp();
+  const confirm = useDecision();
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState('');
   const [queueMode, setQueueMode] = useState('TODO');
   const [verdict, setVerdict] = useState('全部');
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const role = useAuthStore(s => s.user?.role || '');
+  const canReview = ['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN', 'FINANCE', 'SALES_DIRECTOR'].includes(role);
+  const [assigneeRole, setRole] = useState<string>();
+  const [assigneeName, setName] = useState('');
+  const [tickets, setTickets] = useState<any[]>([]);
+  const [ticketState, setTicketState] = useState('');
+  const [revision, refresh] = useState(0);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -91,7 +105,7 @@ export default function TerminalReviewPage() {
   }, [rows, queueMode, verdict, keyword]);
 
   const selected = useMemo(
-    () => rows.find((r) => r.id === selectedId) || queue[0] || null,
+    () => queue.find((r) => r.id === selectedId) || queue[0] || null,
     [rows, selectedId, queue],
   );
 
@@ -100,15 +114,49 @@ export default function TerminalReviewPage() {
     if (selected && selected.id !== selectedId) setSelectedId(selected.id);
   }, [queue, selected, selectedId]);
 
+  const reviewed = selected && selected.review_status !== 'UNREVIEWED';
+  const ready = !!assigneeRole && !!assigneeName.trim();
+  const assignment = { assigneeName: assigneeName.trim(), assigneeRole: assigneeRole || '' };
+  const canDecide = canReview && !reviewed && selected?.actionable && selected.verdict !== 'COMPLIANT';
+  useEffect(() => {
+    setNote(''); setName(''); setRole(undefined);
+    setTickets([]); setTicketState('');
+    if (!reviewed) return;
+    let active = true;
+    setTicketState('正在核对关联工单…');
+    enterpriseApi.tickets(selected.id).then(res => {
+      if (!active) return;
+      setTickets(res.data.data);
+      setTicketState(res.data.data.length ? '' : '没有关联工单');
+    }).catch(() => { if (active) setTicketState('工单读取失败，请重新查询'); });
+    return () => { active = false; };
+  }, [selected?.id, reviewed, revision]);
+
+  const handleTicket = (ticket: any, action: 'close' | 'transfer') => {
+    const label = action === 'close' ? '关闭工单' : '转派工单';
+    confirm(label, <>工单 #{ticket.id} · {selected.terminal}<br />
+      {action === 'transfer' && <div>转给 {seats[assignment.assigneeRole]} · {assignment.assigneeName}</div>}
+      {note}</>, async () => {
+      setSaving(true);
+      try {
+        await enterpriseApi.handleTicket(ticket.id, action, action === 'close' ? { note } : { ...assignment, note });
+        message.success(action === 'close' ? '工单已关闭，复核结论保留' : '已登记新的负责人');
+        refresh(v => v + 1);
+      } catch { message.error('未确认处置结果，请刷新工单核对'); }
+      finally { setSaving(false); }
+    });
+  };
+
   const review = async (status: string) => {
-    if (!selected) return;
+    if (!selected || !canDecide || saving || !note.trim() || (status !== 'FALSE_POSITIVE' && !ready)) return;
     setSaving(true);
     try {
-      const res = await enterpriseApi.reviewTwoInvoice(selected.id, { status, note, assigneeRole: 'SALES' });
+      const res = await enterpriseApi.reviewTwoInvoice(selected.id, { status, note, ...(status !== 'FALSE_POSITIVE' && assignment) });
       const updated = res.data.data;
       setRows((prev) => prev.map((x) => x.id === selected.id ? { ...x, ...updated } : x));
-      setNote('');
-      message.success('复核结果已保存');
+      setQueueMode('REVIEWED');
+      setSelectedId(selected.id);
+      message.success('复核结果已保存，可在已复核队列查看');
     } catch {
       message.error('复核保存失败');
     } finally {
@@ -119,8 +167,8 @@ export default function TerminalReviewPage() {
   return (
     <div>
       <PageHeader
-        title="两票制核验与复核？"
-        subtitle="先看真实风险，再看证据；不适用终端不进入风险队列。点击右侧“两票制说明”了解口径。"
+        title="两票制复核"
+        subtitle="从队列选择终端，核对票据链后填写意见并确认处理结果。"
         extra={
           <Space>
             <Tag color="blue">政策驱动</Tag>
@@ -164,7 +212,8 @@ export default function TerminalReviewPage() {
               />
             </Space>
 
-            <div className="review-queue">
+            <Button type="link" size="small" onClick={() => { setKeyword(''); setQueueMode('TODO'); setVerdict('全部'); }}>重置到待复核</Button>
+              <div className="review-queue">
               {loading ? (
                 <div className="py-10 text-center text-slate-400">加载中...</div>
               ) : queue.length === 0 ? (
@@ -173,7 +222,7 @@ export default function TerminalReviewPage() {
                 <button
                   key={r.id}
                   type="button"
-                  onClick={() => { setSelectedId(r.id); setNote(r.review_note || ''); }}
+                  onClick={() => { setSelectedId(r.id);  }}
                   className={`review-queue-item ${selected?.id === r.id ? 'is-active' : ''}`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -261,23 +310,46 @@ export default function TerminalReviewPage() {
                 />
 
                 <Divider orientation="left" className="!my-3">人工复核</Divider>
+                {!canReview && <Alert type="info" showIcon message="仅可查看证据和处置进度，请联系销售总监、财务或供应链复核。" />}
+                {reviewed && <>
+                  <div>复核人 {selected.reviewed_by || '—'} · {selected.review_note || '未填写说明'}</div>
+                  <Button size="small" type="link" onClick={() => refresh(v => v + 1)}>刷新工单</Button>
+                  <span role="status">{ticketState}</span>
+                  {tickets.map(t => <Card size="small" key={t.id} title={'工单 #' + t.id + (t.status === 'OPEN' ? ' · 待处置' : ' · 已关闭')}>
+                    {seats[t.assignee_role] || t.assignee_role} · {t.assignee_name || '未指派'} · {t.note}
+                    {t.close_reason && <div>关闭原因　{t.close_reason} · {t.closed_by}</div>}
+                    {canReview && t.status === 'OPEN' && <Space wrap>
+                      <Button disabled={saving || !ready || !note.trim()} onClick={() => handleTicket(t, 'transfer')}>转派工单</Button>
+                      <Button danger disabled={saving || !note.trim()} onClick={() => handleTicket(t, 'close')}>关闭工单</Button>
+                    </Space>}
+                  </Card>)}
+                </>}
+                {!reviewed && canReview && !canDecide && <span>该记录无须人工复核</span>}
+                {(canDecide || (canReview && reviewed && tickets.some(t => t.status === 'OPEN'))) && <>
+                <p className="my-2">{reviewed ? '处置须填写说明，转派另选岗位并填写接收人。' : '请填写核查说明。除误报外均需指定工单岗位和接收人。'}此处登记责任人，不自动通知。</p>
+                <Space wrap className="mb-2">
+                  <Select placeholder="处置岗位" aria-label="处置岗位" style={{ width: 136 }} options={Object.entries(seats).map(([value,label]) => ({ value, label }))}
+                    value={assigneeRole} onChange={value => { setRole(value); setName(''); }} />
+                  <Input placeholder="接收人姓名" maxLength={50} value={assigneeName} onChange={e => setName(e.target.value)} />
+                </Space>
                 <Input.TextArea
-                  rows={2}
+                  maxLength={500} rows={2}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="填写核查说明、证据说明或处置意见"
                 />
-                <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
+                {canDecide && <div className="flex flex-wrap items-center justify-between gap-2 mt-3">
                   <div className="text-xs text-slate-400">
                     复核记录会写回预警记录，并作为后续审计依据。
                   </div>
-                  <Space>
-                    <Button onClick={() => review('FALSE_POSITIVE')} loading={saving} icon={<CheckCircleOutlined />}>误报</Button>
-                    <Button onClick={() => review('EXTERNAL_EVENT')} loading={saving} icon={<InfoCircleOutlined />}>外部事件</Button>
-                    <Button onClick={() => review('NEED_EVIDENCE')} loading={saving} icon={<WarningOutlined />}>待补证</Button>
-                    <Button danger onClick={() => review('CONFIRMED_RISK')} loading={saving} icon={<CloseCircleOutlined />}>确认风险</Button>
+                  <Space wrap>
+                    <Button disabled={!note.trim()} onClick={() => confirm(REVIEW_META['FALSE_POSITIVE']?.label || '保存复核', <>{selected.terminal} · {selected.product}<br />{note}</>, () => review('FALSE_POSITIVE'))} loading={saving} icon={<CheckCircleOutlined />}>误报</Button>
+                    <Button disabled={!note.trim() || !ready} onClick={() => confirm(REVIEW_META['EXTERNAL_EVENT']?.label || '保存复核', <>{selected.terminal} · {selected.product}<br />{note}<br />交给 {seats[assignment.assigneeRole]} · {assignment.assigneeName}</>, () => review('EXTERNAL_EVENT'))} loading={saving} icon={<InfoCircleOutlined />}>外部事件</Button>
+                    <Button disabled={!note.trim() || !ready} onClick={() => confirm(REVIEW_META['NEED_EVIDENCE']?.label || '保存复核', <>{selected.terminal} · {selected.product}<br />{note}<br />交给 {seats[assignment.assigneeRole]} · {assignment.assigneeName}</>, () => review('NEED_EVIDENCE'))} loading={saving} icon={<WarningOutlined />}>待补证</Button>
+                    <Button danger disabled={!note.trim() || !ready} onClick={() => confirm(REVIEW_META['CONFIRMED_RISK']?.label || '保存复核', <>{selected.terminal} · {selected.product}<br />{note}<br />交给 {seats[assignment.assigneeRole]} · {assignment.assigneeName}</>, () => review('CONFIRMED_RISK'))} loading={saving} icon={<CloseCircleOutlined />}>确认风险</Button>
                   </Space>
-                </div>
+                </div>}
+                </>}
               </div>
             )}
           </Col>

@@ -1,5 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
+import { allows, rolesFor } from '@/utils/navigation';
+import { Link } from 'react-router-dom';
 import { Result, Spin } from 'antd';
 import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api';
@@ -31,14 +33,14 @@ import OaRequestPage from '@/pages/OaRequestPage';
 import AcceptancePage from '@/pages/AcceptancePage';
 import SalesTobPage from '@/pages/SalesTobPage';
 import FinanceReconciliationPage from '@/pages/FinanceReconciliationPage';
-import { homeForRole, TERMINAL_ROLES } from '@/utils/roleHome';
+import { homeForRole } from '@/utils/roleHome';
 
 export { homeForRole };
 
 function FullPageLoading() {
   return (
     <div className="min-h-screen flex items-center justify-center">
-      <Spin size="large" tip="正在验证登录态..." />
+      <Spin size="large" /><span className="ml-3">正在验证登录状态…</span>
     </div>
   );
 }
@@ -50,21 +52,11 @@ function PrivateRoute({ children }: { children: React.ReactNode }) {
 
 function RoleRoute({ roles, children }: { roles: string[]; children: React.ReactNode }) {
   const role = useAuthStore((s) => s.user?.role || '');
-  const normalized = role.toUpperCase();
-  const allowed = roles.some((r) => (r.endsWith('_*') ? normalized.startsWith(r.slice(0, -1)) : r === normalized));
-  if (!allowed) {
-    return <Result status="403" title="403" subTitle="当前角色无权访问该页面，请从左侧菜单进入对应模块" />;
+  if (!allows(roles, role)) {
+    return <Result status="403" title="无权访问此页面" subTitle="请从导航中选择当前角色可用的功能。" extra={<Link to="/">返回角色首页</Link>} />;
   }
   return <>{children}</>;
 }
-
-const ANY_ROLE = ['ADMIN', 'MANAGEMENT', 'FINANCE', 'SUPPLY_CHAIN', 'HR', 'DEPT_MANAGER', 'MEMBER', 'SALES_REP', 'SALES_MANAGER', 'SALES_DIRECTOR'];
-const TERMINAL_ALL = [...TERMINAL_ROLES, 'SALES_*'];
-const FINANCE_ROLES = ['ADMIN', 'MANAGEMENT', 'FINANCE'];
-const APPROVAL_ROLES = ['ADMIN', 'MANAGEMENT', 'FINANCE', 'HR', 'DEPT_MANAGER', 'SALES_MANAGER'];
-const KNOWLEDGE_ROLES = ['ADMIN', 'MEMBER', 'HR', 'DEPT_MANAGER'];
-const AUDIT_ROLES = ['ADMIN', 'MANAGEMENT', 'HR'];
-const TOB_ROLES = ['ADMIN', 'MANAGEMENT', 'FINANCE', 'SALES_REP', 'SALES_MANAGER', 'SALES_DIRECTOR'];
 
 type VerifyStatus = 'pending' | 'ok' | 'fail';
 
@@ -119,7 +111,7 @@ export default function App() {
         <Route
           path="chat"
           element={
-            <RoleRoute roles={ANY_ROLE}>
+            <RoleRoute roles={rolesFor('/chat')}>
               <UnifiedChatPage />
             </RoleRoute>
           }
@@ -127,7 +119,7 @@ export default function App() {
         <Route
           path="kb"
           element={
-            <RoleRoute roles={KNOWLEDGE_ROLES}><RagRoute>
+            <RoleRoute roles={rolesFor('/kb')}><RagRoute>
               <KnowledgeBasePage />
             </RagRoute></RoleRoute>
           }
@@ -135,7 +127,7 @@ export default function App() {
         <Route
           path="kb/:kbId/documents"
           element={
-            <RoleRoute roles={KNOWLEDGE_ROLES}><RagRoute>
+            <RoleRoute roles={rolesFor('/kb/:kbId/documents')}><RagRoute>
               <KbDocumentsPage />
             </RagRoute></RoleRoute>
           }
@@ -143,7 +135,7 @@ export default function App() {
         <Route
           path="eval"
           element={
-            <RoleRoute roles={KNOWLEDGE_ROLES}><RagRoute>
+            <RoleRoute roles={rolesFor('/eval')}><RagRoute>
               <EvalPage />
             </RagRoute></RoleRoute>
           }
@@ -151,45 +143,46 @@ export default function App() {
         <Route
           path="dashboard"
           element={
-            <RoleRoute roles={KNOWLEDGE_ROLES}><RagRoute>
+            <RoleRoute roles={rolesFor('/dashboard')}><RagRoute>
               <DashboardPage />
             </RagRoute></RoleRoute>
           }
         />
-        <Route path="master-data" element={<PrivateRoute><RoleRoute roles={ANY_ROLE}><MasterDataPage /></RoleRoute></PrivateRoute>} />
-        <Route path="org" element={<PrivateRoute><RoleRoute roles={ANY_ROLE}><OrgPage /></RoleRoute></PrivateRoute>} />
-        <Route path="terminal-warning" element={<PrivateRoute><RoleRoute roles={TERMINAL_ALL}><TerminalWarningPage /></RoleRoute></PrivateRoute>} />
-        <Route path="terminal-ranking" element={<PrivateRoute><RoleRoute roles={TERMINAL_ALL}><TerminalRankingPage /></RoleRoute></PrivateRoute>} />
-        <Route path="terminal-sku" element={<PrivateRoute><RoleRoute roles={TERMINAL_ALL}><TerminalSkuPage /></RoleRoute></PrivateRoute>} />
+        <Route path="master-data" element={<PrivateRoute><RoleRoute roles={rolesFor('/master-data')}><MasterDataPage /></RoleRoute></PrivateRoute>} />
+        <Route path="org" element={<PrivateRoute><RoleRoute roles={rolesFor('/org')}><OrgPage /></RoleRoute></PrivateRoute>} />
+        <Route path="terminal-warning" element={<PrivateRoute><RoleRoute roles={rolesFor('/terminal-warning')}><TerminalWarningPage /></RoleRoute></PrivateRoute>} />
+        <Route path="terminal-ranking" element={<PrivateRoute><RoleRoute roles={rolesFor('/terminal-ranking')}><TerminalRankingPage /></RoleRoute></PrivateRoute>} />
+        <Route path="terminal-sku" element={<PrivateRoute><RoleRoute roles={rolesFor('/terminal-sku')}><TerminalSkuPage /></RoleRoute></PrivateRoute>} />
         <Route path="terminal-diagnosis" element={<Navigate to="/terminal-warning" replace />} />
-        <Route path="terminal-email" element={<PrivateRoute><RoleRoute roles={TERMINAL_ALL}><TerminalEmailPage /></RoleRoute></PrivateRoute>} />
-        <Route path="terminal-review" element={<PrivateRoute><RoleRoute roles={TERMINAL_ALL}><TerminalReviewPage /></RoleRoute></PrivateRoute>} />
-        <Route path="supply-chain" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyOverviewPage /></RoleRoute></PrivateRoute>} />
-        <Route path="supply-chain/inventory" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyChainPage mode="inventory" /></RoleRoute></PrivateRoute>} />
-        <Route path="supply-chain/procurement" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyChainPage mode="procurement" /></RoleRoute></PrivateRoute>} />
-        <Route path="supply-chain/production" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyChainPage mode="production" /></RoleRoute></PrivateRoute>} />
-        <Route path="supply-chain/planning" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN']}><SupplyChainPage mode="planning" /></RoleRoute></PrivateRoute>} />
-        <Route path="finance" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><FinancePage /></RoleRoute></PrivateRoute>} />
-        <Route path="finance/payroll-adjustments" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><FinancePayrollAdjustmentPage /></RoleRoute></PrivateRoute>} />
-        <Route path="finance/payroll-payments" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><PayrollPaymentPage /></RoleRoute></PrivateRoute>} />
-        <Route path="finance/bonus" element={<PrivateRoute><RoleRoute roles={[...FINANCE_ROLES, 'SALES_MANAGER']}><BonusPage /></RoleRoute></PrivateRoute>} />
-        <Route path="finance/budget" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><BudgetPage /></RoleRoute></PrivateRoute>} />
-        <Route path="finance/ap-reconciliation" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><FinanceReconciliationPage /></RoleRoute></PrivateRoute>} />
+        <Route path="terminal-email" element={<PrivateRoute><RoleRoute roles={rolesFor('/terminal-email')}><TerminalEmailPage /></RoleRoute></PrivateRoute>} />
+        <Route path="terminal-review" element={<PrivateRoute><RoleRoute roles={rolesFor('/terminal-review')}><TerminalReviewPage /></RoleRoute></PrivateRoute>} />
+        <Route path="supply-chain" element={<PrivateRoute><RoleRoute roles={rolesFor('/supply-chain')}><SupplyOverviewPage /></RoleRoute></PrivateRoute>} />
+        <Route path="supply-chain/inventory" element={<PrivateRoute><RoleRoute roles={rolesFor('/supply-chain/inventory')}><SupplyChainPage mode="inventory" /></RoleRoute></PrivateRoute>} />
+        <Route path="supply-chain/procurement" element={<PrivateRoute><RoleRoute roles={rolesFor('/supply-chain/procurement')}><SupplyChainPage mode="procurement" /></RoleRoute></PrivateRoute>} />
+        <Route path="supply-chain/production" element={<PrivateRoute><RoleRoute roles={rolesFor('/supply-chain/production')}><SupplyChainPage mode="production" /></RoleRoute></PrivateRoute>} />
+        <Route path="supply-chain/planning" element={<PrivateRoute><RoleRoute roles={rolesFor('/supply-chain/planning')}><SupplyChainPage mode="planning" /></RoleRoute></PrivateRoute>} />
+        <Route path="finance" element={<PrivateRoute><RoleRoute roles={rolesFor('/finance')}><FinancePage /></RoleRoute></PrivateRoute>} />
+        <Route path="finance/payroll-adjustments" element={<PrivateRoute><RoleRoute roles={rolesFor('/finance/payroll-adjustments')}><FinancePayrollAdjustmentPage /></RoleRoute></PrivateRoute>} />
+        <Route path="finance/payroll-payments" element={<PrivateRoute><RoleRoute roles={rolesFor('/finance/payroll-payments')}><PayrollPaymentPage /></RoleRoute></PrivateRoute>} />
+        <Route path="finance/bonus" element={<PrivateRoute><RoleRoute roles={rolesFor('/finance/bonus')}><BonusPage /></RoleRoute></PrivateRoute>} />
+        <Route path="finance/budget" element={<PrivateRoute><RoleRoute roles={rolesFor('/finance/budget')}><BudgetPage /></RoleRoute></PrivateRoute>} />
+        <Route path="finance/ap-reconciliation" element={<PrivateRoute><RoleRoute roles={rolesFor('/finance/ap-reconciliation')}><FinanceReconciliationPage /></RoleRoute></PrivateRoute>} />
         <Route path="finance/ap" element={<Navigate to="/finance/ap-reconciliation" replace />} />
         <Route path="finance/reconciliation" element={<Navigate to="/finance/ap-reconciliation" replace />} />
         <Route path="finance/income-statement" element={<Navigate to="/finance" replace />} />
-        <Route path="sales-performance" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT', 'SALES_*']}><SalesPerformancePage /></RoleRoute></PrivateRoute>} />
-        <Route path="sales/tob" element={<PrivateRoute><RoleRoute roles={TOB_ROLES}><SalesTobPage /></RoleRoute></PrivateRoute>} />
+        <Route path="sales-performance" element={<PrivateRoute><RoleRoute roles={rolesFor('/sales-performance')}><SalesPerformancePage /></RoleRoute></PrivateRoute>} />
+        <Route path="sales/tob" element={<PrivateRoute><RoleRoute roles={rolesFor('/sales/tob')}><SalesTobPage /></RoleRoute></PrivateRoute>} />
         <Route path="sales/customers" element={<Navigate to="/sales/tob" replace />} />
-        <Route path="sales/orders" element={<Navigate to="/sales/tob" replace />} />
-        <Route path="approval-center" element={<PrivateRoute><RoleRoute roles={APPROVAL_ROLES}><ApprovalCenterPage /></RoleRoute></PrivateRoute>} />
-        <Route path="finance-approvals" element={<PrivateRoute><RoleRoute roles={FINANCE_ROLES}><ApprovalCenterPage mode="finance" /></RoleRoute></PrivateRoute>} />
-        <Route path="oa" element={<PrivateRoute><RoleRoute roles={ANY_ROLE}><OaRequestPage /></RoleRoute></PrivateRoute>} />
+        <Route path="sales/orders" element={<Navigate to="/sales/tob?tab=orders" replace />} />
+        <Route path="approval-center" element={<PrivateRoute><RoleRoute roles={rolesFor('/approval-center')}><ApprovalCenterPage /></RoleRoute></PrivateRoute>} />
+        <Route path="finance-approvals" element={<PrivateRoute><RoleRoute roles={rolesFor('/finance-approvals')}><ApprovalCenterPage mode="finance" /></RoleRoute></PrivateRoute>} />
+        <Route path="oa" element={<PrivateRoute><RoleRoute roles={rolesFor('/oa')}><OaRequestPage /></RoleRoute></PrivateRoute>} />
         <Route path="approvals" element={<Navigate to="/approval-center" replace />} />
-        <Route path="audit" element={<PrivateRoute><RoleRoute roles={AUDIT_ROLES}><AuditLogPage /></RoleRoute></PrivateRoute>} />
-        <Route path="acceptance" element={<PrivateRoute><RoleRoute roles={['ADMIN', 'MANAGEMENT']}><AcceptancePage /></RoleRoute></PrivateRoute>} />
+        <Route path="audit" element={<PrivateRoute><RoleRoute roles={rolesFor('/audit')}><AuditLogPage /></RoleRoute></PrivateRoute>} />
+        <Route path="acceptance" element={<PrivateRoute><RoleRoute roles={rolesFor('/acceptance')}><AcceptancePage /></RoleRoute></PrivateRoute>} />
         <Route path="management" element={<Navigate to="/master-data" replace />} />
         <Route path="sales" element={<Navigate to="/sales-performance" replace />} />
+        <Route path="*" element={<Result status="404" title="页面不存在" subTitle="请检查地址或从导航重新进入。" extra={<Link to="/">返回角色首页</Link>} />} />
       </Route>
     </Routes>
   );

@@ -34,7 +34,7 @@ export default function SupplyOverviewPage() {
     <div>
       <PageHeader
         title="供应链总览"
-        subtitle="库存、采购、生产质量与计划召回的跨域摘要；按业务域进入对应子菜单"
+        subtitle="先核对库存预警与待办召回，再选择业务进入明细。"
         extra={<Tag color="blue">GMP / GSP 约束</Tag>}
       />
       <div className="report-page-kpis">
@@ -47,21 +47,12 @@ export default function SupplyOverviewPage() {
         <MetricCard label="质量追溯批次" value={counts.traceBatches ?? 0} tone="green" />
         <MetricCard label="待办召回" value={(data?.recalls || []).filter((r: any) => r.status !== 'CLOSED').length} tone="red" />
       </div>
-      <Row gutter={[14, 14]} className="mt-4">
-        {LINKS.map((item) => (
-          <Col xs={24} md={12} key={item.key}>
-            <Card loading={loading} hoverable onClick={() => navigate(item.key)}>
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="text-base font-semibold text-slate-800">{item.title}</div>
-                  <div className="text-sm text-slate-500 mt-2">{item.desc}</div>
-                </div>
-                <Button type="link" onClick={(e) => { e.stopPropagation(); navigate(item.key); }}>进入</Button>
-              </div>
-            </Card>
-          </Col>
-        ))}
-      </Row>
+      <Card className="!mt-4" title="业务办理" loading={loading}>
+        {LINKS.map(item => <div key={item.key} className="flex flex-wrap items-center gap-3 py-3 border-b last:border-none">
+          <Button type="link" onClick={() => navigate(item.key)}>{item.title} →</Button>
+          <span className="text-slate-600">{item.desc}</span>
+        </div>)}
+      </Card>
     </div>
   );
 }

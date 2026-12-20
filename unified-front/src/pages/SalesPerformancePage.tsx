@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+import TaskTabs from '@/components/enterprise/TaskTabs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -11,7 +13,6 @@ import {
   Select,
   Space,
   Table,
-  Tabs,
   Tag,
   Tooltip,
 } from 'antd';
@@ -123,13 +124,15 @@ export default function SalesPerformancePage() {
   const [formulaOpen, setFormulaOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
+  const requestVersion = useRef(0);
   const load = useCallback(() => {
+    const version = ++requestVersion.current;
     setLoading(true);
     salesPerfApi
       .overview(period)
-      .then((res) => setData(res.data.data || {}))
+      .then((res) => { if (requestVersion.current === version) setData(res.data.data || {}); })
       .catch((err: any) => message.error(err?.response?.data?.message || '销售绩效加载失败'))
-      .finally(() => setLoading(false));
+      .finally(() => { if (requestVersion.current === version) setLoading(false); });
   }, [period, message]);
 
   useEffect(() => {
@@ -241,7 +244,7 @@ export default function SalesPerformancePage() {
       render: (v: string, r: PerfRow) => {
         if (v) return v;
         return (
-          <Tooltip title="客户归属按发票客户（fin_invoice.customer_id）归属到销售代表；当前后端未返回代表级客户明细">
+          <Tooltip title="按发票客户确定所属销售代表。暂未提供每位代表的客户明细。">
             <span className="text-slate-400">—</span>
           </Tooltip>
         );
@@ -344,7 +347,7 @@ export default function SalesPerformancePage() {
         columns={repColumns}
       />
       <div className="mt-2 text-[11px] text-slate-400">
-        说明：评分为绩效评分（S≥95 / A≥85 / B≥75 / C≥60 / D&lt;60），奖金评级取目标期间及之前最新已批准（APPROVED）评级或月度快照；
+        说明：评分为绩效评分（S≥95 / A≥85 / B≥75 / C≥60 / D&lt;60），奖金评级取目标期间及之前最新已批准评级或月度快照；
         奖金为已生成快照或试算值，审批后进入财务工资调整单与工资支付批次。
         {data?.bonusNote ? ` ${data.bonusNote}` : ''}
       </div>
@@ -378,7 +381,7 @@ export default function SalesPerformancePage() {
       ) : (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="当前接口未返回产品维度绩效明细（/sales-perf/overview 仅提供销售代表粒度）；可在财务总览“经营总览”查看产品毛利 Top。"
+          description="当前仅有销售代表的绩效明细。有财务权限时，可在财务总览查看产品毛利排名。"
         />
       )}
     </div>
@@ -468,7 +471,7 @@ export default function SalesPerformancePage() {
           <div className="mb-1 font-semibold text-slate-800">5. 数据状态与审批发放</div>
           <p>
             已生成月份：读取 perf.monthly_bonus 月度奖金快照（最终值）；未生成月份：按上述规则试算（试算值，非最终）。
-            评级取目标期间及之前最新已批准（APPROVED）评级。
+            评级取目标期间及之前最新已批准评级。
           </p>
           <p>
             奖金审批后推送工资调整单（财务主管 → 管理层两级审批），进入每月工资支付批次；每月 4 日完成当月调整审核，每月 5
@@ -483,7 +486,7 @@ export default function SalesPerformancePage() {
     <div>
       <PageHeader
         title="ToB 销售绩效"
-        subtitle="客户归属、区域与目标、销售额、毛利率、回款、退货、绩效评分评级及奖金规则/审批发放摘要：以财务开票和回款为准"
+        subtitle="选择期间、大区和代表，按开票与回款口径核对绩效。"
         extra={
           <Space wrap>
             <Tag color="blue">数据期间 {resolvedMonth}</Tag>
@@ -509,14 +512,14 @@ export default function SalesPerformancePage() {
           />
           <Button
             size="small"
-            disabled={period === undefined}
+            disabled={period === undefined && !regionFilter && !repFilter}
             onClick={() => {
               setPeriod(undefined);
               setRegionFilter(undefined);
               setRepFilter(undefined);
             }}
           >
-            回到当前月
+            重置到当前月
           </Button>
           <span className="ml-2 text-xs text-slate-500">区域 / 人员</span>
           <Select
@@ -545,6 +548,7 @@ export default function SalesPerformancePage() {
             刷新
           </Button>
         </Space>
+        <div className="mt-2 text-sm text-slate-600" role="status">{regionFilter || "全部大区"} · {repFilter || "全部代表"} · 匹配 {filteredRows.length} / {allRows.length} 条</div>
         {data?.demoFallback && (
           <div className="mt-2 text-xs text-orange-500">当前月无数据，后端回退展示 {data.month} 的绩效数据。</div>
         )}
@@ -638,11 +642,11 @@ export default function SalesPerformancePage() {
             type="success"
             showIcon
             className="!mb-3"
-            message={`本月已生成月度奖金快照（最终值 ${kpi.finalCount} 人）；评级取目标期间及之前最新已批准（APPROVED）评级。`}
+            message={`本月已生成月度奖金快照（最终值 ${kpi.finalCount} 人）；评级取目标期间及之前最新已批准评级。`}
           />
         )}
 
-        <Tabs
+        <TaskTabs
           items={[
             { key: 'reps', label: '销售员明细', children: repTab },
             { key: 'regions', label: '大区汇总', children: regionTab },

@@ -67,6 +67,13 @@ public class FinanceReconciliationController {
 
     // ------------------------------------------------------------------ 出库-发票回写 / 批次成本覆盖
 
+    @GetMapping("/batch-links/options")
+    public ApiResponse<List<Map<String, Object>>> batchOptions(
+            @RequestParam String kind, @RequestParam(defaultValue = "") String keyword) {
+        requireWrite();
+        return ApiResponse.ok(batchLinkService.options(kind, keyword));
+    }
+
     @GetMapping("/batch-links/coverage")
     public ApiResponse<Map<String, Object>> coverage() {
         requireRead();

@@ -6,6 +6,16 @@ import type { ApiResponse } from '@/types';
  * 出库-发票批次关联、退货财务红冲/奖金追回。
  * 后端路径见 FinanceReconciliationController（/api/v1/finance）。
  */
+export interface BatchOption {
+  id: number;
+  code: string;
+  sales_order_id?: number;
+  order_no?: string;
+  linked_id?: number;
+  business_date?: string;
+  amount?: number;
+}
+
 export const financeReconciliationApi = {
   payables: (params?: { status?: string; matchStatus?: string }) =>
     request.get<ApiResponse<any[]>>('/finance/ap/payables', { params }),
@@ -22,6 +32,8 @@ export const financeReconciliationApi = {
   settlePayable: (id: number, body: any) =>
     request.post<ApiResponse<any>>(`/finance/ap/payables/${id}/settle`, body),
 
+  batchOptions: (kind: 'delivery' | 'invoice', keyword: string) =>
+    request.get<ApiResponse<BatchOption[]>>('/finance/batch-links/options', { params: { kind, keyword } }),
   coverage: () =>
     request.get<ApiResponse<any>>('/finance/batch-links/coverage'),
   syncBatchLinks: () =>

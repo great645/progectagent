@@ -1,100 +1,50 @@
-import { useState } from 'react';
-import { Outlet, useNavigate, useLocation } from 'react-router-dom';
-import { Layout, Menu, Avatar, Dropdown, Button, Tag } from 'antd';
-import type { MenuProps } from 'antd';
-import {
-  MessageOutlined,
-  DatabaseOutlined,
-  BarChartOutlined,
-  DashboardOutlined,
-  LogoutOutlined,
-  UserOutlined,
-  MenuFoldOutlined,
-  MenuUnfoldOutlined,
-  ThunderboltOutlined,
-  ApartmentOutlined,
-  AlertOutlined,
-  FundOutlined,
-  MailOutlined,
-  TeamOutlined,
-  ClusterOutlined,
-  DollarOutlined,
-  AuditOutlined,
-  WalletOutlined,
-  CalculatorOutlined,
-  LineChartOutlined,
-  AccountBookOutlined,
-  ShopOutlined,
-} from '@ant-design/icons';
+import { useEffect, useState } from 'react';
+import { Link, Outlet, useLocation, useNavigate, matchPath } from 'react-router-dom';
+import { Button, Drawer, Dropdown, Grid, Input } from 'antd';
+import { ApartmentOutlined, AuditOutlined, BellOutlined, BookOutlined, DownOutlined,
+  FundOutlined, HomeOutlined, LogoutOutlined, MenuOutlined, SafetyOutlined,
+  SearchOutlined, ShopOutlined, WalletOutlined } from '@ant-design/icons';
 import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api';
 import ErrorBoundary from '@/components/ErrorBoundary';
+import { menuFor, destinations } from '@/utils/navigation';
+import { homeForRole } from '@/utils/roleHome';
 
-const { Sider, Content, Header } = Layout;
+const biOverviews = new Set(['/finance', '/supply-chain', '/sales-performance', '/dashboard']);
 
-const ROUTE_TAGS: Record<string, string> = {
-  '/terminal-warning': '异常预警',
-  '/terminal-ranking': '终端排名',
-  '/terminal-sku': 'SKU 排名',
-  '/terminal-email': '邮件预览',
-  '/terminal-review': '两票制复核',
-  '/master-data': '主数据',
-  '/org': '组织管理',
-  '/supply-chain': '供应链',
-  '/supply-chain/inventory': '库存与效期',
-  '/supply-chain/procurement': '采购与验收',
-  '/supply-chain/production': '生产与质量',
-  '/supply-chain/planning': '计划与召回',
-  '/finance': '财务总览',
-  '/finance/payroll-adjustments': '工资调整',
-  '/finance/payroll-payments': '工资支付',
-  '/finance/bonus': '绩效奖金',
-  '/finance/budget': '费用与预算',
-  '/finance/income-statement': '收支总表',
-  '/finance/ap-reconciliation': '应付与对账',
-  '/finance/ap': '应付与对账',
-  '/finance/reconciliation': '应付与对账',
-  '/sales-performance': '销售绩效',
-  '/sales/tob': '客户与订单',
-  '/sales/customers': '客户与订单',
-  '/sales/orders': '客户与订单',
-  '/acceptance': '操作日志',
-  '/approvals': '审批中心',
-  '/audit': '全员操作日志',
-  '/approval-center': '审批中心',
-  '/finance-approvals': '财务审批',
-  '/oa': 'OA 申请',
-  '/chat': '智能体',
-  '/kb': '知识库',
-  '/eval': '效果评估',
-  '/dashboard': '监控',
+const icons: Record<string, React.ReactNode> = {
+  协同办公: <AuditOutlined />, 终端预警: <BellOutlined />, 销售与绩效: <FundOutlined />,
+  财务中心: <WalletOutlined />, 供应链: <ShopOutlined />, 基础资料: <ApartmentOutlined />,
+  智能助手: <BookOutlined />, 平台治理: <SafetyOutlined />,
 };
 
 export default function MainLayout() {
-  const [collapsed, setCollapsed] = useState(false);
-  const navigate = useNavigate();
-  const location = useLocation();
   const { user, logout } = useAuthStore();
-
-  const isSalesUser = !!user?.role?.startsWith('SALES_');
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const wide = Grid.useBreakpoint().lg;
+  const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [closedGroups, setClosedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const [query, setQuery] = useState('');
   const role = user?.role || '';
-  const isAdmin = role === 'ADMIN';
-  const isExec = role === 'MANAGEMENT';
-  const isFinance = role === 'FINANCE';
-  const isSupply = role === 'SUPPLY_CHAIN';
-  const isHr = role === 'HR';
-  const isDeptManager = role === 'DEPT_MANAGER';
-  const canTerminal = isAdmin || isExec || isSupply || isSalesUser;
-  const canKnowledge = isAdmin || role === 'MEMBER' || isHr || isDeptManager;
-  const canGovernance = isAdmin || isExec || isHr;
-  const canSupply = isSupply || isAdmin || isExec;
-  const canFinance = isFinance || isAdmin || isExec;
-  const canBonus = canFinance || role === 'SALES_MANAGER';
-  const canSalesPerf = isSalesUser || isAdmin || isExec;
-  const canTob = isAdmin || isExec || isFinance || isSalesUser;
-  const canApprovals = isAdmin || isExec || isFinance || isHr || isDeptManager || role === 'SALES_MANAGER';
-  const canFinanceApproval = isAdmin || isExec || isFinance;
-  const selectedKey = location.pathname;
+  const home = homeForRole(role);
+  const current = destinations.find(item => matchPath(item.path, pathname));
+  const active = current?.path.includes(':') ? '/kb' : current?.path;
+  const menu = menuFor(role, query);
+  const groups = [...new Set(menu.map(item => item.group))];
+
+  useEffect(() => {
+    document.title = (current?.title || '工作台') + ' · 经营管控平台';
+    setOpen(false);
+    setQuery('');
+  }, [pathname, current]);
+
+  useEffect(() => {
+    if (!wide || collapsed || !active) return;
+    document.querySelector('.workspace > .sidebar a[aria-current="page"]')
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [active, wide, collapsed]);
 
   const handleLogout = async () => {
     try {
@@ -105,84 +55,6 @@ export default function MainLayout() {
     logout();
     navigate('/login', { replace: true });
   };
-
-  const menuItems: MenuProps['items'] = [
-    ...(canTerminal
-      ? [
-          { type: 'group' as const, label: '终端预警', key: 'group-terminal' },
-          { key: '/terminal-warning', icon: <AlertOutlined />, label: '异常预警' },
-          { key: '/terminal-ranking', icon: <FundOutlined />, label: '终端排名' },
-          { key: '/terminal-sku', icon: <FundOutlined />, label: 'SKU Top200' },
-          { key: '/terminal-email', icon: <MailOutlined />, label: '邮件预览' },
-          { key: '/terminal-review', icon: <AlertOutlined />, label: '两票制复核' },
-        ]
-      : []),
-    { type: 'group' as const, label: '数据资产', key: 'group-md' },
-    { key: '/master-data', icon: <ApartmentOutlined />, label: '主数据管理中心' },
-    { key: '/org', icon: <TeamOutlined />, label: '组织与员工' },
-    ...(canTob
-      ? [{ key: '/sales/tob', icon: <ShopOutlined />, label: '客户与订单' }]
-      : []),
-    ...(canGovernance
-      ? [{ key: '/audit', icon: <DashboardOutlined />, label: '全员操作日志' }]
-      : []),
-    {
-      type: 'group' as const,
-      label: '审批',
-      key: 'group-approval',
-    },
-    { key: '/oa', icon: <AuditOutlined />, label: 'OA 申请' },
-    ...(canApprovals
-      ? [
-          { key: '/approval-center', icon: <AuditOutlined />, label: '审批中心' },
-          ...(canFinanceApproval
-            ? [{ key: '/finance-approvals', icon: <AuditOutlined />, label: '财务审批' }]
-            : []),
-        ]
-      : []),
-    ...(canSupply
-      ? [
-          { type: 'group' as const, label: '供应链', key: 'group-sc' },
-          { key: '/supply-chain', icon: <ClusterOutlined />, label: '供应链总览' },
-          { key: '/supply-chain/inventory', icon: <ApartmentOutlined />, label: '库存与效期' },
-          { key: '/supply-chain/procurement', icon: <ApartmentOutlined />, label: '采购与验收' },
-          { key: '/supply-chain/production', icon: <FundOutlined />, label: '生产与质量' },
-          { key: '/supply-chain/planning', icon: <AuditOutlined />, label: '计划与召回' },
-        ]
-      : []),
-    ...(canFinance || canSalesPerf || canBonus
-      ? [
-          { type: 'group' as const, label: '财务与绩效', key: 'group-fin' },
-          ...(canFinance
-            ? [
-                { key: '/finance', icon: <DollarOutlined />, label: '财务总览' },
-                { key: '/finance/ap-reconciliation', icon: <AccountBookOutlined />, label: '应付与对账' },
-                { key: '/finance/payroll-adjustments', icon: <WalletOutlined />, label: '工资调整' },
-                { key: '/finance/payroll-payments', icon: <AccountBookOutlined />, label: '工资支付' },
-                { key: '/finance/bonus', icon: <CalculatorOutlined />, label: '绩效奖金' },
-                { key: '/finance/budget', icon: <LineChartOutlined />, label: '费用与预算' },
-              ]
-            : canBonus
-              ? [{ key: '/finance/bonus', icon: <CalculatorOutlined />, label: '绩效奖金' }]
-              : []),
-          ...(canSalesPerf ? [{ key: '/sales-performance', icon: <FundOutlined />, label: 'ToB 销售绩效' }] : []),
-        ]
-      : []),
-    { type: 'group' as const, label: '智能助手', key: 'group-chat' },
-    { key: '/chat', icon: <MessageOutlined />, label: '智能对话' },
-    ...(canKnowledge
-      ? [
-          {
-            type: 'group' as const,
-            label: '知识库与运维',
-            key: 'group-kb',
-          },
-          { key: '/kb', icon: <DatabaseOutlined />, label: '知识库管理' },
-          { key: '/eval', icon: <BarChartOutlined />, label: '效果评估' },
-          { key: '/dashboard', icon: <DashboardOutlined />, label: '监控面板' },
-        ]
-      : []),
-  ];
 
   const roleLabel = (() => {
     const r = user?.role || '';
@@ -199,96 +71,57 @@ export default function MainLayout() {
     return r;
   })();
 
-  const dropdownItems: MenuProps['items'] = [
-    {
-      key: 'info',
-      label: (
-        <div className="px-2 py-1">
-          <div className="font-medium text-gray-800">{user?.username || '用户'}</div>
-          <div className="mt-1">
-            <Tag color={isSalesUser ? 'cyan' : 'purple'} className="!text-xs !m-0">
-              {roleLabel || '未知角色'}
-            </Tag>
-          </div>
-        </div>
-      ),
-      disabled: true,
-    },
-    { type: 'divider' },
-    {
-      key: 'logout',
-      icon: <LogoutOutlined />,
-      label: '退出登录',
-      danger: true,
-      onClick: handleLogout,
-    },
-  ];
 
-  return (
-    <Layout className="h-screen">
-      <Sider
-        trigger={null}
-        collapsible
-        collapsed={collapsed}
-        width={240}
-        style={{ background: '#ffffff', borderRight: '1px solid #e5e7eb' }}
-      >
-        <div className="h-16 flex items-center justify-center border-b border-gray-200 px-4">
-          <ThunderboltOutlined className="text-2xl" style={{ color: '#4f46e5' }} />
-          {!collapsed && (
-            <span className="ml-3 text-lg font-bold gradient-text whitespace-nowrap">
-              智能助手平台
-            </span>
-          )}
-        </div>
+  const nav = <nav aria-label="业务导航" className="sidebar">
+    <Link className="brand" to={home}>
+      <span className="brand-mark"><img src="/brand.svg" width="25" height="25" alt="" /></span>
+      <span className="brand-word"><strong>中华人康</strong><small>经营管控平台</small></span>
+    </Link>
+    <Input allowClear prefix={<SearchOutlined />} placeholder="搜索页面或任务" value={query}
+      onChange={e => setQuery(e.target.value)} onPressEnter={() => {
+        if (menu.length === 1) { navigate(menu[0].path); setQuery(''); setOpen(false); }
+      }} />
+    <div className="sections">
+      {groups.map(group => <details key={group} open={!!query.trim() || !closedGroups.has(group)}>
+        <summary onClick={event => {
+          event.preventDefault();
+          if (query.trim()) return;
+          setClosedGroups(previous => {
+            const next = new Set(previous);
+            if (next.has(group)) next.delete(group);
+            else next.add(group);
+            return next;
+          });
+        }}>{icons[group]}{group}<DownOutlined /></summary>
+        {menu.filter(item => item.group === group).map(item =>
+          <Link aria-current={active === item.path ? 'page' : undefined} to={item.path}
+            key={item.path} title={item.task} onClick={() => { setOpen(false); setQuery(''); }}>{item.title}</Link>)}
+      </details>)}
+      {!menu.length && <p className="p-3 text-slate-500">没有匹配的页面，请更换关键词。</p>}
+    </div>
+    <Link to={home} className="home-link"><HomeOutlined /> 返回角色首页</Link>
+  </nav>;
 
-        <Menu
-          mode="inline"
-          selectedKeys={[selectedKey]}
-          items={menuItems}
-          onClick={({ key }) => navigate(key)}
-          className="border-none mt-2"
-          style={{ background: 'transparent' }}
-        />
-
-      </Sider>
-
-      <Layout>
-        <Header
-          className="flex items-center justify-between px-6 border-b border-gray-200"
-          style={{ background: '#ffffff', height: 64, lineHeight: '64px' }}
-        >
-          <div className="flex items-center gap-3">
-            <Button
-              type="text"
-              icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-              onClick={() => setCollapsed(!collapsed)}
-              className="!text-gray-500 hover:!text-gray-800"
-            />
-            <Tag color="blue" className="!text-xs">
-              {ROUTE_TAGS[selectedKey] || '智能助手平台'}
-            </Tag>
-          </div>
-
-          <Dropdown menu={{ items: dropdownItems }} placement="bottomRight">
-            <div className="flex items-center cursor-pointer gap-2 hover:opacity-80 transition-opacity">
-              <Avatar size={36} icon={<UserOutlined />} style={{ backgroundColor: '#4f46e5' }} />
-              <div className="hidden sm:flex flex-col">
-                <span className="text-sm text-gray-700 leading-tight">
-                  {user?.username || '用户'}
-                </span>
-                <span className="text-[10px] text-gray-400 leading-tight">{roleLabel}</span>
-              </div>
-            </div>
-          </Dropdown>
-        </Header>
-
-        <Content className="report-page overflow-auto p-5" style={{ background: '#f3f6fb' }}>
-          <ErrorBoundary>
-            <Outlet />
-          </ErrorBoundary>
-        </Content>
-      </Layout>
-    </Layout>
-  );
+  return <div className="workspace">
+    {wide && !collapsed && nav}
+    <Drawer placement="left" width={266} open={!wide && open} onClose={() => setOpen(false)}
+      title="业务导航" styles={{ body: { padding: 0 } }}>{nav}</Drawer>
+    <div className="workspace-body">
+      <header className="context">
+        <Button type="text" aria-label="切换导航" aria-expanded={wide ? !collapsed : open} icon={<MenuOutlined />}
+          onClick={() => wide ? setCollapsed(previous => !previous) : setOpen(previous => !previous)} />
+        <span className="hidden sm:inline">{current?.group || '工作台'}　/</span>
+        <strong>{current?.title || '访问提示'}</strong>
+        <Dropdown trigger={['click']} menu={{ items: [
+          { key: 'account', disabled: true, label: user?.username + ' · ' + roleLabel },
+          { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: handleLogout },
+        ] }}>
+          <button className="account"><span className="hidden sm:inline">{user?.username}</span>{roleLabel}<DownOutlined /></button>
+        </Dropdown>
+      </header>
+      <main className={biOverviews.has(pathname) ? 'report-page bi-overview' : 'report-page'} key={pathname}>
+        <ErrorBoundary><Outlet /></ErrorBoundary>
+      </main>
+    </div>
+  </div>;
 }

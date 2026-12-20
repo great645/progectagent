@@ -7,5 +7,7 @@ import java.util.List;
 
 public interface EvalDatasetRepository extends JpaRepository<EvalDataset, Long> {
 
+    long countByKbId(Long kbId);
+
     List<EvalDataset> findByKbId(Long kbId);
 }

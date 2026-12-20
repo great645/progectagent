@@ -41,6 +41,11 @@ public class AcceptanceService {
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("overall", overall);
+        result.put("serviceContract", "operations-1");
+        result.put("schemaVersion", jdbcTemplate.queryForObject("""
+                SELECT MAX(version::integer) FROM public.flyway_schema_history
+                WHERE success AND version ~ '^[0-9]+$'
+                """, Integer.class));
         result.put("checks", checks);
         result.put("summary", Map.of(
                 "total", checks.size(),

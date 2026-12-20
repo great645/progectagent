@@ -1,3 +1,7 @@
+import { useSearchParams } from 'react-router-dom';
+import { useRef } from 'react';
+import { useDecision } from '@/components/enterprise/Decision';
+import TaskTabs from '@/components/enterprise/TaskTabs';
 import { useCallback, useEffect, useState } from 'react';
 import {
   App,
@@ -11,7 +15,6 @@ import {
   Select,
   Space,
   Table,
-  Tabs,
   Tag,
 } from 'antd';
 import { PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
@@ -57,8 +60,36 @@ function newIdempotencyKey() {
   return `tob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function useOrderSearch(open: boolean, kind: 'customer' | 'product') {
+  const [query, search] = useState('');
+  const [options, setOptions] = useState<any[]>([]);
+  const [status, setStatus] = useState('');
+  useEffect(() => {
+    if (!open) { search(''); setOptions([]); return; }
+    let active = true;
+    setStatus('查询中');
+    setOptions([]);
+    const timer = window.setTimeout(async () => {
+      try {
+        const rows = kind === 'customer'
+          ? (await salesTobApi.listCustomers({ keyword: query.trim(), size: 60 })).data.data.items
+          : (await salesTobApi.orderProducts(query)).data.data;
+        if (active) {
+          setOptions(rows.map((r: any) => ({ value: r.id, price: r.unit_price,
+            label: [r.name, r.code || r.sku_code, r.unit_price != null ? money(r.unit_price) : null].filter(Boolean).join(' · '),
+            disabled: !!r.credit_hold || (r.status && r.status !== 'ACTIVE') })));
+          setStatus(kind === 'customer' ? '未找到客户，请核对名称和客户归属' : '未找到在售产品，请核对名称或编码');
+        }
+      } catch { if (active) setStatus('查询失败，请重新输入关键词'); }
+    }, 240);
+    return () => { active = false; clearTimeout(timer); };
+  }, [kind, open, query]);
+  return { options, onSearch: search, loading: status === '查询中', notFoundContent: status };
+}
+
 export default function SalesTobPage() {
   const { message } = App.useApp();
+  const confirm = useDecision();
   const role = (useAuthStore((s) => s.user?.role) || '').toUpperCase();
 
   const canCreateCustomer = ['ADMIN', 'MANAGEMENT', 'SALES_MANAGER', 'SALES_DIRECTOR'].includes(role);
@@ -87,7 +118,9 @@ export default function SalesTobPage() {
   const [creditData, setCreditData] = useState<any>(null);
   const [creditLoading, setCreditLoading] = useState(false);
 
+  const customerVersion = useRef(0);
   const loadCustomers = useCallback(() => {
+    const version = ++customerVersion.current;
     setCustomerLoading(true);
     salesTobApi
       .listCustomers({
@@ -96,11 +129,16 @@ export default function SalesTobPage() {
         keyword: customerKeyword || undefined,
       })
       .then((res) => {
+        if (version !== customerVersion.current) return;
         setCustomers(res.data.data?.items || []);
         setCustomerTotal(Number(res.data.data?.total || 0));
       })
-      .catch((err) => message.error(apiError(err, '客户数据加载失败')))
-      .finally(() => setCustomerLoading(false));
+      .catch(err => {
+        if (version !== customerVersion.current) return;
+        setCustomers([]); setCustomerTotal(0);
+        message.error(apiError(err, '客户数据加载失败'));
+      })
+      .finally(() => { if (version === customerVersion.current) setCustomerLoading(false); });
   }, [customerPage, customerSize, customerKeyword, message]);
 
   useEffect(() => { loadCustomers(); }, [loadCustomers]);
@@ -229,7 +267,9 @@ export default function SalesTobPage() {
   const [returnSaving, setReturnSaving] = useState(false);
   const [returnForm] = Form.useForm();
 
+  const orderVersion = useRef(0);
   const loadOrders = useCallback(() => {
+    const version = ++orderVersion.current;
     setOrderLoading(true);
     salesTobApi
       .listOrders({
@@ -238,18 +278,42 @@ export default function SalesTobPage() {
         status: orderStatusFilter || undefined,
       })
       .then((res) => {
+        if (version !== orderVersion.current) return;
         setOrders(res.data.data?.items || []);
         setOrderTotal(Number(res.data.data?.total || 0));
       })
-      .catch((err) => message.error(apiError(err, '订单数据加载失败')))
-      .finally(() => setOrderLoading(false));
+      .catch(err => {
+        if (version !== orderVersion.current) return;
+        setOrders([]); setOrderTotal(0);
+        message.error(apiError(err, '订单数据加载失败'));
+      })
+      .finally(() => { if (version === orderVersion.current) setOrderLoading(false); });
   }, [orderPage, orderSize, orderStatusFilter, message]);
 
   useEffect(() => { loadOrders(); }, [loadOrders]);
 
-  const openCreateOrder = () => {
+  const [, changeTab] = useSearchParams();
+  const customerSearch = useOrderSearch(orderOpen, 'customer');
+  const productSearch = useOrderSearch(orderOpen, 'product');
+  const customerId = Form.useWatch('customerId', orderForm);
+  const [orderCredit, setOrderCredit] = useState<any>(null);
+  const [price, setPrice] = useState<number>();
+  const [prefill, setPrefill] = useState<any>();
+  useEffect(() => {
+    setOrderCredit(null);
+    if (!customerId || !orderOpen) return;
+    let active = true;
+    salesTobApi.credit(customerId).then(res => { if (active) setOrderCredit({ ...res.data.data, customerId }); })
+      .catch(() => { if (active) setOrderCredit({ failed: true, customerId }); });
+    return () => { active = false; };
+  }, [customerId, orderOpen]);
+
+  const openCreateOrder = (customer?: any) => {
+    setPrefill(customer);
+    setPrice(undefined);
+    setOrderCredit(null);
     orderForm.resetFields();
-    orderForm.setFieldsValue({ quantity: 1 });
+    orderForm.setFieldsValue({ quantity: 1, customerId: customer?.id });
     setIdempotencyKey(newIdempotencyKey());
     setOrderOpen(true);
   };
@@ -273,10 +337,13 @@ export default function SalesTobPage() {
       const created = res.data.data || {};
       message.success(
         created.idempotent
-          ? `幂等返回已有订单 ${created.order_no || created.orderNo || created.id || ''}`
+          ? `检测到重复提交，已返回原订单 ${created.order_no || created.orderNo || created.id || ''}`
           : `订单已创建${created.orderNo ? `：${created.orderNo}` : ''}`,
       );
       setOrderOpen(false);
+      setOrderStatusFilter(undefined);
+      setOrderPage(1);
+      changeTab({ tab: 'orders' });
       loadOrders();
     } catch (err: any) {
       if (err?.errorFields) return;
@@ -409,6 +476,8 @@ export default function SalesTobPage() {
       render: (_v: any, r: any) => (
         <Space size={4} wrap>
           <Button size="small" onClick={() => checkCredit(r)}>信用检查</Button>
+          {canCreateOrder && !r.credit_hold && r.status === 'ACTIVE' &&
+            <Button type="link" size="small" onClick={() => openCreateOrder(r)}>为此客户下单</Button>}
           {canEditCustomer && (
             <Button
               size="small"
@@ -421,7 +490,7 @@ export default function SalesTobPage() {
             </Button>
           )}
           {canCredit && (
-            <Button size="small" danger={!r.credit_hold} onClick={() => toggleFreeze(r)}>
+            <Button size="small" danger={!r.credit_hold} onClick={() => r.credit_hold ? confirm('解除信用冻结', r.name + ' · ' + r.code, () => toggleFreeze(r)) : toggleFreeze(r)}>
               {r.credit_hold ? '解冻' : '冻结'}
             </Button>
           )}
@@ -447,7 +516,7 @@ export default function SalesTobPage() {
     { title: '订单日期', dataIndex: 'order_date', width: 110, render: (v: any) => (v ? String(v).slice(0, 10) : '—') },
     { title: '发票', dataIndex: 'invoice_no', width: 150, render: (v: string, r: any) => v ? `${v}${r.invoice_status ? `（${r.invoice_status}）` : ''}` : '—' },
     {
-      title: '幂等键',
+      title: '防重复提交编号',
       dataIndex: 'idempotency_key',
       width: 150,
       ellipsis: true,
@@ -506,7 +575,7 @@ export default function SalesTobPage() {
     <div>
       <PageHeader
         title="客户与订单"
-        subtitle="ToB 客户/信用、销售订单状态机与退货闭环；下单实名幂等，信用冻结/超额度自动拦截"
+        subtitle="先查询客户与信用，再进入销售订单办理下单、确认或退货。"
         extra={<Tag color="cyan">ToB 销售闭环</Tag>}
       />
       <div className="report-page-kpis">
@@ -517,7 +586,7 @@ export default function SalesTobPage() {
       </div>
 
       <Card className="!mt-4" styles={{ body: { padding: 12 } }}>
-        <Tabs
+        <TaskTabs
           items={[
             {
               key: 'customers',
@@ -536,6 +605,8 @@ export default function SalesTobPage() {
                         style={{ width: 240 }}
                       />
                       <Button onClick={searchCustomers}>查询</Button>
+                      <Button disabled={!customerKeyword && !customerKeywordInput}
+                        onClick={() => { setCustomerKeywordInput(''); setCustomerKeyword(''); setCustomerPage(1); }}>重置</Button>
                       <Button icon={<ReloadOutlined />} onClick={refreshAll}>刷新</Button>
                     </Space>
                     {canCreateCustomer && (
@@ -550,6 +621,10 @@ export default function SalesTobPage() {
                         新增客户
                       </Button>
                     )}
+                  </div>
+                  <div className="filter-row" role="status">
+                    {customerKeyword ? '已查询 “' + customerKeyword + '”' : '全部客户'} · {customerTotal} 条
+                    {customerKeywordInput.trim() !== customerKeyword && <Tag color="orange">关键词已修改，按回车查询</Tag>}
                   </div>
                   <Table
                     size="small"
@@ -594,7 +669,7 @@ export default function SalesTobPage() {
                       <Button icon={<ReloadOutlined />} onClick={loadOrders}>刷新</Button>
                     </Space>
                     {canCreateOrder && (
-                      <Button type="primary" icon={<PlusOutlined />} onClick={openCreateOrder}>
+                      <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreateOrder()}>
                         创建订单
                       </Button>
                     )}
@@ -751,20 +826,29 @@ export default function SalesTobPage() {
       <Modal
         title="创建销售订单"
         open={orderOpen}
-        onCancel={() => setOrderOpen(false)}
+        onCancel={() => !orderSaving && setOrderOpen(false)}
+        forceRender
+        okText="创建待确认订单"
+        okButtonProps={{ disabled: !!customerId && (orderCredit?.customerId !== customerId || !orderCredit?.canCreateOrder) }}
         onOk={saveOrder}
         confirmLoading={orderSaving}
         width={560}
       >
         <Form form={orderForm} layout="vertical" className="pt-2">
-          <Space className="w-full" styles={{ item: { flex: 1 } }}>
-            <Form.Item name="customerId" label="客户 ID" rules={[{ required: true, message: '请填写客户 ID' }]} className="flex-1">
-              <InputNumber min={1} className="w-full" placeholder="客户主数据 ID" />
-            </Form.Item>
-            <Form.Item name="productId" label="产品 ID" rules={[{ required: true, message: '请填写产品 ID' }]} className="flex-1">
-              <InputNumber min={1} className="w-full" placeholder="产品 ID" />
-            </Form.Item>
-          </Space>
+          <Form.Item name="customerId" label="客户" rules={[{ required: true, message: '请选择客户' }]}>
+            <Select showSearch filterOption={false} placeholder="输入客户名或客户编码" {...customerSearch}
+              options={prefill && !customerSearch.options.some(o => o.value === prefill.id) ?
+                [{ value: prefill.id, label: prefill.name + ' · ' + prefill.code }, ...customerSearch.options] : customerSearch.options} />
+          </Form.Item>
+          {customerId && <p role="status" className="mb-3">{orderCredit?.customerId !== customerId ? '正在核对信用…' :
+            orderCredit.failed ? '信用查询失败，请重新选择客户' : orderCredit.canCreateOrder ?
+              '可下单 · 可用额度 ' + money(orderCredit.availableCredit) + '，确认订单时重新核验' :
+              '暂不可下单，请联系财务核对冻结状态或信用额度'}</p>}
+          <Form.Item name="productId" label="在售产品" rules={[{ required: true, message: '请选择在售产品' }]}>
+            <Select showSearch filterOption={false} placeholder="输入产品名或 SKU 编码" {...productSearch}
+              onChange={id => { setPrice(productSearch.options.find(o => o.value === id)?.price); orderForm.setFieldValue('unitPrice', undefined); }} />
+          </Form.Item>
+          {price != null && <p className="mb-3">目录价 {money(price)}</p>}
           <Space className="w-full" styles={{ item: { flex: 1 } }}>
             <Form.Item name="quantity" label="数量" rules={[{ required: true, message: '请填写数量' }]} className="flex-1">
               <InputNumber min={1} precision={0} className="w-full" />
@@ -774,17 +858,17 @@ export default function SalesTobPage() {
             </Form.Item>
           </Space>
           <Space className="w-full" styles={{ item: { flex: 1 } }}>
-            <Form.Item name="repId" label="销售代表 ID（可选）" className="flex-1">
-              <InputNumber min={1} className="w-full" />
-            </Form.Item>
             <Form.Item name="orderNo" label="订单号（可选）" className="flex-1">
               <Input placeholder="留空自动生成" />
             </Form.Item>
           </Space>
-          <Form.Item name="regionId" label="大区 ID（可选）">
-            <InputNumber min={1} className="w-full" />
-          </Form.Item>
-          <div className="text-xs text-slate-500 break-all">幂等键：{idempotencyKey}</div>
+          {role !== 'SALES_REP' && <details>
+            <summary>代他人建单（默认本人及所属大区）</summary>
+            <Form.Item name="repId" label="销售代表 ID（可选）"><InputNumber min={1} className="w-full" /></Form.Item>
+            {role !== 'SALES_MANAGER' && <Form.Item name="regionId" label="大区 ID（可选）"><InputNumber min={1} className="w-full" /></Form.Item>}
+          </details>}
+          <p>创建后到「销售订单」核对待确认单，本步不会出库。</p>
+          <div className="text-xs text-slate-500 break-all">防重复提交编号：{idempotencyKey}</div>
         </Form>
       </Modal>
 

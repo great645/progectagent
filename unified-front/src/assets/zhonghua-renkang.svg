@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="128" viewBox="0 0 256 64" role="img" aria-label="中华人康">
+  <title>中华人康</title>
+  <g fill="#103F45">
+    <circle cx="32" cy="10" r="7" fill="#13987B"/>
+    <path d="M5 8C14 9 23 14 32 23C41 14 50 9 59 8C53 16 46 22 39 27C38 33 41 39 46 45C40 44 35 41 32 36C29 41 24 44 18 45C23 39 26 33 25 27C18 22 11 16 5 8Z"/>
+    <path d="M3 20C12 24 18 32 20 39C15 36 12 33 10 30C12 39 19 47 30 51V61C13 55 2 41 3 20Z" fill="#13987B"/>
+    <path d="M61 20C52 24 46 32 44 39C49 36 52 33 54 30C52 39 45 47 34 51V61C51 55 62 41 61 20Z" fill="#13987B"/>
+  </g>
+  <text x="75" y="47" font-family="Microsoft YaHei UI, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" font-size="41" letter-spacing="3" font-weight="700" fill="#103F45">中华人康</text>
+</svg>

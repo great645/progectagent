@@ -52,6 +52,19 @@ public class SalesTobService {
 
     // ------------------------------------------------------------------ 客户与信用
 
+    public List<Map<String, Object>> orderProducts(CurrentActor.Actor actor, String keyword) {
+        if (actor == null || !SALES_WRITE_ROLES.contains(role(actor))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅下单岗位可查询销售目录");
+        }
+        String query = keyword == null ? "" : keyword.trim();
+        return jdbcTemplate.queryForList("""
+                SELECT id, sku_code, name, unit_price FROM sales.product
+                WHERE status = 'ACTIVE' AND (strpos(lower(sku_code), lower(?)) > 0
+                    OR strpos(lower(name), lower(?)) > 0)
+                ORDER BY CASE WHEN sku_code = ? THEN 0 ELSE 1 END, sku_code, id LIMIT 60
+                """, query, query, query);
+    }
+
     public Map<String, Object> listCustomers(CurrentActor.Actor actor, int page, int size, String keyword) {
         requireRead(actor);
         int p = Math.max(0, page);

@@ -15,10 +15,6 @@ export function percent(value: unknown): string {
   return `${n.toFixed(2)}%`;
 }
 
-/**
- * 统一业务页头：参考终端日报/预警报告的深蓝报告头。
- * 左侧标题、右侧操作，底部放口径/系统标识。
- */
 export function PageHeader({
   title,
   subtitle,
@@ -29,31 +25,16 @@ export function PageHeader({
   extra?: ReactNode;
 }) {
   return (
-    <section className="report-hero">
-      <div className="report-hero-glow" />
-      <div className="report-hero-top">
-        <span className="report-hero-eyebrow">中华人康医药 · 经营管控平台</span>
-        <span className="report-hero-code">PLATFORM / BUSINESS CONTROL</span>
+    <header className="task-header">
+      <div>
+        <h1>{title}</h1>
+        {subtitle && <p>{subtitle}</p>}
       </div>
-      <div className="report-hero-main">
-        <div className="min-w-0">
-          <h1 className="report-hero-title">{title}</h1>
-          {subtitle && <p className="report-hero-subtitle">{subtitle}</p>}
-        </div>
-        {extra && <div className="report-hero-extra">{extra}</div>}
-      </div>
-      <div className="report-hero-meta">
-        <span>企业：中华人康医药（化名）</span>
-        <span>口径：业务 / 财务 / 供应链</span>
-        <span>模块：经营管控 P0</span>
-      </div>
-    </section>
+      {extra && <div className="task-actions">{extra}</div>}
+    </header>
   );
 }
 
-/**
- * 指标卡：参考报告中的统计条，白底 + 顶部色带，避免大面积渐变。
- */
 export function MetricCard({
   label,
   value,

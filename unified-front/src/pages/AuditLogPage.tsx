@@ -1,10 +1,34 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { App, Card, Input, Select, Table, Tag } from 'antd';
+import { App, Button, Card, Input, Select, Table, Tag } from 'antd';
+import { useApprovalFilter } from '@/utils/useApprovalFilter';
 import { auditApi } from '@/api/auditApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
 
 const OP_LABEL: Record<string, string> = {
   LOGIN: '登录',
+  PO_CREATE: '采购单创建',
+  PO_APPROVE: '采购单审批',
+  PO_CLOSE: '采购单关闭',
+  GRN_CREATE: '登记收货',
+  GRN_RELEASE: '入库放行',
+  GRN_REJECT: '入库驳回',
+  TWO_INVOICE_TICKET_TRANSFER: '两票制工单转派',
+  TWO_INVOICE_TICKET_CLOSE: '两票制工单关闭',
+  TWO_INVOICE_REOPEN: '两票制重开',
+  TOB_ORDER_CREATE: '销售订单创建',
+  TOB_ORDER_CONFIRM: '销售订单确认',
+  TOB_ORDER_CANCEL: '销售订单取消',
+  TOB_ORDER_COMPLETE: '销售订单完成',
+  TOB_ORDER_RETURN: '销售订单退货',
+  TOB_CUSTOMER_CREATE: '客户创建',
+  TOB_CUSTOMER_UPDATE: '客户变更',
+  TOB_CREDIT_HOLD: '信用冻结',
+  TOB_CREDIT_RELEASE: '信用解冻',
+  OA_LEAVE_RECORD: '请假审批记录',
+  OA_PERMISSION_RECORD: '权限申请记录',
+  OA_PROMOTION_WRITEBACK: '晋升回写',
+  OA_SALARY_WRITEBACK: '调薪回写',
+  OA_OTHER_RECORD: '其他申请记录',
   APPROVAL_ACTION: '审批操作',
   TWO_INVOICE_REVIEW: '两票制复核',
   PAYROLL_CREATE: '工资调整创建',
@@ -52,8 +76,8 @@ export default function AuditLogPage() {
   const { message } = App.useApp();
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [keyword, setKeyword] = useState('');
-  const [role, setRole] = useState('全部');
+  const [keyword, setKeyword] = useApprovalFilter<string>('keyword', '');
+  const [role, setRole] = useApprovalFilter<string>('role', '全部');
 
   const load = useCallback(() => {
     setLoading(true);
@@ -67,7 +91,7 @@ export default function AuditLogPage() {
 
   const filtered = useMemo(() => rows.filter((r) => {
     const k = keyword.trim().toLowerCase();
-    const text = `${r.username} ${r.operation} ${r.resource} ${detailText(r.detail, r.message)}`.toLowerCase();
+    const text = `${r.username} ${r.operation} ${OP_LABEL[r.operation] || ""} ${r.resource} ${r.resource_id ?? ""} ${detailText(r.detail, r.message)}`.toLowerCase();
     return (role === '全部' || r.role === role) && (!k || text.includes(k));
   }), [rows, keyword, role]);
 
@@ -78,14 +102,14 @@ export default function AuditLogPage() {
     <div>
       <PageHeader
         title="全员操作日志"
-        subtitle="谁在什么时候对哪个模块做了什么；关键审批、工资、预算、两票制复核操作留痕"
+        subtitle="在最近 300 条记录中搜索操作人、业务或资源，核对操作时间和结果。"
         extra={<Tag color="blue">审计留痕</Tag>}
       />
       <div className="report-page-kpis">
         <MetricCard label="日志条数" value={rows.length} />
         <MetricCard label="操作人" value={users} tone="blue" />
         <MetricCard label="操作类型" value={ops} tone="violet" />
-        <MetricCard label="最近操作" value={rows[0]?.username || '—'} hint={rows[0]?.operation || ''} tone="green" />
+        <MetricCard label="最近操作" value={rows[0]?.username || '—'} hint={OP_LABEL[rows[0]?.operation] || rows[0]?.operation || ''} tone="green" />
       </div>
 
       <Card className="!mt-4" title="操作明细" styles={{ body: { padding: 12 } }}>
@@ -104,8 +128,11 @@ export default function AuditLogPage() {
             options={['全部', 'ADMIN', 'FINANCE', 'MANAGEMENT', 'SUPPLY_CHAIN', 'HR', 'DEPT_MANAGER', 'SALES_DIRECTOR', 'SALES_MANAGER', 'SALES_REP', 'MEMBER']
               .map((x) => ({ label: x === '全部' ? '全部角色' : x, value: x }))}
           />
+          <Button onClick={() => { setRole('全部'); setKeyword(''); }}>清除筛选</Button>
+          <Button loading={loading} onClick={load}>刷新</Button>
+          <span role="status">匹配 {filtered.length} 条</span>
         </div>
-        <Table
+        <Table key={JSON.stringify([keyword, role])} scroll={{ x: 1140 }}
           size="small"
           rowKey="id"
           loading={loading}

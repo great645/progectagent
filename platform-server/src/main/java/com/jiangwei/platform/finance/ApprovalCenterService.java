@@ -468,6 +468,7 @@ public class ApprovalCenterService {
         List<Map<String, Object>> result = new ArrayList<>();
         List<Map<String, Object>> requests = jdbcTemplate.queryForList("""
                 SELECT r.id, r.request_no, r.request_type, r.title, r.content, r.applicant_name AS applicant,
+                       r.start_date, r.end_date, r.days,
                        r.status, r.current_step, r.total_steps, r.submitted_at, r.finished_at AS approved_at,
                        r.writeback_type, r.writeback_ref_id, r.writeback_status, r.writeback_detail, r.writeback_at,
                        r.applicant_id, r.applicant_employee_id,
@@ -503,6 +504,11 @@ public class ApprovalCenterService {
                         current, approverName, canAct, str(s.get("approver"))));
             }
             Map<String, Object> m = row("OA", "OA", oaType(str(r.get("request_type"))), r, "申请人", "OA申请");
+            if ("LEAVE".equals(r.get("request_type"))) {
+                m.put("startDate", str(r.get("start_date")));
+                m.put("endDate", str(r.get("end_date")));
+                m.put("days", r.get("days"));
+            }
             attachChain(m, steps, overall, role, actorUserId, actorEmployeeId, pending, self);
             result.add(m);
         }

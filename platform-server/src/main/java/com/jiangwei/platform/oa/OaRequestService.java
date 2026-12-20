@@ -7,6 +7,7 @@ import com.jiangwei.platform.org.ApprovalRouteService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -114,7 +115,7 @@ public class OaRequestService {
             }
         }
 
-        return jdbcTemplate.queryForList("""
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT r.*,
                        (SELECT s.step_role FROM oa.request_step s
                         WHERE s.request_id = r.id AND s.step_no = r.current_step ORDER BY s.id LIMIT 1) AS current_step_role,
@@ -124,6 +125,31 @@ public class OaRequestService {
                         WHERE s.request_id = r.id AND s.step_no = r.current_step ORDER BY s.id LIMIT 1) AS current_approver_id
                 FROM oa.request r
                 """ + where + " ORDER BY r.submitted_at DESC, r.id DESC", params.toArray());
+        // Keep comments private to the applicant. Department scope alone does not grant access.
+        Map<Long, Map<String, Object>> ownLeaves = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            row.remove("submission_key");
+            boolean own = Long.valueOf(userId).equals(asLong(row.get("applicant_id")));
+            boolean self = own || (employeeId != null && employeeId.equals(asLong(row.get("applicant_employee_id"))));
+            boolean assigned = employeeId != null && employeeId.equals(asLong(row.get("current_approver_id")));
+            row.put("can_approve", "PENDING".equals(row.get("status")) && !self && (assigned || "ADMIN".equals(role)));
+            if (own && "LEAVE".equals(row.get("request_type"))) {
+                ownLeaves.put(asLong(row.get("id")), row);
+            }
+        }
+        if (!ownLeaves.isEmpty()) {
+            Map<Long, List<Map<String, Object>>> history = new LinkedHashMap<>();
+            for (Map<String, Object> step : jdbcTemplate.queryForList("""
+                    SELECT s.request_id, s.step_no, s.step_role, s.approver, s.status, s.comment, s.decided_at
+                    FROM oa.request_step s JOIN oa.request r ON r.id = s.request_id
+                    WHERE r.applicant_id = ? AND r.request_type = 'LEAVE' AND s.decided_at IS NOT NULL
+                    ORDER BY s.request_id, s.step_no
+                    """, userId)) {
+                history.computeIfAbsent(asLong(step.get("request_id")), k -> new ArrayList<>()).add(step);
+            }
+            ownLeaves.forEach((id, row) -> row.put("history", history.getOrDefault(id, List.of())));
+        }
+        return rows;
     }
 
     private void appendScope(StringBuilder where, List<Object> params, String role,
@@ -287,19 +313,49 @@ public class OaRequestService {
         String requestNo = nextRequestNo();
         int totalSteps = route.size();
 
-        Long id = jdbcTemplate.queryForObject("""
-                INSERT INTO oa.request
-                (request_no, request_type, title, content, applicant_id, applicant_name,
-                 applicant_employee_id, department_code, start_date, end_date, days,
-                 target_position_id, target_job_level, target_amount, adjustment_type, period_month, permission_code,
-                 status, current_step, total_steps)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::date, ?::date, ?, ?, ?, ?, ?, ?::date, ?, 'PENDING', 1, ?)
-                RETURNING id
-                """, Long.class,
-                requestNo, type, title, content, userId, applicantName, employeeId,
-                departmentCode, startDate, endDate, days,
-                targetPositionId, targetJobLevel, targetAmount, adjustmentType, periodMonth, permissionCode,
-                totalSteps);
+        UUID submissionKey = null;
+        if ("LEAVE".equals(type) && body.get("submissionKey") != null) {
+            try {
+                submissionKey = UUID.fromString(text(body.get("submissionKey")));
+            } catch (IllegalArgumentException e) {
+                throw bad("请假提交标识无效");
+            }
+        }
+        Long id;
+        try {
+            id = jdbcTemplate.queryForObject("""
+                    INSERT INTO oa.request
+                    (request_no, request_type, title, content, applicant_id, applicant_name,
+                     applicant_employee_id, department_code, start_date, end_date, days,
+                     target_position_id, target_job_level, target_amount, adjustment_type, period_month, permission_code,
+                     status, current_step, total_steps, submission_key)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::date, ?::date, ?, ?, ?, ?, ?, ?::date, ?, 'PENDING', 1, ?, ?)
+                    ON CONFLICT (applicant_id, submission_key) WHERE submission_key IS NOT NULL DO NOTHING
+                    RETURNING id
+                    """, Long.class,
+                    requestNo, type, title, content, userId, applicantName, employeeId,
+                    departmentCode, startDate, endDate, days,
+                    targetPositionId, targetJobLevel, targetAmount, adjustmentType, periodMonth, permissionCode,
+                    totalSteps, submissionKey);
+        } catch (EmptyResultDataAccessException duplicate) {
+            // A concurrent insert with the same key committed first. Read its persisted outcome.
+            if (submissionKey == null) throw duplicate;
+            Map<String, Object> previous = jdbcTemplate.queryForMap("""
+                    SELECT id, request_no AS "requestNo", status, total_steps AS steps,
+                           (title = ? AND coalesce(content, '') = ? AND start_date = ? AND end_date = ?
+                            AND days = CAST(? AS NUMERIC(6,1))) AS matches
+                    FROM oa.request WHERE applicant_id = ? AND submission_key = ?
+                    """, title, content, startDate, endDate, days, userId, submissionKey);
+            if (!Boolean.TRUE.equals(previous.remove("matches"))) {
+                throw conflict("提交标识已用于其他申请，请重新发起");
+            }
+            previous.put("route", jdbcTemplate.queryForList("""
+                    SELECT step_role AS "stepType", approver_id AS "approverId", approver AS "approverName"
+                    FROM oa.request_step WHERE request_id = ? ORDER BY step_no
+                    """, previous.get("id")));
+            previous.put("replayed", true);
+            return previous;
+        }
 
         int stepNo = 1;
         for (Map<String, Object> person : route) {

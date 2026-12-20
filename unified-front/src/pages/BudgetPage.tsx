@@ -1,3 +1,4 @@
+import { useDecision } from '@/components/enterprise/Decision';
 import { useCallback, useEffect, useState } from 'react';
 import { App, Alert, Button, Card, Col, InputNumber, Modal, Row, Steps, Table, Tag } from 'antd';
 import { CalculatorOutlined, PlusOutlined } from '@ant-design/icons';
@@ -17,6 +18,7 @@ function money(v: any) {
 
 export default function BudgetPage() {
   const { message } = App.useApp();
+  const confirm = useDecision();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<any>(null);
@@ -85,7 +87,7 @@ export default function BudgetPage() {
       <PageHeader
         title="费用与预算"
         subtitle="年度预算由财务根据上年净利润和账面数据提出，经财务主管、管理层、股东会+CEO逐级审批后生效"
-        extra={<Button type="primary" icon={<PlusOutlined />} onClick={createProposal}>生成 2027 预算建议</Button>}
+        extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => confirm('生成预算建议', '按上年净利润和账面数据生成 2027 年建议。', createProposal)}>生成 2027 预算建议</Button>}
       />
       <div className="report-page-kpis">
         <MetricCard label="上年营业收入" value={money(data?.priorRevenue)} />
@@ -135,9 +137,9 @@ export default function BudgetPage() {
               title: '操作', width: 420, render: (_v, r: any) => (
                 <div className="flex flex-wrap gap-1">
                   <Button size="small" onClick={() => openDetail(r.id)}>明细/调整</Button>
-                  {r.status === 'PENDING_FINANCE' && <Button size="small" onClick={() => approve(r.id, 'FINANCE')}>财务主管</Button>}
-                  {r.status === 'PENDING_MANAGEMENT' && <Button size="small" onClick={() => approve(r.id, 'MANAGEMENT')}>管理层</Button>}
-                  {r.status === 'PENDING_SHAREHOLDER_CEO' && <Button size="small" type="primary" onClick={() => approve(r.id, 'SHAREHOLDER_CEO')}>股东会+CEO</Button>}
+                  {r.status === 'PENDING_FINANCE' && <Button size="small" onClick={() => confirm('批准预算', <>预算单 #{r.id} · {STATUS[r.status]?.label} · {money(r.proposed_budget)}</>, () => approve(r.id, 'FINANCE'))}>财务通过</Button>}
+                  {r.status === 'PENDING_MANAGEMENT' && <Button size="small" onClick={() => confirm('批准预算', <>预算单 #{r.id} · {STATUS[r.status]?.label} · {money(r.proposed_budget)}</>, () => approve(r.id, 'MANAGEMENT'))}>管理层通过</Button>}
+                  {r.status === 'PENDING_SHAREHOLDER_CEO' && <Button size="small" type="primary" onClick={() => confirm('批准预算', <>预算单 #{r.id} · {STATUS[r.status]?.label} · {money(r.proposed_budget)}</>, () => approve(r.id, 'SHAREHOLDER_CEO'))}>股东会与 CEO 确认</Button>}
                 </div>
               ),
             },

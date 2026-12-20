@@ -10,6 +10,7 @@ import {
 import dayjs from 'dayjs';
 import { kbApi } from '@/api';
 import type { KnowledgeBase, KnowledgeBaseCreateRequest } from '@/types';
+import { useAuthStore } from '@/store/useAuthStore';
 import { PageHeader } from '@/components/enterprise/EnterpriseUI';
 
 const DEPT_OPTIONS = [
@@ -20,12 +21,15 @@ const DEPT_OPTIONS = [
 ];
 
 export default function KnowledgeBasePage() {
+  const admin = useAuthStore(s => s.user?.role === 'ADMIN');
   const [kbList, setKbList] = useState<KnowledgeBase[]>([]);
   const [loading, setLoading] = useState(false);
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [form] = Form.useForm<KnowledgeBaseCreateRequest>();
   const navigate = useNavigate();
+  const [query, setQuery] = useState('');
+  const matches = kbList.filter(item => item.name?.toLowerCase().includes(query.trim().toLowerCase()));
   const { message } = App.useApp();
 
   const fetchList = useCallback(async () => {
@@ -66,8 +70,8 @@ export default function KnowledgeBasePage() {
       key: 'name',
       render: (name: string, record: KnowledgeBase) => (
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-100 to-purple-100 flex items-center justify-center border border-primary-200">
-            <FolderOpenOutlined className="text-primary-400" style={{ color: '#4f46e5' }} />
+          <div className="w-10 h-10 rounded-xl bg-teal-50 flex items-center justify-center border border-primary-200">
+            <FolderOpenOutlined className="text-primary-400" style={{ color: '#096859' }} />
           </div>
           <div>
             <div className="font-medium text-gray-800">{name}</div>
@@ -156,20 +160,20 @@ export default function KnowledgeBasePage() {
       {/* Header */}
       <PageHeader
         title="知识库管理"
-        subtitle="创建和管理您的企业知识库"
-        extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>新建知识库</Button>}
+        subtitle="搜索知识库，进入文档管理查看解析进度或上传资料。"
+        extra={admin && <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateModalOpen(true)}>新建知识库</Button>}
       />
 
       {/* Stats cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="report-page-kpis">
         {[
           { label: '知识库总数', value: kbList.length, color: 'from-primary-500 to-primary-600' },
           { label: '公开知识库', value: kbList.filter((k) => k.isPublic).length, color: 'from-green-500 to-emerald-600' },
           { label: '私有知识库', value: kbList.filter((k) => !k.isPublic).length, color: 'from-orange-500 to-amber-600' },
         ].map((stat) => (
-          <div key={stat.label} className="glass-card stat-card p-5">
+          <div key={stat.label} className="report-kpi">
             <div className="text-gray-500 text-sm">{stat.label}</div>
-            <div className={`text-3xl font-bold mt-2 bg-gradient-to-r ${stat.color} bg-clip-text text-transparent`}>
+            <div className="report-kpi-value">
               {stat.value}
             </div>
           </div>
@@ -177,13 +181,18 @@ export default function KnowledgeBasePage() {
       </div>
 
       {/* Table */}
-      <div className="glass-card overflow-hidden">
-        <Table
-          dataSource={kbList}
+      <div className="glass-card p-3">
+        <div className="filter-row">
+          <Input allowClear value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索知识库名称" />
+          <span role="status">匹配 {matches.length} 条</span>
+          <Button loading={loading} onClick={fetchList}>刷新</Button>
+        </div>
+        <Table key={query} scroll={{ x: 780 }}
+          dataSource={matches}
           columns={columns}
           rowKey="id"
           loading={loading}
-          pagination={false}
+          pagination={{ pageSize: 12, showSizeChanger: false }}
           className="[&_.ant-table]:!bg-transparent"
         />
       </div>
@@ -240,7 +249,7 @@ export default function KnowledgeBasePage() {
                 type="primary"
                 htmlType="submit"
                 loading={creating}
-                className="!bg-gradient-to-r !from-primary-600 !to-primary-500 !border-none"
+                className=""
               >
                 创建
               </Button>

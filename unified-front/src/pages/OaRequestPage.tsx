@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useApprovalFilter } from '@/utils/useApprovalFilter';
+import { useDecision } from '@/components/enterprise/Decision';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { App, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Select, Table, Tag } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { oaApi } from '@/api/oaApi';
 import { orgApi } from '@/api/orgApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
-import { useAuthStore } from '@/store/useAuthStore';
 
 const STATUS: Record<string, { color: string; label: string }> = {
   PENDING: { color: 'orange', label: '审批中' },
@@ -49,15 +50,30 @@ const wbValue = (r: any, key: 'status' | 'type' | 'detail' | 'refId') => {
   return value === null || value === undefined || value === '' ? null : value;
 };
 
+// randomUUID is unavailable on plain HTTP intranets. getRandomValues works there too.
+function newSubmissionKey(): string {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
 export default function OaRequestPage() {
   const { message } = App.useApp();
-  const role = useAuthStore((s) => s.user?.role || '');
-  const canApprove = ['ADMIN', 'MANAGEMENT', 'FINANCE', 'SUPPLY_CHAIN', 'HR', 'DEPT_MANAGER', 'SALES_MANAGER', 'SALES_DIRECTOR'].includes(role);
+  const confirm = useDecision();
+  const [receipt, setReceipt] = useState('');
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [comment, setComment] = useState('');
+  const [query, setQuery] = useApprovalFilter<string>('query', '');
+  const submitting = useRef(false);
+  const draft = useRef<{ body: string; key: string } | null>(null);
+  const [filter, setFilter] = useApprovalFilter<string>('status', '');
+  const visible = rows.filter(row => (!filter || row.status === filter) &&
+    [row.request_no, row.title, row.applicant_name, TYPE[row.request_type]].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const [positions, setPositions] = useState<any[]>([]);
   const [form] = Form.useForm();
   const requestType = Form.useWatch('requestType', form) || 'PERMISSION';
@@ -70,15 +86,17 @@ export default function OaRequestPage() {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    if (!open) return;
+    if (!open || requestType !== 'PROMOTION') return;
     orgApi.overview().then((res) => setPositions(res.data.data?.positions || [])).catch(() => undefined);
-  }, [open]);
+  }, [open, requestType]);
 
   const create = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
     try {
       const v = await form.validateFields();
       setSaving(true);
-      await oaApi.create({
+      const body = {
         requestType: v.requestType,
         title: v.title,
         content: v.content,
@@ -91,23 +109,38 @@ export default function OaRequestPage() {
         adjustmentType: v.adjustmentType,
         periodMonth: v.periodMonth,
         permissionCode: v.permissionCode,
-      });
-      message.success('申请已提交，按审批路由流转');
+      };
+      // A retry of the same draft reuses its key even if the first response was lost.
+      if (v.requestType === 'LEAVE') {
+        const snapshot = JSON.stringify(body);
+        if (draft.current?.body !== snapshot) {
+          draft.current = { body: snapshot, key: newSubmissionKey() };
+        }
+      }
+      const result = await oaApi.create(v.requestType === 'LEAVE'
+        ? { ...body, submissionKey: draft.current?.key } : body);
+      setReceipt(result.data.data.requestNo || '');
+      draft.current = null;
+      message.success((result.data.data.replayed ? '已确认原申请 ' : '申请已提交 ') + (result.data.data.requestNo || ''));
       setOpen(false);
       form.resetFields();
       load();
-    } catch {
-      // form error
+    } catch (err: any) {
+      if (!err?.errorFields && !err?.response?.data?.message) {
+        message.error(err?.isAxiosError ? '未收到确认，请重试本次提交或刷新核对' : err?.message || '申请未提交');
+      }
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
 
-  const approve = async (id: number, decision: 'APPROVED' | 'REJECTED') => {
+  const approve = async (id: number, decision: 'APPROVED' | 'REJECTED', comment: string) => {
     try {
-      await oaApi.approve(id, decision, comment);
-      message.success(decision === 'APPROVED' ? '已通过当前节点' : '已驳回');
-      setComment('');
+      const { data: { data: result } } = await oaApi.approve(id, decision, comment);
+      message.success(decision === 'REJECTED' ? '已驳回' : result?.status === 'APPROVED'
+        ? '已完成终审，展开申请查看处理结果' : '已通过当前节点，等待下一步审批');
+
       load();
     } catch (err: any) {
       message.error(err?.response?.data?.message || '审批失败，请检查当前角色或刷新后重试');
@@ -121,8 +154,8 @@ export default function OaRequestPage() {
     <div>
       <PageHeader
         title="OA 申请"
-        subtitle="请假、权限、晋升、调薪在线提交；按路由由直属上级、部门负责人、HR、财务、CEO 分级审批"
-        extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setOpen(true)}>提交申请</Button>}
+        subtitle="按单号或标题查找申请，展开行查看申请内容和业务回写结果。"
+        extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setOpen(true)}>发起申请</Button>}
       />
       <div className="report-page-kpis">
         <MetricCard label="全部申请" value={rows.length} />
@@ -131,76 +164,65 @@ export default function OaRequestPage() {
         <MetricCard label="权限申请" value={rows.filter((r) => r.request_type === 'PERMISSION').length} tone="blue" />
       </div>
 
-      <Card className="!mt-4" title="OA 申请与审批" styles={{ body: { padding: 12 } }}>
-        <div className="mb-3">
-          <Input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="审批意见（可选）" style={{ width: 360 }} />
+      <Card className="!mt-4" title="申请记录" styles={{ body: { padding: 12 } }}>
+        {receipt && <div role="status" className="filter-row">
+          已受理 {receipt}
+          <Button size="small" onClick={() => { setQuery(receipt); setFilter(''); }}>定位申请</Button>
+          <Button type="text" size="small" onClick={() => setReceipt('')}>收起</Button>
+        </div>}
+        <div className="filter-row">
+          <Input allowClear placeholder="单号、标题、申请人或类型" value={query} onChange={e => setQuery(e.target.value)} />
+          <Select value={filter} onChange={setFilter} style={{ width: 128 }}
+            options={[{ label: '全部状态', value: '' }, ...Object.entries(STATUS).map(([value, s]) => ({ value, label: s.label }))]} />
+          <span role="status">匹配 {visible.length} 条</span>
+          <Button onClick={() => { setQuery(''); setFilter(''); }}>清除筛选</Button>
         </div>
-        <Table
-          size="small"
-          rowKey="id"
-          loading={loading}
-          dataSource={rows}
-          pagination={false}
+        <Table key={JSON.stringify([query, filter])} size="small" rowKey="id" loading={loading}
+          dataSource={visible} scroll={{ x: 950 }} pagination={{ pageSize: 12, showSizeChanger: false }}
+          expandable={{ expandedRowRender: (row: any) => {
+            const final = ['APPROVED', 'REJECTED'].includes(row.status);
+            const status = wbValue(row, 'status');
+            const type = wbValue(row, 'type');
+            return <div className="grid gap-2 text-slate-600 whitespace-normal">
+              {row.status === 'PENDING' && <strong>第 {row.current_step} 步{row.total_steps ? ' / 共 ' + row.total_steps + ' 步' : ''} · {row.can_approve ? '请核对内容并处理' :
+                '等待' + (row.current_approver || row.current_step_role || '分配审批人')}</strong>}
+              {row.status === 'APPROVED' && row.request_type === 'PERMISSION' && <div>这里只保留审批记录，实际权限请联系管理员核实。</div>}
+              {row.status === 'APPROVED' && row.request_type === 'SALARY_ADJUST' && <div>请由财务核对工资调整记录，支付结果需另行确认。</div>}
+              <div>申请内容　{row.content || '—'}</div>
+              {row.request_type === 'LEAVE' && <>
+                <div>请假日期　{row.start_date} 至 {row.end_date} · {Number(row.days)} 天</div>
+                <div>仅记录审批结果，不同步考勤。</div>
+                {row.history?.length > 0 && <div>
+                  <strong>审批历史</strong>
+                  {row.history.map((step: any) => <div key={step.step_no} className="mt-1 break-words">
+                    {step.step_no}. {step.approver || step.step_role} · {STATUS[step.status]?.label || step.status}
+                    {' · '}{String(step.decided_at).replace('T', ' ').slice(0, 16)}　{step.comment || '未填写意见'}
+                  </div>)}
+                </div>}
+              </>}
+              <div>申请部门　{row.department_code || '—'}</div>
+              <div>提交时间　{String(row.submitted_at || '—').replace('T', ' ').slice(0,19)}</div>
+              {final && <>
+                <div>完成时间　{String(row.finished_at || '—').replace('T', ' ').slice(0,19)}</div>
+                <div>回写状态　{WRITEBACK_STATUS[status]?.label || status || '—'} · {WRITEBACK_TYPE[type] || type || '—'}</div>
+                <div>回写结果　{String(wbValue(row, 'detail') || '—')}</div>
+                <div>回写引用　{String(wbValue(row, 'refId') ?? '—')}</div>
+              </>}
+            </div>;
+          } }}
           columns={[
-            { title: '申请单', dataIndex: 'request_no', width: 160 },
-            { title: '类型', dataIndex: 'request_type', width: 100, render: (v: string) => <Tag color="blue">{TYPE[v] || v}</Tag> },
-            { title: '标题', dataIndex: 'title', ellipsis: true },
-            { title: '申请人', dataIndex: 'applicant_name', width: 100 },
-            { title: '部门', dataIndex: 'department_code', width: 80 },
-            { title: '提交时间', dataIndex: 'submitted_at', width: 170, render: (v: string) => v ? String(v).replace('T', ' ').slice(0, 19) : '—' },
-            { title: '当前审批人', dataIndex: 'current_approver', width: 120, render: (v: string, r: any) => r.status === 'PENDING' ? (v || r.current_step_role || '待分配') : '—' },
+            { title: '申请标题 / 单号', dataIndex: 'title', width: 212, render: (v, row) =>
+              <div><strong>{v}</strong><div className="text-xs text-slate-500">{row.request_no}</div></div> },
             { title: '状态', dataIndex: 'status', width: 90, render: (v: string) => <Tag color={STATUS[v]?.color}>{STATUS[v]?.label || v}</Tag> },
+            { title: '类型', dataIndex: 'request_type', width: 100, render: (v: string) => <Tag>{TYPE[v] || v}</Tag> },
+            { title: '申请人', dataIndex: 'applicant_name', width: 100 },
+            { title: '当前审批人', dataIndex: 'current_approver', width: 120, render: (v: string, r: any) => r.status === 'PENDING' ? (v || r.current_step_role || '待分配') : '—' },
+            { title: '提交时间', dataIndex: 'submitted_at', width: 130, render: (v: string) => v ? String(v).replace('T',' ').slice(0,16) : '—' },
             {
-              title: '回写状态',
-              key: 'writebackStatus',
-              width: 110,
-              render: (_v: any, r: any) => {
-                if (!['APPROVED', 'REJECTED'].includes(r.status)) return <span className="text-slate-400">—</span>;
-                const status = wbValue(r, 'status');
-                return status ? (
-                  <Tag color={WRITEBACK_STATUS[status]?.color}>
-                    {WRITEBACK_STATUS[status]?.label || status}
-                  </Tag>
-                ) : <span className="text-slate-400">—</span>;
-              },
-            },
-            {
-              title: '回写类型',
-              key: 'writebackType',
-              width: 110,
-              render: (_v: any, r: any) => {
-                if (!['APPROVED', 'REJECTED'].includes(r.status)) return <span className="text-slate-400">—</span>;
-                const type = wbValue(r, 'type');
-                return type ? (WRITEBACK_TYPE[type] || type) : '—';
-              },
-            },
-            {
-              title: '回写结果',
-              key: 'writebackDetail',
-              width: 220,
-              ellipsis: true,
-              render: (_v: any, r: any) => {
-                if (!['APPROVED', 'REJECTED'].includes(r.status)) return <span className="text-slate-400">—</span>;
-                const detail = wbValue(r, 'detail');
-                return detail ? <span title={String(detail)}>{String(detail)}</span> : '—';
-              },
-            },
-            {
-              title: '回写引用',
-              key: 'writebackRefId',
-              width: 100,
-              render: (_v: any, r: any) => {
-                if (!['APPROVED', 'REJECTED'].includes(r.status)) return <span className="text-slate-400">—</span>;
-                const refId = wbValue(r, 'refId');
-                return refId ? String(refId) : '—';
-              },
-            },
-            { title: '完成时间', dataIndex: 'finished_at', width: 170, render: (v: string) => v ? String(v).replace('T', ' ').slice(0, 19) : '—' },
-            {
-              title: '操作', width: 170, render: (_v, r: any) => r.status === 'PENDING' && canApprove ? (
+              title: '操作', width: 170, render: (_v, r: any) => r.status === 'PENDING' && r.can_approve === true ? (
                 <div className="flex gap-1">
-                  <Button size="small" type="primary" onClick={() => approve(r.id, 'APPROVED')}>通过</Button>
-                  <Button size="small" danger onClick={() => approve(r.id, 'REJECTED')}>驳回</Button>
+                  <Button size="small" type="primary" onClick={() => confirm('通过', <>{r.request_no} · {r.title} · {r.applicant_name}</>, note => approve(r.id, 'APPROVED', note), true)}>通过</Button>
+                  <Button size="small" danger onClick={() => confirm('驳回', <>{r.request_no} · {r.title} · {r.applicant_name}</>, note => approve(r.id, 'REJECTED', note), true)}>驳回</Button>
                 </div>
               ) : <span className="text-slate-400">{r.status === 'PENDING' ? '待节点审批' : '已处理'}</span>,
             },
@@ -208,7 +230,7 @@ export default function OaRequestPage() {
         />
       </Card>
 
-      <Modal title="提交 OA 申请" open={open} onCancel={() => setOpen(false)} onOk={create} confirmLoading={saving}>
+      <Modal okText="提交审批" title="提交 OA 申请" open={open} onCancel={() => { if (!submitting.current) { draft.current = null; form.resetFields(); setOpen(false); } }} onOk={create} confirmLoading={saving}>
         <Form form={form} layout="vertical" className="pt-2">
           <Form.Item name="requestType" label="申请类型" initialValue="PERMISSION">
             <Select options={[
@@ -220,7 +242,7 @@ export default function OaRequestPage() {
             ]} />
           </Form.Item>
           <Form.Item name="title" label="标题" rules={[{ required: true }]}>
-            <Input placeholder="例如：供应链成本查看权限申请" />
+            <Input placeholder={requestType === 'LEAVE' ? '例如：年假申请' : '简述申请事项'} />
           </Form.Item>
           <Form.Item name="content" label="申请说明">
             <Input.TextArea rows={3} />
@@ -271,13 +293,27 @@ export default function OaRequestPage() {
           )}
           {requestType === 'LEAVE' && (
             <>
-              <Form.Item name="startDate" label="开始日期">
+              <p className="mb-3 text-slate-600">仅记录审批结果，不同步考勤。</p>
+              <Form.Item name="startDate" label="开始日期" rules={[{ required: true, message: '请选择开始日期' }]}>
                 <DatePicker className="w-full" />
               </Form.Item>
-              <Form.Item name="endDate" label="结束日期">
+              <Form.Item name="endDate" label="结束日期" dependencies={['startDate']} rules={[
+                { required: true, message: '请选择结束日期' },
+                ({ getFieldValue }) => ({ async validator(_, end) {
+                  const start = getFieldValue('startDate');
+                  if (!start || !end) return;
+                  const span = end.diff(start, 'day') + 1;
+                  if (span < 1) throw new Error('结束日期不能早于开始日期');
+                  if (span > 366) throw new Error('请假天数不能超过 366 天');
+                } }),
+              ]}>
                 <DatePicker className="w-full" />
               </Form.Item>
-              <Form.Item name="days" label="天数">
+              <Form.Item name="days" label="天数" extra="留空按起止日期计算，含首尾两天" dependencies={['startDate', 'endDate']}
+                rules={[({ getFieldValue }) => ({ async validator(_, days) {
+                  const start = getFieldValue('startDate'), end = getFieldValue('endDate');
+                  if (start && end && days != null && days > end.diff(start, 'day') + 1) throw new Error('天数不能超过起止日期范围');
+                } })]}>
                 <InputNumber min={0.5} step={0.5} className="w-full" />
               </Form.Item>
             </>

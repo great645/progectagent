@@ -18,6 +18,11 @@ public class SalesTobController {
 
     private final SalesTobService service;
 
+    @GetMapping("/order-products")
+    public ApiResponse<java.util.List<Map<String, Object>>> orderProducts(@RequestParam(defaultValue = "") String keyword) {
+        return ApiResponse.ok(service.orderProducts(CurrentActor.current(), keyword));
+    }
+
     @GetMapping("/customers")
     public ApiResponse<Map<String, Object>> customers(
             @RequestParam(defaultValue = "0") int page,

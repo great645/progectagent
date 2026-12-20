@@ -1,4 +1,6 @@
+import TaskTabs from '@/components/enterprise/TaskTabs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert,
@@ -12,7 +14,6 @@ import {
   Select,
   Space,
   Table,
-  Tabs,
   Tag,
   Tooltip,
 } from 'antd';
@@ -131,10 +132,16 @@ export default function FinancePage() {
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
 
+  const requestVersion = useRef(0);
+  const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
+    const version = ++requestVersion.current;
+    const current = () => version === requestVersion.current;
+    setFailed(false);
     setLoading(true);
     try {
       const res = await financeApi.overview(month);
+      if (!current()) return;
       const d = res.data.data || {};
       setData(d);
       const resolved = month || d.month;
@@ -144,8 +151,8 @@ export default function FinancePage() {
       tasks.push(
         payrollApi
           .overview(resolved)
-          .then((r) => setPayrollOverview(r.data.data || null))
-          .catch(() => setPayrollOverview(null)),
+          .then((r) => { if (current()) setPayrollOverview(r.data.data || null); })
+          .catch(() => { if (current()) setPayrollOverview(null); }),
       );
 
       // AP 汇总字段未落地时，用现有应付列表接口做派生（只读）
@@ -153,8 +160,8 @@ export default function FinancePage() {
         tasks.push(
           financeReconciliationApi
             .payables()
-            .then((r) => setApFallback(asRows(r.data.data)))
-            .catch(() => setApFallback(null)),
+            .then((r) => { if (current()) setApFallback(asRows(r.data.data)); })
+            .catch(() => { if (current()) setApFallback(null); }),
         );
       } else {
         setApFallback(null);
@@ -165,8 +172,8 @@ export default function FinancePage() {
         tasks.push(
           salesPerfApi
             .overview(resolved)
-            .then((r) => setTobFallback(r.data.data || null))
-            .catch(() => setTobFallback(null)),
+            .then((r) => { if (current()) setTobFallback(r.data.data || null); })
+            .catch(() => { if (current()) setTobFallback(null); }),
         );
       } else {
         setTobFallback(null);
@@ -174,9 +181,9 @@ export default function FinancePage() {
 
       await Promise.all(tasks);
     } catch {
-      message.error('财务数据加载失败');
+      if (current()) setFailed(true);
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, [month, canViewSalesPerf, message]);
 
@@ -253,7 +260,7 @@ export default function FinancePage() {
           <div className="space-y-3">
             {[
               { name: '营业成本', value: cost, color: '#d97706', hint: '药品 / 原材料成本' },
-              { name: '期间费用', value: expense, color: '#7c3aed', hint: '仅 APPROVED 费用入账' },
+              { name: '期间费用', value: expense, color: '#7c3aed', hint: '仅已批准 费用入账' },
               { name: '净利润', value: netProfit, color: netProfit >= 0 ? '#059669' : '#dc2626', hint: `净利率 ${fmtPct(data?.netMargin)}` },
             ].map((item) => (
               <div key={item.name}>
@@ -388,7 +395,7 @@ export default function FinancePage() {
         showIcon
         className="!mb-3"
         message="责任中心 / 成本利润中心"
-        description="展示各责任中心的收入、成本、毛利、费用、应收应付与预算执行；预算执行率仅按 APPROVED 费用口径统计。字段来自财务总览 byResponsibilityCenter。"
+        description="对比各中心的收支、毛利和往来款。预算执行率只统计已批准的费用。"
       />
       {(profitCenterSummary || costCenterSummary) && (
         <div className="mb-3 flex flex-wrap gap-2 text-xs">
@@ -502,7 +509,8 @@ export default function FinancePage() {
   ];
 
   const apColumns = [
-    { title: '应付单', dataIndex: 'payable_no', width: 140 },
+    { title: '应付单', dataIndex: 'payable_no', width: 165, render: (v: string) =>
+          v ? <Button size="small" type="link" onClick={() => go('/finance/ap-reconciliation?tab=ap&q=' + encodeURIComponent(v))}>{v}</Button> : '—' },
     { title: '供应商', dataIndex: 'supplier_name', ellipsis: true, render: (v: any) => v || '—' },
     { title: '应付金额', dataIndex: 'amount', width: 115, align: 'right' as const, render: (v: any) => fmtMoney(v) },
     { title: '已付', dataIndex: 'paid_amount', width: 110, align: 'right' as const, render: (v: any) => fmtMoney(v) },
@@ -625,7 +633,7 @@ export default function FinancePage() {
         message="预算执行口径"
         description={
           <span>
-            仅 <b>APPROVED</b> 状态的费用计入预算实际发生额；PENDING / DRAFT 等未批准费用不计入执行率。
+            预算实际发生额只统计<b>已批准</b>的费用，待审和草稿不计入执行率。
             无预算科目的已批准费用单独列示，不计算执行率。当前待审费用{' '}
             <b>{data?.pendingExpenseCount ?? 0}</b> 笔 / <b>{fmtMoney(data?.pendingExpenseTotal)}</b>。
           </span>
@@ -633,7 +641,7 @@ export default function FinancePage() {
       />
       <div className="report-page-kpis mb-3">
         <MetricCard label="预算总额" value={data ? fmtMoney(data?.budgetAmount) : '—'} hint="按部门 + 科目匹配" />
-        <MetricCard label="实际发生（已批准）" value={data ? fmtMoney(data?.budgetActual) : '—'} tone="amber" hint="仅 APPROVED 费用" />
+        <MetricCard label="实际发生（已批准）" value={data ? fmtMoney(data?.budgetActual) : '—'} tone="amber" hint="仅含已批准的费用" />
         <MetricCard label="预算执行率" value={fmtPct(data?.budgetExecution)} tone={num(data?.budgetExecution) > 100 ? 'red' : 'violet'} hint="预算为 0 时不计算" />
         <MetricCard label="超支科目" value={budgetOverCount} tone={budgetOverCount ? 'red' : 'green'} hint="实际 > 预算" />
       </div>
@@ -742,7 +750,7 @@ export default function FinancePage() {
       />
       {data?.demoFallback && (
         <div className="mb-2 text-[11px] text-orange-500">
-          当前月无数据，后端 fallback 展示 {data.month} 的工资与支付摘要。
+          当前月无数据，改为展示 {data.month} 的工资与支付摘要。
         </div>
       )}
       <div className="report-page-kpis mb-3">
@@ -876,7 +884,7 @@ export default function FinancePage() {
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={
             <div className="space-y-2 text-slate-500">
-              <div>暂未获取到 ToB 销售绩效摘要：财务总览未返回 tobPerformance 字段。</div>
+              <div>本期暂无销售绩效摘要。</div>
               <div className="text-xs text-slate-400">
                 {canViewSalesPerf
                   ? '已尝试调用 /sales-perf/overview，但未取得数据。'
@@ -915,7 +923,7 @@ export default function FinancePage() {
               hint={
                 tob.returnAmount !== undefined
                   ? `贷项/退货${tob.returnCount !== undefined ? ` ${tob.returnCount} 笔` : ''}`
-                  : '后端未返回退货字段'
+                  : '暂无退货数据'
               }
             />
             <MetricCard
@@ -987,7 +995,7 @@ export default function FinancePage() {
     <div>
       <PageHeader
         title="财务总览"
-        subtitle="归集营收、成本、费用与利润，联动应收应付、预算执行、工资支付与 ToB 销售绩效"
+        subtitle="选择期间核对收支与利润，再按应收应付、预算或工资查看明细。"
         extra={
           <Space wrap>
             {data?.demoFallback && (
@@ -997,7 +1005,7 @@ export default function FinancePage() {
             <Select
               size="middle"
               style={{ width: 180 }}
-              value={month ?? ''}
+              aria-label="财务期间" value={month ?? ''}
               options={monthOptions}
               onChange={(v) => setMonth(v || undefined)}
             />
@@ -1008,6 +1016,26 @@ export default function FinancePage() {
         }
       />
 
+      {data && <div role="status" className="mb-3">
+        查询期间 {month || currentMonth}　实际期间 {resolvedMonth}　来源 {data.demoFallback ? '演示回退' : '财务汇总'}
+        {(data.demoFallback || resolvedMonth !== (month || currentMonth)) && <strong className="text-amber-700">　仅供核对历史数据，请勿据此办理本期支付。</strong>}
+        <div className="text-xs text-slate-500">应付清单按单据状态查询，工资支付页独立选择期间。</div>
+      </div>}
+      {failed && <div role="alert" className="mb-3 text-red-700">财务数据加载失败，请刷新重试。{data && "下方保留上次加载结果。"}</div>}
+      <div className="mb-3 flex flex-wrap gap-3 text-xs">
+        <span className="self-center">业务办理</span>
+        <Button size="small" onClick={() => go('/finance/budget')}>费用与预算 <RightOutlined /></Button>
+        <Button size="small" onClick={() => go('/finance/ap-reconciliation')}>应付与对账 <RightOutlined /></Button>
+        <Button size="small" onClick={() => go('/finance/payroll-adjustments')}>工资调整 <RightOutlined /></Button>
+        <Button size="small" onClick={() => go('/finance/payroll-payments')}>工资支付 <RightOutlined /></Button>
+        <Button size="small" onClick={() => go('/finance/bonus')}>绩效奖金 <RightOutlined /></Button>
+        {canViewSalesPerf && (
+          <Button size="small" onClick={() => go('/sales-performance')}>ToB 销售绩效 <RightOutlined /></Button>
+        )}
+        <Tooltip title="费用仅在批准后入账。销售绩效以财务开票与回款为准。">
+          <span className="self-center text-slate-400">口径说明</span>
+        </Tooltip>
+      </div>
       <div className="report-page-kpis">
         <MetricCard
           label="营业收入"
@@ -1049,7 +1077,7 @@ export default function FinancePage() {
           label="预算执行率"
           value={fmtPct(data?.budgetExecution)}
           tone={num(data?.budgetExecution) > 100 ? 'red' : 'violet'}
-          hint={`预算 ${fmtMoney(data?.budgetAmount)} · 实际 ${fmtMoney(data?.budgetActual)}（仅 APPROVED）`}
+          hint={`预算 ${fmtMoney(data?.budgetAmount)} · 实际 ${fmtMoney(data?.budgetActual)}（仅已批准）`}
         />
         <MetricCard
           label="工资待发"
@@ -1060,7 +1088,7 @@ export default function FinancePage() {
       </div>
 
       <Card className="!mt-4 !rounded-2xl !border-slate-200" styles={{ body: { padding: 14 } }}>
-        <Tabs
+        <TaskTabs
           items={[
             { key: 'overview', label: '经营总览', children: overviewTab },
             { key: 'centers', label: '成本与利润中心', children: centerTab },
@@ -1072,19 +1100,6 @@ export default function FinancePage() {
         />
       </Card>
 
-      <div className="mt-3 flex flex-wrap gap-3 text-xs">
-        <Button size="small" onClick={() => go('/finance/budget')}>费用与预算 <RightOutlined /></Button>
-        <Button size="small" onClick={() => go('/finance/ap-reconciliation')}>应付与对账 <RightOutlined /></Button>
-        <Button size="small" onClick={() => go('/finance/payroll-adjustments')}>工资调整 <RightOutlined /></Button>
-        <Button size="small" onClick={() => go('/finance/payroll-payments')}>工资支付 <RightOutlined /></Button>
-        <Button size="small" onClick={() => go('/finance/bonus')}>绩效奖金 <RightOutlined /></Button>
-        {canViewSalesPerf && (
-          <Button size="small" onClick={() => go('/sales-performance')}>ToB 销售绩效 <RightOutlined /></Button>
-        )}
-        <Tooltip title="营收、成本、费用、净利润按财务总览口径；费用仅 APPROVED 入账；销售绩效以财务开票与回款为准">
-          <span className="self-center text-slate-400">口径说明</span>
-        </Tooltip>
-      </div>
     </div>
   );
 }

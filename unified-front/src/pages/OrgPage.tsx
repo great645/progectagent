@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Key } from 'react';
-import { App, Button, Card, Col, Descriptions, Drawer, Form, Input, InputNumber, Modal, Row, Select, Table, Tag, Tree } from 'antd';
+import { App, Button, Card, Col, Descriptions, Drawer, Form, Input, Modal, Row, Select, Table, Tag, Tree } from 'antd';
 import { PlusOutlined, SearchOutlined, TeamOutlined } from '@ant-design/icons';
 import { orgApi } from '@/api/orgApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
@@ -17,6 +17,8 @@ export default function OrgPage() {
   const [expandedKeys, setExpandedKeys] = useState<Key[]>(['company']);
   const [selectedEmployee, setSelectedEmployee] = useState<any>(null);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<any>(null);
+  const [incomplete, setIncomplete] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm();
 
@@ -64,20 +66,26 @@ export default function OrgPage() {
     return [{ key: 'company', title: '中华人康医药（集团）', children: clean(roots) }];
   }, [departments]);
 
+  const gaps = (e: any) => [!e.user_id && '账号', !e.department_id && '部门', !e.manager_id && '上级'].filter(Boolean).join('、');
   const employees = useMemo(() => {
     const k = keyword.trim().toLowerCase();
     return (data?.employees || []).filter((e: any) => {
       const deptOk = selectedDept == null || e.department_id === selectedDept;
+      if (canManage && incomplete && (e.status !== 'ACTIVE' || !gaps(e))) return false;
       const text = `${e.name} ${e.employee_no} ${e.department_name} ${e.position_name} ${e.manager_name} ${e.email}`.toLowerCase();
       return deptOk && (!k || text.includes(k));
     });
-  }, [data, selectedDept, keyword]);
+  }, [data, selectedDept, keyword, canManage, incomplete]);
 
   const submit = async () => {
     try {
       const values = await form.validateFields();
       setSaving(true);
-      await orgApi.createEmployee({
+      if (editing) {
+        await orgApi.updateEmployee(editing.id, {
+          departmentId: values.departmentId, managerId: values.managerId ?? null,
+        });
+      } else await orgApi.createEmployee({
         employeeNo: values.employeeNo,
         name: values.name,
         departmentId: values.departmentId,
@@ -90,12 +98,14 @@ export default function OrgPage() {
         hireDate: values.hireDate || undefined,
         status: 'ACTIVE',
       });
-      message.success('员工已创建');
+      message.success(editing ? '组织关系已保存，请核对员工档案' : '员工已创建，请联系管理员核对账号绑定后再发起 OA');
+      setEditing(null);
+      setSelectedEmployee(null);
       setOpen(false);
       form.resetFields();
       load();
-    } catch {
-      // form error
+    } catch (error: any) {
+      if (!error?.errorFields) message.error(error?.response?.data?.message || '未确认保存结果，请刷新员工档案核实');
     } finally {
       setSaving(false);
     }
@@ -104,9 +114,9 @@ export default function OrgPage() {
   return (
     <div>
       <PageHeader
-        title="组织与员工管理"
-        subtitle="集团—事业部—部门—岗位—员工；员工归属部门、岗位、直属上级和成本中心"
-        extra={canManage ? <Button type="primary" icon={<PlusOutlined />} onClick={() => setOpen(true)}>新增员工</Button> : undefined}
+        title="组织与员工"
+        subtitle="选择部门或搜索姓名、工号，点击姓名查看员工档案。"
+        extra={canManage ? <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); form.resetFields(); form.setFieldsValue({ departmentId: selectedDept ?? undefined }); setOpen(true); }}>新增员工</Button> : undefined}
       />
 
       <div className="report-page-kpis">
@@ -119,7 +129,7 @@ export default function OrgPage() {
       <Row gutter={[14, 14]} className="mt-4">
         <Col xs={24} lg={6}>
           <Card title="组织架构" styles={{ body: { padding: 12 } }}>
-            <Tree
+            <Tree selectedKeys={[selectedDept == null ? "company" : "dept-" + selectedDept]}
               expandedKeys={expandedKeys}
               onExpand={(keys) => setExpandedKeys(keys)}
               treeData={treeData}
@@ -149,21 +159,25 @@ export default function OrgPage() {
             }
             styles={{ body: { padding: 12 } }}
           >
-            <Table
+            <div className="filter-row" role="status">{employees.length} 名员工
+              {canManage && <Button size="small" type={incomplete ? 'primary' : 'default'} onClick={() => setIncomplete(!incomplete)}>待核对组织关系</Button>}
+              <Button size="small" disabled={!keyword && selectedDept == null && !incomplete} onClick={() => { setKeyword(''); setSelectedDept(null); setIncomplete(false); }}>清除筛选</Button></div>
+            <Table key={JSON.stringify([selectedDept, keyword, incomplete])}
               size="small"
               rowKey="id"
               loading={loading}
-              dataSource={employees}
+              scroll={{ x: 960 }} dataSource={employees}
               pagination={{ pageSize: 10, showSizeChanger: false, showTotal: (t) => `共 ${t} 人` }}
               onRow={(r) => ({ onClick: () => setSelectedEmployee(r) })}
               columns={[
                 { title: '工号', dataIndex: 'employee_no', width: 125 },
-                { title: '姓名', dataIndex: 'name', width: 90 },
+                { title: '姓名', dataIndex: 'name', width: 110, render: (name, row) => <Button type="link" size="small" onClick={() => setSelectedEmployee(row)}>{name}</Button> },
                 { title: '部门', dataIndex: 'department_name', width: 120 },
                 { title: '岗位', dataIndex: 'position_name', width: 120 },
-                { title: '职级', dataIndex: 'job_level', width: 70 },
+                ...(canManage ? [{ title: '职级', dataIndex: 'job_level', width: 70 }] : []),
                 { title: '直属上级', dataIndex: 'manager_name', width: 100, render: (v: string) => v || '—' },
-                { title: '邮箱', dataIndex: 'email', ellipsis: true },
+                ...(canManage ? [{ title: '组织关系', width: 185, render: (_: unknown, e: any) =>
+                  gaps(e) ? <Tag color="orange">核对{gaps(e)}</Tag> : '资料齐全' }] : []),
                 { title: '状态', dataIndex: 'status', width: 80, render: (v: string) => <Tag color={v === 'ACTIVE' ? 'green' : 'default'}>{v === 'ACTIVE' ? '在职' : v}</Tag> },
               ]}
             />
@@ -186,33 +200,52 @@ export default function OrgPage() {
             <Descriptions size="small" column={1} bordered>
               <Descriptions.Item label="部门">{selectedEmployee.department_name || '—'}</Descriptions.Item>
               <Descriptions.Item label="岗位">{selectedEmployee.position_name || '—'}</Descriptions.Item>
-              <Descriptions.Item label="职级">{selectedEmployee.job_level || '—'}</Descriptions.Item>
+              {canManage && <Descriptions.Item label="职级">{selectedEmployee.job_level || '—'}</Descriptions.Item>}
               <Descriptions.Item label="直属上级">{selectedEmployee.manager_name || '—'}</Descriptions.Item>
-              <Descriptions.Item label="邮箱">{selectedEmployee.email || '—'}</Descriptions.Item>
+              {canManage && <><Descriptions.Item label="邮箱">{selectedEmployee.email || '—'}</Descriptions.Item>
               <Descriptions.Item label="电话">{selectedEmployee.phone || '—'}</Descriptions.Item>
               <Descriptions.Item label="入职日期">{selectedEmployee.hire_date || '—'}</Descriptions.Item>
               <Descriptions.Item label="用工类型">{selectedEmployee.employment_type || '—'}</Descriptions.Item>
               <Descriptions.Item label="工作地点">{selectedEmployee.work_location || '—'}</Descriptions.Item>
-              <Descriptions.Item label="系统账号">{selectedEmployee.login_name || '未绑定'}</Descriptions.Item>
+              <Descriptions.Item label="系统账号">{selectedEmployee.login_name || '未绑定'}</Descriptions.Item></>}
             </Descriptions>
+            {canManage && <div className="mt-4">
+              <Button type="primary" onClick={() => {
+                setEditing(selectedEmployee);
+                setSelectedEmployee(null);
+                form.resetFields();
+                form.setFieldsValue({ departmentId: selectedEmployee.department_id, managerId: selectedEmployee.manager_id });
+                setOpen(true);
+              }}>维护组织关系</Button>
+              {!selectedEmployee.user_id && <p>尚未绑定系统账号，请联系管理员核对。未绑定账号无法发起 OA。</p>}
+            </div>}
             <div className="mt-4 text-xs text-slate-400">员工晋升、调薪、权限申请可通过「OA 申请」发起，审批路由会解析到直属上级、部门负责人、HR、财务和管理层。</div>
           </>
         )}
       </Drawer>
 
-      <Modal title="新增员工" open={open && canManage} onCancel={() => setOpen(false)} onOk={submit} confirmLoading={saving} width={760}>
+      <Modal okText={editing ? '保存组织关系' : '创建员工'} title={editing ? '维护组织关系 · ' + editing.name + '（' + editing.employee_no + '）' : '新增员工'} open={open && canManage} onCancel={() => { if (!saving) setOpen(false); }} forceRender onOk={submit} confirmLoading={saving} width={760}>
         <Form form={form} layout="vertical" className="pt-2">
+          <p>部门与直属上级用于审批路由。无直属上级的负责人可留空。变更前请核对汇报关系。</p>
           <Row gutter={12}>
+            {!editing && <>
             <Col span={12}><Form.Item name="employeeNo" label="工号" rules={[{ required: true }]}><Input placeholder="E-2026-001" /></Form.Item></Col>
             <Col span={12}><Form.Item name="name" label="姓名" rules={[{ required: true }]}><Input /></Form.Item></Col>
-            <Col span={12}><Form.Item name="departmentId" label="部门"><Select options={departments.map((d: any) => ({ label: d.name, value: d.id }))} /></Form.Item></Col>
+            </>}
+            <Col span={12}><Form.Item name="departmentId" label="部门" rules={[{ required: true, message: '请选择所属部门' }]}><Select showSearch optionFilterProp="label" options={departments.map((d: any) => ({ label: d.name, value: d.id }))} /></Form.Item></Col>
+            <Col span={12}><Form.Item name="managerId" label="直属上级">
+              <Select showSearch allowClear optionFilterProp="label" placeholder="按姓名、工号或部门查找" options={(data?.employees || [])
+                .filter((e: any) => e.status === 'ACTIVE' && e.id !== editing?.id)
+                .map((e: any) => ({ value: e.id, label: [e.name, e.employee_no, e.department_name].filter(Boolean).join(' · ') }))} />
+            </Form.Item></Col>
+            {!editing && <>
             <Col span={12}><Form.Item name="positionId" label="岗位"><Select options={(data?.positions || []).map((p: any) => ({ label: p.name, value: p.id }))} /></Form.Item></Col>
             <Col span={12}><Form.Item name="titleId" label="职称"><Select allowClear options={(data?.titles || []).map((t: any) => ({ label: t.name, value: t.id }))} /></Form.Item></Col>
-            <Col span={12}><Form.Item name="managerId" label="直属上级"><InputNumber className="w-full" placeholder="员工 ID" /></Form.Item></Col>
             <Col span={12}><Form.Item name="email" label="邮箱"><Input /></Form.Item></Col>
             <Col span={12}><Form.Item name="phone" label="电话"><Input /></Form.Item></Col>
             <Col span={12}><Form.Item name="jobLevel" label="职级"><Input placeholder="P5" /></Form.Item></Col>
             <Col span={12}><Form.Item name="hireDate" label="入职日期"><Input placeholder="2026-12-01" /></Form.Item></Col>
+            </>}
           </Row>
         </Form>
       </Modal>

@@ -1,3 +1,7 @@
+import { useSearchParams } from 'react-router-dom';
+import { useRef } from 'react';
+import { useDecision } from '@/components/enterprise/Decision';
+import TaskTabs from '@/components/enterprise/TaskTabs';
 import { useCallback, useEffect, useState } from 'react';
 import {
   App,
@@ -11,11 +15,10 @@ import {
   Select,
   Space,
   Table,
-  Tabs,
   Tag,
 } from 'antd';
 import { PlusOutlined, ReloadOutlined, SyncOutlined } from '@ant-design/icons';
-import { financeReconciliationApi } from '@/api/financeReconciliationApi';
+import { financeReconciliationApi, type BatchOption } from '@/api/financeReconciliationApi';
 import { salesTobApi } from '@/api/salesTobApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -52,13 +55,56 @@ function apiError(err: any, fallback: string) {
   return err?.response?.data?.message || err?.response?.data?.error || err?.message || fallback;
 }
 
+function DocumentPicker({ kind, selected, select }: {
+  kind: 'delivery' | 'invoice'; selected?: BatchOption; select: (value?: BatchOption) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [entries, setEntries] = useState<BatchOption[]>([]);
+  const [hint, setHint] = useState('');
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setEntries([]);
+    setHint('正在查找…');
+    const timer = window.setTimeout(() => {
+      financeReconciliationApi.batchOptions(kind, query).then(res => {
+        if (!active) return;
+        setEntries(res.data.data);
+        setHint('没有匹配的单据，请核对号码');
+      }).catch(() => { if (active) setHint('查询失败，请重试'); });
+    }, 220);
+    return () => { active = false; clearTimeout(timer); };
+  }, [kind, query, open]);
+  const title = kind === 'delivery' ? '出库单号' : '发票号码';
+  const list = !open && selected ? [selected] : entries;
+  return <Select showSearch allowClear aria-label={title} placeholder={title + '或销售订单号'}
+    style={{ width: 250, maxWidth: '100%' }} popupMatchSelectWidth={320}
+    value={selected?.id} filterOption={false} notFoundContent={hint} onSearch={setQuery}
+    onDropdownVisibleChange={next => { setOpen(next); if (!next) setQuery(''); }}
+    onChange={id => select(entries.find(e => e.id === id))}
+    options={list.map(e => ({ value: e.id, label: [e.code, e.order_no, e.business_date,
+      e.amount != null && money(e.amount), e.linked_id && '已关联'].filter(Boolean).join(' · ') }))} />;
+}
+
 export default function FinanceReconciliationPage() {
   const { message } = App.useApp();
+  const confirm = useDecision();
   const role = (useAuthStore((s) => s.user?.role) || '').toUpperCase();
   const canWrite = role === 'FINANCE' || role === 'ADMIN';
 
   // ------------------------------------------------------------------ AP
   const [payables, setPayables] = useState<any[]>([]);
+  const [params, setParams] = useSearchParams();
+  const search = params.get('q') || '';
+  const setSearch = (q: string) => {
+    const next = new URLSearchParams(params);
+    if (q) next.set('q', q); else next.delete('q');
+    setParams(next, { replace: true });
+  };
+  const filteredPayables = payables.filter(r => [r.payable_no, r.receipt_no, r.po_no, r.supplier_name]
+    .join(' ').toLowerCase().includes(search.trim().toLowerCase()));
+  const [payableFailed, setPayableFailed] = useState(false);
   const [payableLoading, setPayableLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string | undefined>(undefined);
   const [matchStatusFilter, setMatchStatusFilter] = useState<string | undefined>(undefined);
@@ -73,16 +119,19 @@ export default function FinanceReconciliationPage() {
   const [settleSaving, setSettleSaving] = useState(false);
   const [syncSaving, setSyncSaving] = useState(false);
 
+  const requestVersion = useRef(0);
   const loadPayables = useCallback(() => {
+    const version = ++requestVersion.current;
+    setPayableFailed(false);
     setPayableLoading(true);
     financeReconciliationApi
       .payables({
         status: statusFilter || undefined,
         matchStatus: matchStatusFilter || undefined,
       })
-      .then((res) => setPayables(res.data.data || []))
-      .catch((err) => message.error(apiError(err, '应付数据加载失败')))
-      .finally(() => setPayableLoading(false));
+      .then((res) => { if (requestVersion.current === version) setPayables(res.data.data || []); })
+      .catch(err => { if (requestVersion.current === version) { setPayableFailed(true); setPayables([]); message.error(apiError(err, '应付数据加载失败')); } })
+      .finally(() => { if (requestVersion.current === version) setPayableLoading(false); });
   }, [statusFilter, matchStatusFilter, message]);
 
   useEffect(() => { loadPayables(); }, [loadPayables]);
@@ -202,8 +251,14 @@ export default function FinanceReconciliationPage() {
   const [coverage, setCoverage] = useState<any>(null);
   const [coverageLoading, setCoverageLoading] = useState(false);
   const [batchSyncSaving, setBatchSyncSaving] = useState(false);
-  const [linkDeliveryId, setLinkDeliveryId] = useState<number | null>(null);
-  const [linkInvoiceId, setLinkInvoiceId] = useState<number | null>(null);
+  const [delivery, setDelivery] = useState<BatchOption>();
+  const [invoice, setInvoice] = useState<BatchOption>();
+  const linked = !!delivery && !!invoice && delivery.linked_id === invoice.id && invoice.linked_id === delivery.id;
+  const mismatch = delivery && invoice && (
+    (delivery.linked_id && delivery.linked_id !== invoice.id) ||
+    (invoice.linked_id && invoice.linked_id !== delivery.id) ||
+    (delivery.sales_order_id && invoice.sales_order_id && delivery.sales_order_id !== invoice.sales_order_id)
+  );
   const [linkSaving, setLinkSaving] = useState(false);
 
   const loadCoverage = useCallback(() => {
@@ -235,21 +290,18 @@ export default function FinanceReconciliationPage() {
   };
 
   const submitLink = async () => {
-    if (!linkDeliveryId || !linkInvoiceId) {
-      message.warning('请填写出库单 ID 和发票 ID');
-      return;
-    }
+    if (!delivery || !invoice || linked || mismatch || linkSaving) return;
     try {
       setLinkSaving(true);
-      const res = await financeReconciliationApi.linkBatch(linkDeliveryId, linkInvoiceId);
+      const res = await financeReconciliationApi.linkBatch(delivery.id, invoice.id);
       const d = res.data.data || {};
       message.success(
         d.existing
-          ? `出库单 ${d.deliveryId} 与发票 ${d.invoiceNo || d.invoiceId} 已关联（幂等）`
-          : `已关联出库单 ${d.deliveryId} 与发票 ${d.invoiceNo || d.invoiceId}，批次成本 ${money(d.costAmount)}`,
+          ? `出库单 ${delivery.code} 与发票 ${d.invoiceNo || d.invoiceId} 已关联，本次未重复处理`
+          : `已关联出库单 ${delivery.code} 与发票 ${d.invoiceNo || d.invoiceId}，批次成本 ${money(d.costAmount)}`,
       );
-      setLinkDeliveryId(null);
-      setLinkInvoiceId(null);
+      setDelivery(undefined);
+      setInvoice(undefined);
       loadCoverage();
     } catch (err: any) {
       message.error(apiError(err, '出库单-发票关联失败'));
@@ -306,7 +358,7 @@ export default function FinanceReconciliationPage() {
       });
       const d = res.data.data || {};
       message.success(
-        `${d.idempotent ? '已存在红字贷项（幂等）' : '退货红冲完成'}${d.creditNoteNo ? `：${d.creditNoteNo}` : ''}，金额 ${money(d.amount)}`,
+        `${d.idempotent ? '已有红字贷项，本次未重复处理' : '退货红冲完成'}${d.creditNoteNo ? `：${d.creditNoteNo}` : ''}，金额 ${money(d.amount)}`,
       );
       setReversalTarget(null);
       loadReturns();
@@ -458,7 +510,7 @@ export default function FinanceReconciliationPage() {
     <div>
       <PageHeader
         title="应付与对账"
-        subtitle="供应链 GRN→应付、三单匹配与人工特批、付款核销；出库-发票批次关联覆盖率；退货财务红冲/奖金追回"
+        subtitle="按应付状态和匹配结果核对单据。切换到批次关联或退货红冲处理差异。"
         extra={<Tag color={canWrite ? 'blue' : 'default'}>{canWrite ? '财务可操作' : '只读视图'}</Tag>}
       />
       <div className="report-page-kpis">
@@ -474,7 +526,7 @@ export default function FinanceReconciliationPage() {
       </div>
 
       <Card className="!mt-4" styles={{ body: { padding: 12 } }}>
-        <Tabs
+        <TaskTabs
           items={[
             {
               key: 'ap',
@@ -499,14 +551,17 @@ export default function FinanceReconciliationPage() {
                         onChange={setMatchStatusFilter}
                         options={Object.entries(MATCH_STATUS).map(([value, s]) => ({ value, label: s.label }))}
                       />
-                      <Button icon={<ReloadOutlined />} onClick={loadPayables}>刷新</Button>
+                      <Input allowClear style={{ width: 245 }} placeholder="采购单、入库单、应付单或供应商" value={search} onChange={e => setSearch(e.target.value)} />
+                      <span role="status">匹配 {filteredPayables.length} 条</span>
+                      <Button disabled={!search && !statusFilter && !matchStatusFilter} onClick={() => { setSearch(''); setStatusFilter(undefined); setMatchStatusFilter(undefined); }}>清除筛选</Button>
+                    <Button icon={<ReloadOutlined />} onClick={loadPayables}>刷新</Button>
                     </Space>
                     {canWrite && (
                       <Button
                         type="primary"
                         icon={<SyncOutlined />}
                         loading={syncSaving}
-                        onClick={syncAp}
+                        onClick={() => confirm('同步应付', '从入库验收记录同步应付单。', syncAp)}
                       >
                         同步 GRN 生成应付
                       </Button>
@@ -516,11 +571,11 @@ export default function FinanceReconciliationPage() {
                     size="small"
                     rowKey="id"
                     loading={payableLoading}
-                    dataSource={payables}
+                    dataSource={filteredPayables}
                     columns={payableColumns}
                     scroll={{ x: 1800 }}
                     pagination={{ pageSize: 10, showSizeChanger: false }}
-                    locale={{ emptyText: '暂无应付单，可点击“同步 GRN 生成应付”' }}
+                    locale={{ emptyText: payableFailed ? '加载失败，请刷新重试' : '未找到应付单，请核对筛选、入库和同步状态' }}
                   />
                 </>
               ),
@@ -543,7 +598,7 @@ export default function FinanceReconciliationPage() {
                           type="primary"
                           icon={<SyncOutlined />}
                           loading={batchSyncSaving}
-                          onClick={syncBatch}
+                          onClick={() => confirm('同步批次关联', '将更新出库批次与发票的关联。', syncBatch)}
                         >
                           一键回补关联
                         </Button>
@@ -556,24 +611,20 @@ export default function FinanceReconciliationPage() {
                   {canWrite && (
                     <Card size="small" title="手动关联出库单与发票" className="mb-3">
                       <Space wrap>
-                        <InputNumber
-                          min={1}
-                          placeholder="出库单 ID"
-                          value={linkDeliveryId}
-                          onChange={(v) => setLinkDeliveryId(v as number | null)}
-                          style={{ width: 180 }}
-                        />
-                        <InputNumber
-                          min={1}
-                          placeholder="发票 ID"
-                          value={linkInvoiceId}
-                          onChange={(v) => setLinkInvoiceId(v as number | null)}
-                          style={{ width: 180 }}
-                        />
-                        <Button type="primary" loading={linkSaving} onClick={submitLink}>
-                          关联
-                        </Button>
+                        <DocumentPicker kind="delivery" selected={delivery} select={setDelivery} />
+                        <DocumentPicker kind="invoice" selected={invoice} select={setInvoice} />
+                        <Button type="primary" loading={linkSaving} disabled={!delivery || !invoice || linked || !!mismatch}
+                          onClick={() => delivery && invoice && confirm('关联发票', <>
+                            <div>出库单 {delivery.code} · {delivery.order_no || '无销售订单号'}</div>
+                            <div>发票 {invoice.code} · {invoice.order_no || '无销售订单号'} · {money(invoice.amount)}</div>
+                            将按出库批次更新发票成本，请核对原件。
+                          </>, submitLink)}>关联</Button>
                       </Space>
+                      <p role="status" className="mt-2">{linked ? '两张单据已关联，无需重复操作' :
+                        mismatch ? '已关联其他单据或销售订单不一致，请核对原件' :
+                        !delivery || !invoice ? '按业务单号搜索，每次显示最多 50 条。' :
+                        !delivery.sales_order_id || !invoice.sales_order_id ? '缺少订单号，无法自动核对，请核实原件。' :
+                        '同一销售订单 ' + delivery.order_no + ' · 发票金额 ' + money(invoice.amount)}</p>
                     </Card>
                   )}
                 </>

@@ -817,7 +817,8 @@ public class PayrollWorkflowService {
 
     @Transactional
     public Map<String, Object> createBatch(String month) {
-        String m = resolveMonth(month);
+        // A read-only demo fallback must never choose a payment period.
+        String m = month == null || month.isBlank() ? PeriodSupport.currentMonth() : PeriodSupport.requireMonth(month);
         Map<String, Object> schedule = paymentSchedule(m);
         CurrentActor.Actor actor = CurrentActor.current();
         // 期间级事务锁，串行化同月批次创建

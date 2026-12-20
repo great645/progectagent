@@ -13,30 +13,33 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         locale={zhCN}
         theme={{
           token: {
-            colorPrimary: '#4f46e5',
+            colorPrimary: '#1559cb',
             colorBgContainer: '#ffffff',
             colorBgElevated: '#ffffff',
             colorBorder: '#e5e7eb',
-            colorBorderSecondary: '#f3f4f6',
-            borderRadius: 8,
-            colorText: '#1f2937',
-            colorTextSecondary: '#6b7280',
-            fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+            colorBorderSecondary: '#e1e9f5',
+            borderRadius: 6,
+            colorLink: '#164fae',
+            controlHeight: 34,
+            colorText: '#13294b',
+            colorTextSecondary: '#435a79',
+            fontFamily: "'Microsoft YaHei UI', 'PingFang SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
           },
           components: {
+            Button: { primaryShadow: 'none', defaultShadow: 'none' },
             Menu: {
               itemBg: 'transparent',
               subMenuItemBg: 'transparent',
-              itemSelectedBg: 'rgba(79, 70, 229, 0.08)',
-              itemHoverBg: 'rgba(79, 70, 229, 0.04)',
-              itemSelectedColor: '#4f46e5',
+              itemSelectedBg: 'rgba(21, 89, 203, 0.08)',
+              itemHoverBg: 'rgba(21, 89, 203, 0.04)',
+              itemSelectedColor: '#1559cb',
             },
             Card: {
               colorBgContainer: '#ffffff',
             },
             Table: {
               colorBgContainer: '#ffffff',
-              headerBg: '#f9fafb',
+              headerBg: '#f0f5fc',
             },
             Modal: {
               contentBg: '#ffffff',

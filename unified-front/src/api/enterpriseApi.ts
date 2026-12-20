@@ -7,6 +7,10 @@ export const enterpriseApi = {
     request.get<ApiResponse<any>>(`/master-data/raw/${key}`, { params }),
   terminalRecords: () => request.get<ApiResponse<any[]>>('/terminal-warning/records'),
   twoInvoiceList: () => request.get<ApiResponse<any[]>>('/terminal-warning/two-invoice'),
+  tickets: (warningId: number) =>
+    request.get<ApiResponse<any[]>>('/terminal-warning/two-invoice/tickets', { params: { warningId } }),
+  handleTicket: (id: number, action: 'transfer' | 'close', body: Record<string, string>) =>
+    request.post<ApiResponse<any>>(`/terminal-warning/two-invoice/tickets/${id}/${action}`, body),
   reviewTwoInvoice: (id: number, body: any) =>
     request.post<ApiResponse<any>>(`/terminal-warning/two-invoice/${id}/review`, body),
   diagnoseTerminal: (id: number) =>

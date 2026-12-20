@@ -152,7 +152,8 @@ public class SupplyChainService {
 
     public List<Map<String, Object>> inboundReceipts() {
         return jdbcTemplate.queryForList("""
-                SELECT r.id, r.receipt_no, r.receipt_date, r.status, r.quality_status,
+                SELECT r.id, r.receipt_no, r.receipt_date, r.status, r.quality_status, r.purchase_order_id,
+                       (SELECT po.po_no FROM public.sc_purchase_order po WHERE po.id = r.purchase_order_id) AS po_no,
                        s.name AS supplier_name, w.name AS warehouse_name,
                        COUNT(l.id) AS line_count, COALESCE(SUM(l.quantity), 0) AS total_qty
                 FROM sc.inbound_receipt r

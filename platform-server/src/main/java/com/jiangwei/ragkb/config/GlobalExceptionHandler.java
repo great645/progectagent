@@ -27,6 +27,11 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.error(e.getCode(), e.getMessage()));
     }
 
+    @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMissingResource() {
+        return ResponseEntity.status(404).body(ApiResponse.error(404, "未找到请求的资源，请核对地址或服务版本"));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleException(Exception e) {
         log.error("[系统异常] {}", e.getMessage(), e);

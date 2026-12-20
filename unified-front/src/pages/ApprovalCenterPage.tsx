@@ -1,3 +1,5 @@
+import { useApprovalFilter } from '@/utils/useApprovalFilter';
+import { useDecision } from '@/components/enterprise/Decision';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App, Button, Card, Input, Segmented, Table, Tag, Tooltip } from 'antd';
 import { ApartmentOutlined, CheckOutlined, CloseOutlined } from '@ant-design/icons';
@@ -96,6 +98,12 @@ function isPendingStatus(status: any): boolean {
   return String(status || '').toUpperCase().startsWith('PENDING');
 }
 
+function leavePeriod(row: any) {
+  return normalizeSource(row) === 'OA' && row.startDate && row.endDate
+    ? row.startDate + ' 至 ' + row.endDate + ' · ' + Number(row.days) + ' 天'
+    : '';
+}
+
 function rowKey(r: any): string {
   return `${normalizeSource(r)}-${pickValue(r, 'sourceId', 'source_id', 'id') ?? r?.approvalNo ?? r?.approval_no ?? ''}`;
 }
@@ -124,13 +132,13 @@ function applicantNameOf(row: any) {
 
 export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'finance' }) {
   const { message } = App.useApp();
+  const confirm = useDecision();
   const role = useAuthStore((s) => s.user?.role || '');
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [status, setStatus] = useState('ALL');
-  const [tab, setTab] = useState<TabKey>(mode === 'finance' ? 'finance' : 'all');
-  const [keyword, setKeyword] = useState('');
-  const [comment, setComment] = useState('');
+  const [status, setStatus] = useApprovalFilter<string>('status', 'ALL');
+  const [tab, setTab] = useApprovalFilter<TabKey>('tab', mode === 'finance' ? 'finance' : 'all');
+  const [keyword, setKeyword] = useApprovalFilter<string>('keyword', '');
   const [actingKey, setActingKey] = useState<string | null>(null);
   const [chainRow, setChainRow] = useState<any>(null);
 
@@ -272,7 +280,7 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
     }
   };
 
-  const approveAction = (r: any, decision: 'APPROVED' | 'REJECTED') => {
+  const approveAction = (r: any, decision: 'APPROVED' | 'REJECTED', comment: string) => {
     const id = Number(pickValue(r, 'sourceId', 'source_id', 'id'));
     if (!id) {
       message.warning('审批事件缺少业务 ID，无法提交审批');
@@ -376,7 +384,7 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
         { label: '标题', value: chainRow.title || '—' },
         { label: '申请人', value: applicantNameOf(chainRow) },
         { label: '提交时间', value: safeTime(pickValue(chainRow, 'submittedAt', 'submitted_at', 'createdAt', 'created_at')) },
-        { label: '金额', value: money(chainRow.amount) },
+        leavePeriod(chainRow) ? { label: '请假日期', value: leavePeriod(chainRow) } : { label: '金额', value: money(chainRow.amount) },
         { label: '当前节点', value: getCurrentStepLabel(chainRow) || '—' },
         { label: '当前审批人', value: getCurrentApprover(chainRow) || '—' },
         { label: '状态', value: statusTag(chainRow.status) },
@@ -387,11 +395,11 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
     <div>
       <PageHeader
         title={mode === 'finance' ? '财务审批' : '审批中心'}
-        subtitle="统一审批中心：工资调整、工资批次、费用、绩效评级、年终奖、预算、OA 与业务审批全部来源；查看完整审批链并按当前节点处理"
+        subtitle="按单据查找申请，先查看审批链，再确认本节点意见。"
         extra={<Tag color="blue">待我审批 {myPendingCount}</Tag>}
       />
       <div className="report-page-kpis">
-        <MetricCard label="当前视图事件" value={tabRows.length} />
+        <MetricCard label="本组单据" value={tabRows.length} />
         <MetricCard label="审批中" value={pendingCount} tone="amber" />
         <MetricCard label="已通过" value={approvedCount} tone="green" />
         <MetricCard label="已驳回" value={rejectedCount} tone="red" />
@@ -401,11 +409,11 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
         <div className="flex flex-wrap items-center gap-2">
           <Segmented
             value={tab}
-            onChange={(v) => setTab(String(v) as TabKey)}
+            onChange={(v) => { setTab(String(v) as TabKey); setStatus("ALL"); }}
             options={tabOptions}
           />
           <Segmented
-            value={status}
+            disabled={tab === "mine"} value={status}
             onChange={(v) => setStatus(String(v))}
             options={[
               { label: '全部状态', value: 'ALL' },
@@ -416,13 +424,7 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
           />
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <Input
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            placeholder="审批意见（通过/驳回共用，驳回建议填写原因）"
-            style={{ width: 340 }}
-            allowClear
-          />
+
           <Input
             allowClear
             value={keyword}
@@ -430,66 +432,45 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
             placeholder="搜索审批单/标题/申请人/当前审批人"
             style={{ width: 300 }}
           />
-          <span className="text-xs text-slate-400">
-            审批链展示申请人提交与每个审批节点；仅当前审批人或管理员可操作。
+          <span className="text-sm text-slate-600" role="status">匹配 {filtered.length} / {tabRows.length} 条
           </span>
+          <Button size="small" onClick={() => { setKeyword(''); setStatus('ALL'); setTab(mode === 'finance' ? 'finance' : 'all'); }}>重置筛选</Button>
         </div>
-        <Table
+        <Table key={JSON.stringify([keyword, status, tab])}
           className="mt-3"
           size="small"
           rowKey={rowKey}
           loading={loading}
           dataSource={filtered}
-          scroll={{ x: 1750 }}
+          scroll={{ x: 1100 }}
           pagination={{ pageSize: 12, showSizeChanger: false }}
           columns={[
             {
-              title: '提交时间',
-              dataIndex: 'submittedAt',
-              width: 160,
-              render: (v: any, r: any) =>
-                safeTime(v ?? pickValue(r, 'submitted_at', 'createdAt', 'created_at')),
-            },
-            {
-              title: '审批单',
-              dataIndex: 'approvalNo',
-              width: 170,
-              render: (v: any, r: any) => v || pickValue(r, 'approval_no') || `#${pickValue(r, 'sourceId', 'source_id', 'id')}`,
-            },
-            {
-              title: '类型',
-              dataIndex: 'typeLabel',
-              width: 180,
-              render: (v: any, r: any) => {
-                const category = categoryOf(r);
-                return (
-                  <span className="inline-flex flex-wrap gap-1">
-                    <Tag>{v || r.type || '审批'}</Tag>
-                    <Tag color="blue">{CATEGORY_LABEL[category] || category}</Tag>
-                  </span>
-                );
-              },
-            },
-            {
-              title: '标题',
+              title: '申请事项 / 单号',
               dataIndex: 'title',
-              ellipsis: true,
+              width: 225,
               render: (v: any, r: any) => (
                 <Tooltip title={r.info ? String(r.info) : undefined}>
-                  <span>{v || '—'}</span>
+                  <div className="whitespace-normal"><strong>{v || '—'}</strong>
+                    {leavePeriod(r) && <div className="text-xs">{leavePeriod(r)}</div>}
+                    <div className="text-xs text-slate-500">{r.approvalNo || r.approval_no || '#' + pickValue(r, 'sourceId', 'source_id', 'id')}</div>
+                  </div>
                 </Tooltip>
               ),
             },
+            { title: '状态', dataIndex: 'status', width: 106, render: statusTag },
+            { title: '类型', width: 115, render: (_, r: any) =>
+              <div>{r.typeLabel || r.type || '审批'}<div className="text-xs text-slate-500">{CATEGORY_LABEL[categoryOf(r)] || categoryOf(r)}</div></div> },
             {
               title: '申请人',
               dataIndex: 'applicant',
-              width: 100,
+              width: 85,
               render: (_v: any, r: any) => applicantNameOf(r),
             },
             {
-              title: '当前节点/当前审批人',
+              title: '节点 / 审批人',
               key: 'currentApprover',
-              width: 190,
+              width: 138,
               render: (_v: any, r: any) => {
                 const step = getCurrentStepLabel(r);
                 const approver = getCurrentApprover(r);
@@ -504,19 +485,18 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
             {
               title: '金额',
               dataIndex: 'amount',
-              width: 120,
+              width: 90,
               align: 'right',
               render: money,
             },
             {
-              title: '状态',
-              dataIndex: 'status',
+              title: '提交时间',
               width: 110,
-              render: (v: any) => statusTag(v),
+              render: (_, r: any) => safeTime(pickValue(r, 'submittedAt', 'submitted_at', 'createdAt', 'created_at')),
             },
             {
               title: '操作',
-              width: 230,
+              width: 213,
               fixed: 'right',
               render: (_v: any, r: any) => {
                 const key = rowKey(r);
@@ -532,18 +512,18 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
                         <Button
                           size="small"
                           type="primary"
-                          icon={<CheckOutlined />}
+
                           loading={actingKey === key}
-                          onClick={() => approveAction(r, 'APPROVED')}
+                          onClick={() => confirm('通过', <>{r.approvalNo || r.approval_no || key} · {r.title}<br />{leavePeriod(r) && <>{leavePeriod(r)}<br /></>}{applicantNameOf(r)} · {getCurrentStepLabel(r)}{r.amount != null && <> · {money(r.amount)}</>}</>, note => approveAction(r, 'APPROVED', note), true)}
                         >
                           通过
                         </Button>
                         <Button
                           size="small"
                           danger
-                          icon={<CloseOutlined />}
+
                           loading={actingKey === key}
-                          onClick={() => approveAction(r, 'REJECTED')}
+                          onClick={() => confirm('驳回', <>{r.approvalNo || r.approval_no || key} · {r.title}<br />{leavePeriod(r) && <>{leavePeriod(r)}<br /></>}{applicantNameOf(r)} · {getCurrentStepLabel(r)}{r.amount != null && <> · {money(r.amount)}</>}</>, note => approveAction(r, 'REJECTED', note), true)}
                         >
                           驳回
                         </Button>
