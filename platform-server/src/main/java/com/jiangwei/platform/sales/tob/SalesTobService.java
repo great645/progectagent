@@ -2,7 +2,8 @@ package com.jiangwei.platform.sales.tob;
 
 import com.jiangwei.platform.audit.AuditLogService;
 import com.jiangwei.platform.finance.CurrentActor;
-import com.jiangwei.platform.finance.FinanceReturnService;
+import com.jiangwei.platform.masterdata.CustomerAccess;
+import com.jiangwei.platform.supplychain.SupplyChainPlanningService;
 import com.jiangwei.platform.supplychain.SupplyChainService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -28,7 +29,7 @@ import java.util.UUID;
  * ToB 销售最小闭环（D6）：
  * 客户创建/编辑 → 信用检查（冻结/超额度拦截）→ 订单创建（价格/数量/库存/信用校验 + 幂等）
  * → 订单状态机（PENDING→CONFIRMED→COMPLETED / CANCELLED）→ 完成时开票/生成出库单
- * → 退货复用 sc.return_order + FinanceReturnService 红字贷项与奖金追回。
+ * → 按出库明细申请退货，仓库处置后由财务核对并生成贷项。
  *
  * <p>数据范围：SALES_REP 仅本人订单/客户；SALES_MANAGER 本大区；SALES_DIRECTOR/ADMIN/MANAGEMENT/FINANCE 全量。
  * 所有写操作写审计日志。</p>
@@ -47,7 +48,7 @@ public class SalesTobService {
 
     private final JdbcTemplate jdbcTemplate;
     private final AuditLogService auditLogService;
-    private final FinanceReturnService financeReturnService;
+    private final SupplyChainPlanningService returnService;
     private final SupplyChainService supplyChainService;
 
     // ------------------------------------------------------------------ 客户与信用
@@ -71,14 +72,7 @@ public class SalesTobService {
         int s = Math.min(Math.max(1, size), 100);
         List<Object> params = new ArrayList<>();
         StringBuilder where = new StringBuilder(" WHERE 1=1");
-        if ("SALES_REP".equals(role(actor))) {
-            where.append(" AND EXISTS (SELECT 1 FROM sales.customer_assignment a WHERE a.customer_id = c.id AND a.rep_id = ?)");
-            params.add(actor.userId() == null ? -1L : actor.userId());
-        } else if ("SALES_MANAGER".equals(role(actor))) {
-            long rid = actor.regionId() == null ? -1L : actor.regionId();
-            where.append(" AND EXISTS (SELECT 1 FROM sales.customer_assignment a WHERE a.customer_id = c.id AND a.region_id = ?)");
-            params.add(rid);
-        }
+        CustomerAccess.append(where, params, actor);
         if (keyword != null && !keyword.isBlank()) {
             where.append(" AND (lower(c.code) LIKE ? OR lower(c.name) LIKE ?)");
             String like = "%" + keyword.trim().toLowerCase(Locale.ROOT) + "%";
@@ -91,7 +85,14 @@ public class SalesTobService {
         pageParams.add(s);
         pageParams.add(p * s);
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT c.id, c.code, c.name, c.type, c.region, c.credit_limit, c.payment_terms_days,
+                SELECT c.id, c.xmin::text AS version, c.code, c.name, c.type, c.region, c.credit_limit, c.payment_terms_days,
+                       (SELECT string_agg(DISTINCT COALESCE(e.name, u.display_name, u.username), '、')
+                          FROM sales.customer_assignment a JOIN public.sys_user u ON u.id = a.rep_id
+                          LEFT JOIN org.employee e ON e.user_id = u.id
+                         WHERE a.customer_id = c.id AND a.effective_from <= CURRENT_DATE
+                           AND (a.effective_to IS NULL OR a.effective_to >= CURRENT_DATE)
+                           AND u.role = 'SALES_REP' AND u.region_id = a.region_id
+                           AND (e.id IS NULL OR e.status = 'ACTIVE')) AS owner_name,
                        c.contact, c.phone, c.status, c.party_id, c.credit_hold, c.credit_hold_reason
                 FROM public.md_customer c""" + where + " ORDER BY c.id DESC LIMIT ? OFFSET ?",
                 pageParams.toArray());
@@ -101,6 +102,54 @@ public class SalesTobService {
         result.put("page", p);
         result.put("size", s);
         return result;
+    }
+
+    public List<Map<String, Object>> representatives(CurrentActor.Actor actor, Long customerId) {
+        if (actor == null || !CUSTOMER_WRITE_ROLES.contains(role(actor))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅销售负责人或管理人员可选择代表");
+        }
+        boolean manager = "SALES_MANAGER".equals(role(actor));
+        if (manager && actor.regionId() == null) return List.of();
+        List<Object> params = new ArrayList<>();
+        String sql = """
+                SELECT u.id, coalesce(e.name, u.display_name, u.username) AS name, e.employee_no,
+                       r.id AS region_id, r.name AS region_name
+                FROM public.sys_user u JOIN sales.sales_region r ON r.id = u.region_id
+                LEFT JOIN org.employee e ON e.user_id = u.id
+                WHERE u.role = 'SALES_REP' AND (e.id IS NULL OR e.status = 'ACTIVE')
+                """;
+        if (manager) {
+            sql += " AND u.region_id = ?";
+            params.add(actor.regionId());
+        }
+        if (customerId != null) {
+            CustomerAccess.require(jdbcTemplate, actor, customerId);
+            sql += " AND EXISTS (SELECT 1 FROM sales.customer_assignment a WHERE a.customer_id = ? "
+                    + "AND a.rep_id = u.id AND a.region_id = u.region_id AND " + CustomerAccess.ACTIVE + ")";
+            params.add(customerId);
+        }
+        return jdbcTemplate.queryForList(sql + " ORDER BY r.name, 2, u.id", params.toArray());
+    }
+
+    private Map<String, Object> initialOwner(CurrentActor.Actor actor, Map<String, Object> body) {
+        Long owner = lng(body.get("ownerId"));
+        if (owner == null) return null;
+        return representatives(actor, null).stream()
+                .filter(row -> owner.equals(lng(row.get("id")))).findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "请选择授权范围内的在职销售代表"));
+    }
+
+    private void assignOwner(CurrentActor.Actor actor, Long id, Map<String, Object> owner) {
+        if (owner == null) return;
+        int inserted = jdbcTemplate.update("""
+                INSERT INTO sales.customer_assignment
+                       (customer_id, rep_id, region_id, assignment_role, split_ratio, effective_from)
+                SELECT ?, ?, ?, 'OWNER', 100, CURRENT_DATE
+                WHERE NOT EXISTS (SELECT 1 FROM sales.customer_assignment WHERE customer_id = ?
+                       AND (effective_to IS NULL OR effective_to >= CURRENT_DATE))
+                """, id, owner.get("id"), owner.get("region_id"), id);
+        if (inserted != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "已有当前或未来归属，请先核对分配历史");
+        audit(actor, "TOB_CUSTOMER_ASSIGN", id, "首次分配销售代表 " + owner.get("id") + "，区域 " + owner.get("region_id"));
     }
 
     @Transactional
@@ -114,7 +163,11 @@ public class SalesTobService {
         if (code == null || name == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "客户编码和名称不能为空");
         }
-        String region = str(body.get("region"));
+        var owner = initialOwner(actor, body);
+        if (owner == null && "SALES_MANAGER".equals(role(actor))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请为新客户选择本区销售代表");
+        }
+        String region = owner == null ? str(body.get("region")) : str(owner.get("region_name"));
         if ("SALES_MANAGER".equals(role(actor))) {
             String ownRegion = regionName(actor.regionId());
             if (ownRegion == null) {
@@ -130,6 +183,11 @@ public class SalesTobService {
         if (creditLimit.signum() < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信用额度不能为负");
         int terms = intOr(body.get("paymentTermsDays") != null ? body.get("paymentTermsDays") : body.get("payment_terms_days"), 30);
         if (terms < 0 || terms > 365) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "账期天数必须在 0-365 之间");
+        if ((creditLimit.signum() != 0 || body.containsKey("creditHold") || body.containsKey("credit_hold"))
+                && !CREDIT_ROLES.contains(role(actor))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "新客户信用额度由财务或管理人员核定");
+        }
+        CustomerAccess.checkAlias(jdbcTemplate, null, name);
         ensureCustomerUnique(null, code, name);
         String partyId = str(body.get("partyId") != null ? body.get("partyId") : body.get("party_id"));
         ensurePartyIdUnique(null, partyId);
@@ -149,6 +207,7 @@ public class SalesTobService {
         } catch (DataIntegrityViolationException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "客户唯一约束冲突");
         }
+        assignOwner(actor, id, owner);
         syncTerminalAlias(name, id);
         audit(actor, "TOB_CUSTOMER_CREATE", id, "创建 ToB 客户 " + code + " " + name);
         return loadCustomer(id);
@@ -166,9 +225,17 @@ public class SalesTobService {
         if ("SALES_REP".equals(role(actor))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "销售代表不可编辑客户主数据");
         }
+        CustomerAccess.require(jdbcTemplate, actor, id);
+        CustomerAccess.checkVersion(jdbcTemplate, "public.md_customer", id, body.get("version"));
+        var owner = initialOwner(actor, body);
         Map<String, Object> existing = loadCustomerRow(id);
         String code = str(body.get("code"));
         String name = str(body.get("name"));
+        CustomerAccess.checkAlias(jdbcTemplate, id, name);
+        String region = owner == null ? str(body.get("region")) : str(owner.get("region_name"));
+        if ("SALES_MANAGER".equals(role(actor)) && region != null && !region.equals(str(existing.get("region")))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "大区变更须由销售总监核对归属");
+        }
         if ((code != null || name != null)) {
             ensureCustomerUnique(id, code == null ? String.valueOf(existing.get("code")) : code,
                     name == null ? String.valueOf(existing.get("name")) : name);
@@ -180,6 +247,15 @@ public class SalesTobService {
         if (creditLimit != null && creditLimit.signum() < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信用额度不能为负");
         Integer terms = body.containsKey("paymentTermsDays") || body.containsKey("payment_terms_days")
                 ? intOr(body.get("paymentTermsDays") != null ? body.get("paymentTermsDays") : body.get("payment_terms_days"), 30) : null;
+        if (terms != null && (terms < 0 || terms > 365)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "账期须在 0–365 天之间");
+        if (str(body.get("status")) != null && !Set.of("ACTIVE", "INACTIVE", "FROZEN").contains(str(body.get("status")))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "客户状态无效");
+        }
+        if (!CREDIT_ROLES.contains(role(actor)) && (body.containsKey("creditHoldReason")
+                || ("FROZEN".equals(existing.get("status")) && str(body.get("status")) != null
+                    && !"FROZEN".equals(body.get("status"))))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "请由财务核对客户冻结信息");
+        }
         Boolean hold = body.containsKey("creditHold") || body.containsKey("credit_hold")
                 ? boolOr(body.get("creditHold") != null ? body.get("creditHold") : body.get("credit_hold"), false) : null;
         try {
@@ -189,15 +265,16 @@ public class SalesTobService {
                         region = COALESCE(?, region), contact = COALESCE(?, contact), phone = COALESCE(?, phone),
                         status = COALESCE(?, status), credit_limit = COALESCE(?, credit_limit),
                         payment_terms_days = COALESCE(?, payment_terms_days), credit_hold = COALESCE(?, credit_hold),
-                        credit_hold_reason = COALESCE(?, credit_hold_reason), updated_at = now()
+                        credit_hold_reason = COALESCE(?, credit_hold_reason), party_id = COALESCE(?, party_id), updated_at = now()
                     WHERE id = ?
-                    """, code, name, str(body.get("type")), str(body.get("region")),
+                    """, code, name, str(body.get("type")), region,
                     str(body.get("contact")), str(body.get("phone")), str(body.get("status")),
-                    creditLimit, terms, hold, str(body.get("creditHoldReason")), id);
+                    creditLimit, terms, hold, str(body.get("creditHoldReason")), partyId, id);
             if (rows == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "客户不存在：" + id);
         } catch (DataIntegrityViolationException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "客户唯一约束冲突");
         }
+        assignOwner(actor, id, owner);
         audit(actor, "TOB_CUSTOMER_UPDATE", id, "编辑 ToB 客户 id=" + id);
         String effectiveName = name == null ? str(existing.get("name")) : name;
         if (effectiveName != null) syncTerminalAlias(effectiveName, id);
@@ -300,6 +377,7 @@ public class SalesTobService {
                 """, id);
         result.put("invoices", invoices);
         result.put("returns", returns);
+        result.put("deliveryBatches", deliveryBatches(id));
         return result;
     }
 
@@ -326,6 +404,10 @@ public class SalesTobService {
         Long repId = resolveOrderRep(actor, body);
         Long regionId = resolveOrderRegion(actor, repId, body);
 
+        if (!"SALES_REP".equals(role(actor)) && (body.get("repId") != null || body.get("rep_id") != null)
+                && representatives(actor, customerId).stream().noneMatch(rep -> repId.equals(lng(rep.get("id"))))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "该代表没有此客户的当期归属");
+        }
         Map<String, Object> product = loadProductRow(productId);
         if (!"ACTIVE".equalsIgnoreCase(String.valueOf(product.get("status")))) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "产品已停用，不能下单");
@@ -345,6 +427,23 @@ public class SalesTobService {
         BigDecimal cost = dec(product.get("cost")).multiply(BigDecimal.valueOf(quantity)).setScale(2, RoundingMode.HALF_UP);
         BigDecimal profit = amount.subtract(cost).setScale(2, RoundingMode.HALF_UP);
 
+        String idem = strOr(body.get("idempotencyKey") != null ? body.get("idempotencyKey")
+                : body.get("idempotency_key"), headerIdempotencyKey);
+        if (idem != null) {
+            List<Map<String, Object>> existing = jdbcTemplate.queryForList(
+                    "SELECT * FROM sales.sales_order WHERE idempotency_key = ?", idem);
+            if (!existing.isEmpty()) {
+                Map<String, Object> order = existing.get(0);
+                requireOrderVisible(actor, order);
+                if (!repId.equals(lng(order.get("rep_id"))) || !regionId.equals(lng(order.get("region_id")))
+                        || !sameOrderRequest(order, customerId, productId, quantity, amount)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT, "幂等键已被其他订单内容占用");
+                }
+                Map<String, Object> replay = new LinkedHashMap<>(order);
+                replay.put("idempotent", true);
+                return replay;
+            }
+        }
         long stock = availableStock(productId);
         if (stock < quantity) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "库存不足：可用 " + stock + "，需要 " + quantity);
@@ -357,21 +456,6 @@ public class SalesTobService {
                     "超出信用额度：额度 " + limit + "，已占用 " + used + "，本单 " + amount);
         }
 
-        String idem = strOr(body.get("idempotencyKey") != null ? body.get("idempotencyKey")
-                : body.get("idempotency_key"), headerIdempotencyKey);
-        if (idem != null) {
-            List<Map<String, Object>> existing = jdbcTemplate.queryForList(
-                    "SELECT * FROM sales.sales_order WHERE idempotency_key = ?", idem);
-            if (!existing.isEmpty()) {
-                Map<String, Object> order = existing.get(0);
-                if (!sameOrderRequest(order, customerId, productId, quantity, amount)) {
-                    throw new ResponseStatusException(HttpStatus.CONFLICT, "幂等键已被其他订单内容占用");
-                }
-                Map<String, Object> replay = new LinkedHashMap<>(order);
-                replay.put("idempotent", true);
-                return replay;
-            }
-        }
         String orderNo = str(body.get("orderNo") != null ? body.get("orderNo") : body.get("order_no"));
         if (orderNo == null) {
             orderNo = "SO-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) + "-"
@@ -391,16 +475,7 @@ public class SalesTobService {
                     """, orderNo, repId, productId, regionId, customerName, customerId, quantity,
                     unitPrice, amount, cost, profit, idem);
         } catch (DataIntegrityViolationException e) {
-            if (idem != null) {
-                List<Map<String, Object>> existing = jdbcTemplate.queryForList(
-                        "SELECT * FROM sales.sales_order WHERE idempotency_key = ?", idem);
-                if (!existing.isEmpty()) {
-                    Map<String, Object> replay = new LinkedHashMap<>(existing.get(0));
-                    replay.put("idempotent", true);
-                    return replay;
-                }
-            }
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "订单唯一约束冲突");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "订单已提交或单号冲突，请刷新订单列表核对");
         }
         Long id = jdbcTemplate.queryForObject(
                 "SELECT id FROM sales.sales_order WHERE order_no = ?", Long.class, orderNo);
@@ -441,7 +516,7 @@ public class SalesTobService {
         if ("FINANCE".equals(role(actor)) && !"CANCELLED".equals(target)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "财务仅可取消未完成订单或执行退货");
         }
-        Map<String, Object> order = loadOrderRow(id);
+        Map<String, Object> order = loadOrderRowForUpdate(id);
         requireOrderVisible(actor, order);
         String current = String.valueOf(order.get("status")).toUpperCase(Locale.ROOT);
         boolean allowed = switch (target) {
@@ -490,6 +565,11 @@ public class SalesTobService {
             return result;
         }
         if ("CANCELLED".equals(target)) {
+            if (!jdbcTemplate.queryForList("""
+                    SELECT id FROM sc.outbound_delivery WHERE sales_order_id = ? AND status <> 'CANCELLED'
+                    """, Long.class, orderId).isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "已有出库记录，不能直接取消，请先核对交付并按批次办理退货");
+            }
             int rows = jdbcTemplate.update("""
                     UPDATE sales.sales_order SET status = 'CANCELLED', transition_note = ?, updated_at = now()
                     WHERE id = ? AND status = ?
@@ -567,50 +647,46 @@ public class SalesTobService {
         if (customerId == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "订单缺少客户主数据，无法生成退货与红字贷项");
         }
-        int orderQty = ((Number) order.get("quantity")).intValue();
+        Long lineId = lng(body == null ? null : body.get("outboundBatchId"));
         Integer qty = intOrNullable(body == null ? null : body.get("quantity"));
-        int returnQty = qty == null ? orderQty : qty;
-        if (returnQty <= 0 || returnQty > orderQty) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "退货数量必须在 1 到订单数量之间");
+        String reason = strOr(body == null ? null : body.get("reason"), "");
+        String key = strOr(body == null ? null : body.get("requestKey"), "");
+        if (lineId == null || qty == null || qty <= 0 || key.isBlank() || reason.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择原出库批次并填写退货数量、原因和本次提交标识");
         }
-        String reason = strOr(body == null ? null : body.get("reason"), "销售退货");
-        // 先以当前状态做 CAS 锁单，防止并发/重复退货生成多张红字贷项
-        int rows = jdbcTemplate.update("""
-                UPDATE sales.sales_order SET status = 'REFUNDED', transition_note = ?, updated_at = now()
-                WHERE id = ? AND status = 'COMPLETED'
-                """, reason, id);
-        if (rows == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "订单状态已变化，请刷新后重试");
-        BigDecimal refundAmount = dec(order.get("unit_price")).multiply(BigDecimal.valueOf(returnQty))
-                .setScale(2, RoundingMode.HALF_UP);
-        List<Long> deliveries = jdbcTemplate.queryForList(
-                "SELECT id FROM sc.outbound_delivery WHERE sales_order_id = ? ORDER BY id DESC LIMIT 1",
-                Long.class, id);
-        Long deliveryId = deliveries.isEmpty() ? null : deliveries.get(0);
-        String returnNo = "RET-" + order.get("order_no") + "-"
-                + UUID.randomUUID().toString().substring(0, 6).toUpperCase(Locale.ROOT);
-        Long returnId = jdbcTemplate.queryForObject("""
-                INSERT INTO sc.return_order
-                (return_no, original_delivery_id, terminal, product_id, quantity, reason, status,
-                 return_type, refund_amount, finance_status, created_by, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'RESTOCKED', 'SALES_RETURN', ?, 'PENDING', ?, now(), now())
-                RETURNING id
-                """, Long.class, returnNo, deliveryId, order.get("customer_name"),
-                ((Number) order.get("product_id")).longValue(), returnQty, reason, refundAmount, actor.name());
-        Map<String, Object> reversal = financeReturnService.reverseReturn(returnId,
-                Map.of("reason", reason, "refundAmount", refundAmount, "financeStatus", "REVERSED"));
-        audit(actor, "TOB_ORDER_RETURN", id,
-                "退货订单 " + order.get("order_no") + "，数量 " + returnQty + "，金额 " + refundAmount
-                        + "，退货单 " + returnNo);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("orderId", id);
-        result.put("orderNo", order.get("order_no"));
-        result.put("status", "REFUNDED");
-        result.put("returnId", returnId);
-        result.put("returnNo", returnNo);
-        result.put("quantity", returnQty);
-        result.put("refundAmount", refundAmount);
-        result.put("finance", reversal);
-        return result;
+        Map<String, Object> line = deliveryBatches(id).stream()
+                .filter(b -> lineId.equals(lng(b.get("outbound_batch_id")))).findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "该出库明细不属于此订单，请刷新后重选"));
+        Map<String, Object> created = returnService.createReturn(Map.of(
+                "originalDeliveryId", line.get("delivery_id"), "outboundBatchId", lineId,
+                "quantity", qty, "reason", reason, "requestKey", key));
+        boolean replay = Boolean.TRUE.equals(created.get("idempotent"));
+        if (!replay) {
+            audit(actor, "TOB_ORDER_RETURN", id, "订单 " + order.get("order_no") + " 申请退货 "
+                    + created.get("return_no") + "，批次 " + line.get("batch_no") + "，数量 " + qty);
+        }
+        return Map.of("orderId", id, "orderNo", order.get("order_no"), "status", created.get("status"),
+                "returnId", created.get("id"), "returnNo", created.get("return_no"),
+                "quantity", qty, "batchNo", line.get("batch_no"), "idempotent", replay);
+    }
+
+    private List<Map<String, Object>> deliveryBatches(long orderId) {
+        return jdbcTemplate.queryForList("""
+                SELECT d.id AS delivery_id, d.delivery_no, b.id AS outbound_batch_id, b.batch_no,
+                       b.quantity AS shipped_qty, w.name AS warehouse_name,
+                       GREATEST(0, b.quantity - COALESCE((
+                           SELECT SUM(r.quantity) FROM sc.return_order r
+                           WHERE r.original_delivery_id = d.id AND r.status <> 'REJECTED'
+                             AND (r.outbound_batch_id = b.id OR (r.outbound_batch_id IS NULL AND
+                                  (r.batch_no IS NULL OR r.batch_no = b.batch_no)))
+                       ), 0)) AS remaining_qty
+                FROM sc.outbound_delivery d
+                JOIN sc.outbound_delivery_batch b ON b.delivery_id = d.id
+                JOIN public.sc_inventory i ON i.id = b.inventory_id
+                JOIN public.md_warehouse w ON w.id = i.warehouse_id
+                WHERE d.sales_order_id = ? AND d.status = 'DELIVERED'
+                ORDER BY d.id, b.id
+                """, orderId);
     }
 
     public Map<String, Object> listReturns(CurrentActor.Actor actor, Long orderId) {
@@ -631,11 +707,13 @@ public class SalesTobService {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT r.id, r.return_no, r.original_delivery_id, r.terminal, r.product_id, r.quantity,
                        r.reason, r.status, r.finance_status, r.refund_amount, r.finance_reference,
-                       r.created_at, d.sales_order_id, o.order_no
+                       r.created_at, d.sales_order_id, o.order_no, r.batch_no, r.note, r.disposition,
+                       i.invoice_no, CASE WHEN o.quantity > 0 THEN ROUND(i.amount * r.quantity / o.quantity, 2) END AS expected_amount
                 FROM sc.return_order r
                 LEFT JOIN sc.outbound_delivery d ON d.id = r.original_delivery_id
                 LEFT JOIN sales.sales_order o ON o.id = d.sales_order_id
-                """ + where + " ORDER BY r.id DESC LIMIT 200", params.toArray());
+                LEFT JOIN public.fin_invoice i ON i.id = d.invoice_id
+                """ + where + " ORDER BY r.id DESC", params.toArray());
         return Map.of("items", rows, "total", rows.size());
     }
 
@@ -682,10 +760,19 @@ public class SalesTobService {
     private long availableStock(long productId) {
         Long stock = jdbcTemplate.queryForObject("""
                 SELECT COALESCE(SUM(quantity - COALESCE(locked_qty, 0)), 0)
-                FROM public.sc_inventory
-                WHERE drug_id = ?
-                  AND COALESCE(quality_status, 'AVAILABLE') IN ('AVAILABLE', 'NEAR_EXPIRY')
-                  AND COALESCE(status, 'AVAILABLE') IN ('AVAILABLE', 'NEAR_EXPIRY')
+                FROM public.sc_inventory i
+                WHERE i.drug_id = ? AND i.expiry_date > CURRENT_DATE AND i.quantity > COALESCE(i.locked_qty, 0)
+                  AND COALESCE(i.quality_status, 'AVAILABLE') IN ('AVAILABLE', 'NEAR_EXPIRY')
+                  AND COALESCE(i.status, 'AVAILABLE') IN ('AVAILABLE', 'NEAR_EXPIRY')
+                  AND COALESCE(i.zone_type, 'NORMAL') = CASE WHEN EXISTS (
+                      SELECT 1 FROM public.sc_inventory z WHERE z.drug_id = i.drug_id AND z.zone_type = 'COLD'
+                  ) THEN 'COLD' ELSE 'NORMAL' END
+                  AND NOT EXISTS (SELECT 1 FROM sc.recall_task r WHERE r.batch_no = i.batch_no
+                                  AND COALESCE(r.status, 'OPEN') <> 'CLOSED')
+                  AND EXISTS (SELECT 1 FROM sc.quality_inspection q WHERE q.batch_no = i.batch_no
+                              AND q.result = 'PASS' AND (q.product_id IS NULL OR q.product_id = i.drug_id))
+                  AND NOT EXISTS (SELECT 1 FROM sc.quality_inspection q WHERE q.batch_no = i.batch_no
+                                  AND q.result IN ('HOLD','FAIL','REJECTED'))
                 """, Long.class, productId);
         return stock == null ? 0L : stock;
     }
@@ -767,24 +854,7 @@ public class SalesTobService {
     }
 
     private void requireCustomerVisible(CurrentActor.Actor actor, Map<String, Object> customer) {
-        String role = role(actor);
-        if (!"SALES_REP".equals(role) && !"SALES_MANAGER".equals(role)) return;
-        long customerId = ((Number) customer.get("id")).longValue();
-        Long cnt;
-        if ("SALES_REP".equals(role)) {
-            cnt = jdbcTemplate.queryForObject("""
-                    SELECT COUNT(*) FROM sales.customer_assignment
-                    WHERE customer_id = ? AND rep_id = ?
-                    """, Long.class, customerId, actor.userId() == null ? -1L : actor.userId());
-        } else {
-            cnt = jdbcTemplate.queryForObject("""
-                    SELECT COUNT(*) FROM sales.customer_assignment
-                    WHERE customer_id = ? AND region_id = ?
-                    """, Long.class, customerId, actor.regionId() == null ? -1L : actor.regionId());
-        }
-        if (cnt == null || cnt == 0) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权访问该客户");
-        }
+        CustomerAccess.require(jdbcTemplate, actor, ((Number) customer.get("id")).longValue());
     }
 
     private void requireOrderVisible(CurrentActor.Actor actor, Map<String, Object> order) {
@@ -835,10 +905,12 @@ public class SalesTobService {
         Long requested = lng(body.get("regionId") != null ? body.get("regionId") : body.get("region_id"));
         List<Long> regions = jdbcTemplate.queryForList(
                 "SELECT region_id FROM public.sys_user WHERE id = ?", Long.class, repId);
-        if (requested != null) return requested;
-        if (!regions.isEmpty() && regions.get(0) != null) return regions.get(0);
-        if (actor.regionId() != null) return actor.regionId();
-        return 1L;
+        Long region = regions.isEmpty() ? null : regions.get(0);
+        if (region == null) throw new ResponseStatusException(HttpStatus.CONFLICT, "销售代表尚未关联大区，请先核实归属");
+        if (requested != null && !requested.equals(region)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "订单区域须与代表所属大区一致");
+        }
+        return region;
     }
 
     private String regionName(Long regionId) {
@@ -866,11 +938,8 @@ public class SalesTobService {
     }
 
     private void audit(CurrentActor.Actor actor, String op, Object id, String message) {
-        try {
-            auditLogService.logAs(actor.userId(), actor.username(), actor.role(), op, "sales.tob", id, message);
-        } catch (Exception ignored) {
-            // 审计失败不阻断业务；AuditLogService 自身具备兜底
-        }
+        auditLogService.logStrictAs(actor.userId(), actor.username(), actor.role(), op,
+                "sales.tob", id, Map.of("message", message));
     }
 
     private String role(CurrentActor.Actor actor) {

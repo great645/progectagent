@@ -82,7 +82,7 @@ public class PayrollWorkflowService {
         return cnt != null && cnt > 0;
     }
 
-    /** 固定支付日历：每月 4 日审核、5 日全公司统一发放；演示模式随时可确认。 */
+    /** 保留原支付日历，回执登记与银行操作相互独立。 */
     public Map<String, Object> paymentSchedule(String month) {
         String m = resolveMonth(month);
         Map<String, Object> schedule = new LinkedHashMap<>();
@@ -90,8 +90,9 @@ public class PayrollWorkflowService {
         schedule.put("reviewDate", m + "-04");
         schedule.put("payDate", m + "-05");
         schedule.put("companyWide", true);
-        schedule.put("demoMode", true);
-        schedule.put("note", "每月 4 日财务审核、5 日全公司统一发放；演示模式不强制日期，可随时确认/审核/发放");
+        schedule.put("demoMode", false);
+        schedule.put("receiptRequired", true);
+        schedule.put("note", "每月 4 日审核、5 日发放为参考日期。这里只登记财务处理和支付回执，不连接银行。");
         return schedule;
     }
 
@@ -106,6 +107,11 @@ public class PayrollWorkflowService {
         result.put("adjustments", adjustments(m));
         List<Map<String, Object>> candidates = candidates(m);
         result.put("candidates", candidates);
+        result.put("excludedDemoCount", jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM fin.payroll_adjustment a
+                WHERE a.status = 'APPROVED' AND to_char(a.period_month, 'YYYY-MM') = ?
+                  AND (a.source_type ILIKE 'DEMO%' OR a.adjustment_no ILIKE 'PA-DEMO-%' OR a.created_by = '演示数据')
+                """, Long.class, m));
         result.put("batches", batches());
         BigDecimal approvedUnpaid = candidates.stream()
                 .map(x -> dec(x.get("amount")))
@@ -272,6 +278,9 @@ public class PayrollWorkflowService {
                 LEFT JOIN org.region r ON r.id = e.region_id
                 LEFT JOIN public.md_department d ON d.id = e.department_id
                 WHERE a.status = 'APPROVED'
+                  AND coalesce(a.source_type,'') NOT ILIKE 'DEMO%'
+                  AND a.adjustment_no NOT ILIKE 'PA-DEMO-%'
+                  AND coalesce(a.created_by, '') <> '演示数据'
                   AND to_char(a.period_month, 'YYYY-MM') = ?
                   AND NOT EXISTS (
                       SELECT 1 FROM fin.payroll_batch_line l
@@ -432,7 +441,7 @@ public class PayrollWorkflowService {
                 actor.name(), actor.userId());
         Long id = jdbcTemplate.queryForObject(
                 "SELECT id FROM fin.payroll_adjustment WHERE adjustment_no = ?", Long.class, no);
-        FinanceAudit.log(auditLogService, "PAYROLL_CREATE", "fin.payroll_adjustment", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_CREATE", "fin.payroll_adjustment", id,
                 FinanceAudit.stageDetail(actor, "none",
                         "adjustmentNo=" + no + ",employeeId=" + employeeId + ",repId=" + repId
                                 + ",period=" + period + ",type=" + type + ",direction=" + direction
@@ -516,7 +525,7 @@ public class PayrollWorkflowService {
         }
         Long id = jdbcTemplate.queryForObject(
                 "SELECT id FROM fin.payroll_adjustment WHERE adjustment_no = ?", Long.class, no);
-        FinanceAudit.log(auditLogService, "PAYROLL_CREATE", "fin.payroll_adjustment", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_CREATE", "fin.payroll_adjustment", id,
                 FinanceAudit.stageDetail(actor, "none",
                         "source=" + sourceType + ":" + sourceId + ",adjustmentNo=" + no + ",amount=" + magnitude
                                 + ",status=" + initialStatus, "CREATE", null));
@@ -545,7 +554,7 @@ public class PayrollWorkflowService {
         if (rows == 0) {
             throw conflict("工资调整", beforeStatus, "提交");
         }
-        FinanceAudit.log(auditLogService, "PAYROLL_SUBMIT", "fin.payroll_adjustment", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_SUBMIT", "fin.payroll_adjustment", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=" + targetStatus, "SUBMIT", null));
         return Map.of("id", id, "status", targetStatus);
     }
@@ -637,7 +646,7 @@ public class PayrollWorkflowService {
             if (rows == 0) {
                 throw conflict("工资调整", beforeStatus, actionLabel + "驳回");
             }
-            FinanceAudit.log(auditLogService, actionKey + "_REJECT", "fin.payroll_adjustment", id,
+            FinanceAudit.strict(auditLogService, actionKey + "_REJECT", "fin.payroll_adjustment", id,
                     FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=REJECTED",
                             "REJECTED", safeReason + (adminFallback ? "；管理员兜底" : "")));
             Map<String, Object> result = new LinkedHashMap<>();
@@ -671,7 +680,7 @@ public class PayrollWorkflowService {
         if (rows == 0) {
             throw conflict("工资调整", beforeStatus, actionLabel + "通过");
         }
-        FinanceAudit.log(auditLogService, actionKey + "_APPROVE", "fin.payroll_adjustment", id,
+        FinanceAudit.strict(auditLogService, actionKey + "_APPROVE", "fin.payroll_adjustment", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=" + afterStatus,
                         "APPROVED", adminFallback ? "管理员兜底" : null));
         Map<String, Object> result = new LinkedHashMap<>();
@@ -710,7 +719,7 @@ public class PayrollWorkflowService {
             throw conflict("工资调整", beforeStatus, "财务审批");
         }
         boolean adminFallback = actor.hasRole("ADMIN");
-        FinanceAudit.log(auditLogService, "PAYROLL_FINANCE_APPROVE", "fin.payroll_adjustment", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_FINANCE_APPROVE", "fin.payroll_adjustment", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=APPROVED",
                         "APPROVED", adminFallback ? "管理员兜底" : null));
         Map<String, Object> result = new LinkedHashMap<>();
@@ -737,7 +746,7 @@ public class PayrollWorkflowService {
         if (rows == 0) {
             throw conflict("工资调整", beforeStatus, "管理层审批（仅兼容历史单据）");
         }
-        FinanceAudit.log(auditLogService, "PAYROLL_MANAGEMENT_APPROVE", "fin.payroll_adjustment", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_MANAGEMENT_APPROVE", "fin.payroll_adjustment", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=APPROVED", "APPROVED", null));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
@@ -763,7 +772,7 @@ public class PayrollWorkflowService {
         if (rows == 0) {
             throw conflict("工资调整", beforeStatus, "财务驳回");
         }
-        FinanceAudit.log(auditLogService, "PAYROLL_FINANCE_REJECT", "fin.payroll_adjustment", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_FINANCE_REJECT", "fin.payroll_adjustment", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=REJECTED", "REJECTED", reason));
         return Map.of("id", id, "status", REJECTED);
     }
@@ -783,7 +792,7 @@ public class PayrollWorkflowService {
         if (rows == 0) {
             throw conflict("工资调整", beforeStatus, "管理层驳回（仅兼容历史单据）");
         }
-        FinanceAudit.log(auditLogService, "PAYROLL_MANAGEMENT_REJECT", "fin.payroll_adjustment", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_MANAGEMENT_REJECT", "fin.payroll_adjustment", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=REJECTED", "REJECTED", reason));
         return Map.of("id", id, "status", REJECTED);
     }
@@ -808,7 +817,7 @@ public class PayrollWorkflowService {
         if (rows == 0) {
             throw conflict("工资调整", beforeStatus, "取消");
         }
-        FinanceAudit.log(auditLogService, "PAYROLL_CANCEL", "fin.payroll_adjustment", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_CANCEL", "fin.payroll_adjustment", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=CANCELLED", "CANCELLED", reason));
         return Map.of("id", id, "status", CANCELLED);
     }
@@ -816,9 +825,10 @@ public class PayrollWorkflowService {
     // ------------------------------------------------------------------ 支付批次
 
     @Transactional
-    public Map<String, Object> createBatch(String month) {
+    public Map<String, Object> createBatch(String month, List<PayrollReview.Line> preview) {
+        if (month == null || month.isBlank()) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "请选择工资期间");
         // A read-only demo fallback must never choose a payment period.
-        String m = month == null || month.isBlank() ? PeriodSupport.currentMonth() : PeriodSupport.requireMonth(month);
+        String m = PeriodSupport.requireMonth(month);
         Map<String, Object> schedule = paymentSchedule(m);
         CurrentActor.Actor actor = CurrentActor.current();
         // 期间级事务锁，串行化同月批次创建
@@ -827,7 +837,7 @@ public class PayrollWorkflowService {
         List<Map<String, Object>> active = jdbcTemplate.queryForList("""
                 SELECT id, batch_no, status FROM fin.payroll_batch
                 WHERE to_char(period_month, 'YYYY-MM') = ?
-                  AND status IN ('DRAFT', 'PENDING_FINANCE', 'APPROVED')
+                  AND status IN ('DRAFT', 'PENDING_FINANCE', 'APPROVED', 'DISPATCHED')
                 ORDER BY id DESC LIMIT 1
                 """, m);
         if (!active.isEmpty()) {
@@ -858,10 +868,12 @@ public class PayrollWorkflowService {
             result.put("schedule", schedule);
             return result;
         }
+        PayrollReview.compare(preview, items);
         BigDecimal total = items.stream()
                 .map(x -> dec(x.get("amount")))
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(2, RoundingMode.HALF_UP);
+        if (total.signum() <= 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "实付合计须大于零，请核对补发与扣款");
         Long seq = jdbcTemplate.queryForObject("SELECT nextval('fin.payroll_batch_no_seq')", Long.class);
         String batchNo = "PAYB-" + m.replace("-", "") + "-" + String.format("%06d", seq == null ? 0 : seq);
         jdbcTemplate.update("""
@@ -887,7 +899,7 @@ public class PayrollWorkflowService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "工资调整已进入其他支付批次，请刷新后重试");
             }
         }
-        FinanceAudit.log(auditLogService, "PAYROLL_BATCH_CREATE", "fin.payroll_batch", batchId,
+        FinanceAudit.strict(auditLogService, "PAYROLL_BATCH_CREATE", "fin.payroll_batch", batchId,
                 FinanceAudit.stageDetail(actor, "none",
                         "batchNo=" + batchNo + ",month=" + m + ",total=" + total + ",lineCount=" + items.size()
                                 + ",status=DRAFT,companyWide=true", "CREATE", null));
@@ -905,36 +917,47 @@ public class PayrollWorkflowService {
     }
 
     public List<Map<String, Object>> batches() {
-        return jdbcTemplate.queryForList("""
+        var overview = jdbcTemplate.queryForList("""
                 SELECT b.*, COUNT(l.id) AS actual_lines
                 FROM fin.payroll_batch b
                 LEFT JOIN fin.payroll_batch_line l ON l.batch_id = b.id
                 GROUP BY b.id ORDER BY b.id DESC
                 """);
+        overview.forEach(batch -> batch.remove("released_lines"));
+        return overview;
     }
 
     public Map<String, Object> batchDetail(long id) {
         Map<String, Object> batch = requireBatch(id);
         List<Map<String, Object>> lines = jdbcTemplate.queryForList("""
-                SELECT l.*, e.name AS employee_name, r.name AS region_name, d.name AS department_name
-                FROM fin.payroll_batch_line l
+                SELECT l.*, e.name AS employee_name, e.employee_no, a.adjustment_no, r.name AS region_name, d.name AS department_name
+                FROM (
+                    SELECT * FROM fin.payroll_batch_line WHERE batch_id = ?
+                    UNION ALL
+                    SELECT snapshot.* FROM fin.payroll_batch b
+                    CROSS JOIN LATERAL jsonb_populate_recordset(NULL::fin.payroll_batch_line, b.released_lines) snapshot
+                    WHERE b.id = ? AND b.released_lines IS NOT NULL
+                ) l
+                LEFT JOIN fin.payroll_adjustment a ON a.id = l.source_id AND l.source_type = 'ADJUSTMENT'
                 LEFT JOIN org.employee e ON e.id = l.employee_id
                 LEFT JOIN org.region r ON r.id = l.region_id
                 LEFT JOIN public.md_department d ON d.id = l.department_id
-                WHERE l.batch_id = ? ORDER BY r.name, d.name, e.name
-                """, id);
+                ORDER BY r.name, d.name, e.name
+                """, id, id);
         Map<String, Object> result = new LinkedHashMap<>(batch);
+        result.put("archived", result.remove("released_lines") != null);
         result.put("lines", lines);
         result.put("companyWide", true);
-        result.put("schedule", paymentSchedule(str(batch.get("period_month"))));
+        result.put("schedule", paymentSchedule(PayrollReview.period(batch.get("period_month"))));
         return result;
     }
 
     @Transactional
-    public Map<String, Object> submitBatch(long id) {
+    public Map<String, Object> submitBatch(long id, List<PayrollReview.Line> preview) {
         CurrentActor.Actor actor = CurrentActor.current();
-        Map<String, Object> before = requireBatch(id);
+        Map<String, Object> before = lockBatch(id);
         String beforeStatus = String.valueOf(before.get("status"));
+        PayrollReview.compare(preview, verifiedLines(id, before));
         int rows = jdbcTemplate.update("""
                 UPDATE fin.payroll_batch
                 SET status = 'PENDING_FINANCE', submitted_by = ?, submitted_by_user_id = ?,
@@ -942,7 +965,7 @@ public class PayrollWorkflowService {
                 WHERE id = ? AND status = 'DRAFT'
                 """, actor.name(), actor.userId(), id);
         if (rows == 0) throw conflict("工资支付批次", beforeStatus, "提交");
-        FinanceAudit.log(auditLogService, "PAYROLL_BATCH_SUBMIT", "fin.payroll_batch", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_BATCH_SUBMIT", "fin.payroll_batch", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=PENDING_FINANCE", "SUBMIT", null));
         return Map.of("id", id, "status", PENDING_FINANCE);
     }
@@ -950,8 +973,9 @@ public class PayrollWorkflowService {
     @Transactional
     public Map<String, Object> financeApproveBatch(long id) {
         CurrentActor.Actor actor = CurrentActor.current();
-        Map<String, Object> before = requireBatch(id);
+        Map<String, Object> before = lockBatch(id);
         String beforeStatus = String.valueOf(before.get("status"));
+        verifiedLines(id, before);
         int rows = jdbcTemplate.update("""
                 UPDATE fin.payroll_batch
                 SET status = 'APPROVED', finance_approved_by = ?, finance_approved_user_id = ?,
@@ -977,7 +1001,7 @@ public class PayrollWorkflowService {
             String sourceType = "PAYROLL_BATCH_" + category.toUpperCase(Locale.ROOT);
             finExpenseService.postExpense(sourceType, id, "ALL", category, amount, expenseDate, actor.name());
         }
-        FinanceAudit.log(auditLogService, "PAYROLL_BATCH_FINANCE_APPROVE", "fin.payroll_batch", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_BATCH_FINANCE_APPROVE", "fin.payroll_batch", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus,
                         "status=APPROVED, postedExpenseGroups=" + grouped.size(), "APPROVED", null));
         return Map.of("id", id, "status", APPROVED);
@@ -995,8 +1019,8 @@ public class PayrollWorkflowService {
                 WHERE id = ? AND status = 'PENDING_FINANCE'
                 """, actor.name(), actor.userId(), reason == null ? "" : reason, id);
         if (rows == 0) throw conflict("工资支付批次", beforeStatus, "财务驳回");
-        int released = jdbcTemplate.update("DELETE FROM fin.payroll_batch_line WHERE batch_id = ?", id);
-        FinanceAudit.log(auditLogService, "PAYROLL_BATCH_REJECT", "fin.payroll_batch", id,
+        int released = releaseLines(id);
+        FinanceAudit.strict(auditLogService, "PAYROLL_BATCH_REJECT", "fin.payroll_batch", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus,
                         "status=REJECTED, releasedLines=" + released, "REJECTED", reason));
         return Map.of("id", id, "status", REJECTED, "releasedLines", released);
@@ -1013,12 +1037,12 @@ public class PayrollWorkflowService {
                 WHERE id = ? AND status IN ('DRAFT', 'PENDING_FINANCE', 'APPROVED')
                 """, actor.name(), reason == null ? "" : reason, id);
         if (rows == 0) throw conflict("工资支付批次", beforeStatus, "取消");
-        int released = jdbcTemplate.update("DELETE FROM fin.payroll_batch_line WHERE batch_id = ?", id);
+        int released = releaseLines(id);
         if (APPROVED.equals(beforeStatus)) {
             finExpenseService.reverseExpense("PAYROLL_BATCH_SALARY", id);
             finExpenseService.reverseExpense("PAYROLL_BATCH_BONUS", id);
         }
-        FinanceAudit.log(auditLogService, "PAYROLL_BATCH_CANCEL", "fin.payroll_batch", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_BATCH_CANCEL", "fin.payroll_batch", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus,
                         "status=CANCELLED, releasedLines=" + released, "CANCELLED", reason));
         return Map.of("id", id, "status", CANCELLED, "releasedLines", released);
@@ -1027,8 +1051,9 @@ public class PayrollWorkflowService {
     @Transactional
     public Map<String, Object> dispatchBatch(long id) {
         CurrentActor.Actor actor = CurrentActor.current();
-        Map<String, Object> before = requireBatch(id);
+        Map<String, Object> before = lockBatch(id);
         String beforeStatus = String.valueOf(before.get("status"));
+        verifiedLines(id, before);
         int rows = jdbcTemplate.update("""
                 UPDATE fin.payroll_batch
                 SET status = 'DISPATCHED', dispatched_at = now(), dispatched_by = ?,
@@ -1036,24 +1061,38 @@ public class PayrollWorkflowService {
                 WHERE id = ? AND status = 'APPROVED'
                 """, actor.name(), actor.userId(), id);
         if (rows == 0) throw conflict("工资支付批次", beforeStatus, "投送");
-        FinanceAudit.log(auditLogService, "PAYROLL_BATCH_DISPATCH", "fin.payroll_batch", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_BATCH_DISPATCH", "fin.payroll_batch", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=DISPATCHED", "DISPATCH", null));
         return Map.of("id", id, "status", "DISPATCHED");
     }
 
     @Transactional
-    public Map<String, Object> markBatchPaid(long id) {
+    public Map<String, Object> markBatchPaid(long id, String receiptNo, BigDecimal amount) {
         CurrentActor.Actor actor = CurrentActor.current();
-        Map<String, Object> before = requireBatch(id);
+        String reference = PayrollReview.receipt(receiptNo);
+        Map<String, Object> before = lockBatch(id);
         String beforeStatus = String.valueOf(before.get("status"));
-        int rows = jdbcTemplate.update("""
-                UPDATE fin.payroll_batch
-                SET status = 'PAID', paid_at = now(), paid_by = ?, updated_at = now()
-                WHERE id = ? AND status = 'DISPATCHED'
-                """, actor.name(), id);
-        if (rows == 0) throw conflict("工资支付批次", beforeStatus, "发放确认");
-        FinanceAudit.log(auditLogService, "PAYROLL_BATCH_PAID", "fin.payroll_batch", id,
-                FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=PAID", "PAID", null));
+        if (amount == null || amount.signum() <= 0 || amount.compareTo(dec(before.get("total_amount"))) != 0) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "回执金额与工资批次不符，请核对后再登记");
+        }
+        if ("PAID".equals(beforeStatus) && reference.equalsIgnoreCase(str(before.get("receipt_reference")))) {
+            return Map.of("id", id, "status", "PAID", "replayed", true);
+        }
+        if (!"DISPATCHED".equals(beforeStatus)) throw conflict("工资支付批次", beforeStatus, "回执登记");
+        verifiedLines(id, before);
+        try {
+            int rows = jdbcTemplate.update("""
+                    UPDATE fin.payroll_batch
+                    SET status = 'PAID', paid_at = now(), paid_by = ?, updated_at = now(),
+                        receipt_reference = ?, receipt_amount = ?, receipt_user_id = ?
+                    WHERE id = ? AND status = 'DISPATCHED'
+                    """, actor.name(), reference, amount, actor.userId(), id);
+            if (rows == 0) throw conflict("工资支付批次", beforeStatus, "回执登记");
+        } catch (DuplicateKeyException duplicate) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "回执编号已登记在其他工资批次，请核对");
+        }
+        FinanceAudit.strict(auditLogService, "PAYROLL_BATCH_PAID", "fin.payroll_batch", id,
+                FinanceAudit.stageDetail(actor, "status=" + beforeStatus, "status=PAID", "PAID", "已核对回执及金额"));
         return Map.of("id", id, "status", "PAID");
     }
 
@@ -1068,10 +1107,10 @@ public class PayrollWorkflowService {
                 WHERE id = ? AND status = 'DISPATCHED'
                 """, reason == null ? "" : reason, id);
         if (rows == 0) throw conflict("工资支付批次", beforeStatus, "发放失败");
-        int released = jdbcTemplate.update("DELETE FROM fin.payroll_batch_line WHERE batch_id = ?", id);
+        int released = releaseLines(id);
         finExpenseService.reverseExpense("PAYROLL_BATCH_SALARY", id);
         finExpenseService.reverseExpense("PAYROLL_BATCH_BONUS", id);
-        FinanceAudit.log(auditLogService, "PAYROLL_BATCH_FAIL", "fin.payroll_batch", id,
+        FinanceAudit.strict(auditLogService, "PAYROLL_BATCH_FAIL", "fin.payroll_batch", id,
                 FinanceAudit.stageDetail(actor, "status=" + beforeStatus,
                         "status=FAILED, releasedLines=" + released, "FAILED", reason));
         return Map.of("id", id, "status", "FAILED", "releasedLines", released);
@@ -1098,6 +1137,52 @@ public class PayrollWorkflowService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "工资调整单不存在");
         }
         return rows.get(0);
+    }
+
+    private List<Map<String, Object>> verifiedLines(long id, Map<String, Object> batch) {
+        var lines = jdbcTemplate.queryForList("""
+                SELECT l.source_id AS adjustment_id, l.employee_id, l.payee AS employee_name, l.amount,
+                       (l.source_type = 'ADJUSTMENT' AND a.status = 'APPROVED'
+                        AND a.employee_id = l.employee_id AND a.period_month = b.period_month
+                        AND e.name = l.payee AND e.department_id IS NOT DISTINCT FROM l.department_id
+                        AND e.region_id IS NOT DISTINCT FROM l.region_id
+                        AND l.amount = CASE WHEN a.direction = 'DEDUCTION' THEN -ABS(a.amount) ELSE ABS(a.amount) END
+                        AND coalesce(a.source_type, '') NOT ILIKE 'DEMO%'
+                        AND a.adjustment_no NOT ILIKE 'PA-DEMO-%'
+                        AND coalesce(a.created_by, '') <> '演示数据'
+                        AND NOT EXISTS (SELECT 1 FROM fin.payment_plan_line old WHERE old.payroll_adjustment_id = a.id)
+                       ) AS valid
+                FROM fin.payroll_batch_line l
+                JOIN fin.payroll_batch b ON b.id = l.batch_id
+                LEFT JOIN fin.payroll_adjustment a ON a.id = l.source_id
+                LEFT JOIN org.employee e ON e.id = l.employee_id
+                WHERE l.batch_id = ? ORDER BY l.id FOR UPDATE OF l
+                """, id);
+        BigDecimal total = lines.stream().map(row -> dec(row.get("amount"))).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (lines.isEmpty() || lines.size() != ((Number) batch.get("line_count")).intValue()
+                || total.signum() <= 0 || total.compareTo(dec(batch.get("total_amount"))) != 0
+                || lines.stream().anyMatch(row -> !Boolean.TRUE.equals(row.get("valid")))) {
+            throw PayrollReview.changed();
+        }
+        return lines;
+    }
+
+    // 保留原始明细快照，再释放可再次组批的来源占用。失败会与状态更新一起回滚。
+    private int releaseLines(long id) {
+        jdbcTemplate.update("""
+                UPDATE fin.payroll_batch b SET released_lines = (
+                    SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM fin.payroll_batch_line l WHERE l.batch_id = b.id
+                ) WHERE b.id = ?
+                """, id);
+        return jdbcTemplate.update("DELETE FROM fin.payroll_batch_line WHERE batch_id = ?", id);
+    }
+
+    private Map<String, Object> lockBatch(long id) {
+        try {
+            return jdbcTemplate.queryForMap("SELECT * FROM fin.payroll_batch WHERE id = ? FOR UPDATE", id);
+        } catch (EmptyResultDataAccessException e) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "工资支付批次不存在");
+        }
     }
 
     private Map<String, Object> requireBatch(long id) {

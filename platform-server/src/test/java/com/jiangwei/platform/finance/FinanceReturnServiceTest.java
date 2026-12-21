@@ -57,7 +57,11 @@ class FinanceReturnServiceTest {
         link.put("order_rep_id", 2L);
         link.put("invoice_amount", new BigDecimal("1000.00"));
         link.put("invoice_issue_date", java.sql.Date.valueOf("2026-11-05"));
-        link.put("order_qty", 10);
+        link.put("order_qty", 20);
+        link.put("sales_order_id", 9L);
+        link.put("order_status", "COMPLETED");
+        link.put("delivery_status", "DELIVERED");
+        link.put("invoice_type", "AR");
         when(jdbc.queryForList(contains("FROM sc.outbound_delivery d"), any(Object[].class)))
                 .thenReturn(List.of(link));
         when(jdbc.queryForObject(contains("nextval('fin.credit_note_no_seq')"), eq(Long.class)))
@@ -70,6 +74,8 @@ class FinanceReturnServiceTest {
         body.put("creditDate", "2026-11-30");
         try (MockedStatic<CurrentActor> m = Mockito.mockStatic(CurrentActor.class)) {
             m.when(CurrentActor::current).thenReturn(actor);
+            assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                    () -> service.reverseReturn(7L, Map.of("refundAmount", 101))).getStatusCode());
             Map<String, Object> result = service.reverseReturn(7L, body);
             assertEquals(false, result.get("idempotent"));
             assertEquals(new BigDecimal("100.00"), result.get("amount"));
@@ -77,7 +83,7 @@ class FinanceReturnServiceTest {
             assertEquals(1, result.get("clawbackInserted"));
             assertEquals(2L, result.get("repId"));
             verify(jdbc).update(contains("INSERT INTO perf.bonus_clawback_ledger"), any(Object[].class));
-            verify(audit).log(eq("RETURN_FINANCE_REVERSAL"), eq("sc.return_order"), eq(7L),
+            verify(audit).logStrict(eq("RETURN_FINANCE_REVERSAL"), eq("sc.return_order"), eq(7L),
                     contains("creditNoteNo=CN-202611-010001"));
         }
     }
@@ -98,6 +104,8 @@ class FinanceReturnServiceTest {
                 .thenReturn(List.of(existing));
         Map<String, Object> result = service.reverseReturn(7L, Map.of());
         assertEquals(true, result.get("idempotent"));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> service.reverseReturn(7L, Map.of("refundAmount", 99))).getStatusCode());
         assertEquals("CN-202611-010001", result.get("creditNoteNo"));
         verify(jdbc, never()).update(anyString(), any(Object[].class));
         verify(jdbc, never()).queryForObject(contains("INSERT INTO fin.credit_note"), eq(Long.class),

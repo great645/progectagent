@@ -1,6 +1,7 @@
 package com.jiangwei.platform.supplychain;
 
 import com.jiangwei.platform.audit.AuditLogService;
+import com.jiangwei.platform.finance.FinanceReturnService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,6 +31,7 @@ public class SupplyChainPlanningService {
     private final JdbcTemplate jdbcTemplate;
     private final AuditLogService auditLogService;
     private final SupplyChainProcurementService procurementService;
+    private final FinanceReturnService returnFinance;
 
     // ==================== 补货计划 ====================
 
@@ -157,7 +159,7 @@ public class SupplyChainPlanningService {
                     inTransit, safetyDays, leadDays, moq, sales);
             rowsUpdated++;
         }
-        auditLogService.log("REPLENISHMENT_REFRESH", "sc.replenishment_plan", null,
+        auditLogService.logStrict("REPLENISHMENT_REFRESH", "sc.replenishment_plan", null,
                 "按可用库存+在途PO+近90天销量动态刷新补货计划 " + rowsUpdated + " 条，销售窗口 "
                         + windowStart + "~" + windowEnd);
         return replenishmentList();
@@ -224,7 +226,7 @@ public class SupplyChainPlanningService {
                 SET status = 'CONVERTED', po_id = ?, updated_at = now()
                 WHERE id = ? AND status = 'SUGGESTED'
                 """, poId, planId);
-        auditLogService.log("REPLENISHMENT_TO_PO", "sc.replenishment_plan", planId,
+        auditLogService.logStrict("REPLENISHMENT_TO_PO", "sc.replenishment_plan", planId,
                 "补货计划转采购订单 PO id=" + poId + "，数量 " + suggested + "，产品 "
                         + plan.get("product_id"));
         Map<String, Object> result = new LinkedHashMap<>();
@@ -270,12 +272,19 @@ public class SupplyChainPlanningService {
         Long warehouseId = bodyLong(body, "warehouseId", "warehouse_id");
         String terminal = bodyString(body, "terminal", "customerName");
         String reason = bodyString(body, "reason");
-        if (reason == null) reason = "客户退货";
+        if (reason == null || reason.length() > 200) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "请填写退货原因，最多 200 字");
+        }
+        Long lineId = bodyLong(body, "outboundBatchId");
+        String key = bodyString(body, "requestKey");
+        if (key != null && !key.matches("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "提交标识无效，请重新打开退货单");
+        }
         String returnType = bodyString(body, "returnType", "return_type");
         if (returnType == null) returnType = "SALES_RETURN";
         String reasonCode = bodyString(body, "reasonCode", "reason_code");
         Long qtyObj = bodyLong(body, "quantity", "qty");
-        if (qtyObj == null || qtyObj <= 0) {
+        if (qtyObj == null || qtyObj <= 0 || qtyObj > Integer.MAX_VALUE) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "退货数量必须大于 0");
         }
         int quantity = qtyObj.intValue();
@@ -283,38 +292,65 @@ public class SupplyChainPlanningService {
 
         if (originalDeliveryId != null) {
             List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                    SELECT d.id AS delivery_id, d.delivery_no, d.warehouse_id, d.status AS delivery_status,
+                    SELECT d.id AS delivery_id, d.delivery_no, i.warehouse_id, d.status AS delivery_status,
                            so.product_id, so.customer_name, b.batch_no, b.quantity AS shipped_qty,
                            b.id AS outbound_batch_id
                     FROM sc.outbound_delivery d
                     JOIN sc.outbound_delivery_batch b ON b.delivery_id = d.id
-                    LEFT JOIN sales.sales_order so ON so.id = d.sales_order_id
-                    WHERE d.id = ? AND (? IS NULL OR b.batch_no = ?)
-                    ORDER BY b.id LIMIT 1
-                    """, originalDeliveryId, batchNo, batchNo);
+                    JOIN sales.sales_order so ON so.id = d.sales_order_id
+                    JOIN public.sc_inventory i ON i.id = b.inventory_id AND i.drug_id = so.product_id
+                                             AND i.batch_no = b.batch_no
+                    WHERE d.id = ? AND (?::text IS NULL OR b.batch_no = ?)
+                      AND (?::bigint IS NULL OR b.id = ?)
+                    ORDER BY b.id FOR UPDATE OF d, b
+                    """, originalDeliveryId, batchNo, batchNo, lineId, lineId);
             if (rows.isEmpty()) {
-                throw new ResponseStatusException(HttpStatus.NOT_FOUND,
-                        "原出库单/批次不存在: delivery=" + originalDeliveryId + ", batch=" + batchNo);
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到相符的原出库明细，请重新核对批号");
+            }
+            if (rows.size() != 1) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "请指定唯一的原出库明细");
             }
             Map<String, Object> row = rows.get(0);
-            if ("CANCELLED".equalsIgnoreCase(str(row.get("delivery_status")))) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, "原出库单已取消，不能退货");
+            if (!"DELIVERED".equalsIgnoreCase(str(row.get("delivery_status")))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "只能退回已实际交付的批次");
             }
-            if (batchNo == null) batchNo = str(row.get("batch_no"));
-            if (productId == null) productId = asLong(row.get("product_id"));
-            if (warehouseId == null) warehouseId = row.get("warehouse_id") == null ? null : asLong(row.get("warehouse_id"));
-            if (terminal == null) terminal = str(row.get("customer_name"));
+            if ((productId != null && productId != asLong(row.get("product_id")))
+                    || (warehouseId != null && warehouseId != asLong(row.get("warehouse_id")))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "退回商品或仓库与原出库记录不一致");
+            }
+            batchNo = str(row.get("batch_no"));
+            lineId = asLong(row.get("outbound_batch_id"));
+            productId = asLong(row.get("product_id"));
+            warehouseId = asLong(row.get("warehouse_id"));
+            terminal = str(row.get("customer_name"));
+            if (key != null) {
+                List<Map<String, Object>> old = jdbcTemplate.queryForList("""
+                        SELECT id, outbound_batch_id, quantity, reason, created_by FROM sc.return_order
+                        WHERE original_delivery_id = ? AND request_key = ?::uuid
+                        """, originalDeliveryId, key);
+                if (!old.isEmpty()) {
+                    Map<String, Object> prev = old.get(0);
+                    if (lineId != asLong(prev.get("outbound_batch_id")) || quantity != asInt(prev.get("quantity"))
+                            || !reason.equals(prev.get("reason")) || !actor.equals(prev.get("created_by"))) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "本次提交与已登记的退货不一致，请刷新核对");
+                    }
+                    Map<String, Object> result = new LinkedHashMap<>(returnDetail(asLong(prev.get("id"))));
+                    result.put("idempotent", true);
+                    return result;
+                }
+            }
             int shipped = asInt(row.get("shipped_qty"));
             Integer returned = jdbcTemplate.queryForObject("""
                     SELECT COALESCE(SUM(quantity), 0) FROM sc.return_order
-                    WHERE original_delivery_id = ? AND batch_no = ? AND status <> 'REJECTED'
-                    """, Integer.class, originalDeliveryId, batchNo);
-            if ((returned == null ? 0 : returned) + quantity > shipped) {
+                    WHERE original_delivery_id = ? AND status <> 'REJECTED'
+                      AND (outbound_batch_id = ? OR (outbound_batch_id IS NULL AND (batch_no IS NULL OR batch_no = ?)))
+                    """, Integer.class, originalDeliveryId, lineId, batchNo);
+            if ((returned == null ? 0L : returned.longValue()) + quantity > shipped) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "退货数量超过原出库数量：已退 " + returned + "，出库 " + shipped);
             }
         } else {
-            if (productId == null || batchNo == null) {
+            if (lineId != null || key != null || productId == null || batchNo == null) {
                 throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
                         "非关联出库单退货必须提供 productId 与 batchNo");
             }
@@ -327,12 +363,15 @@ public class SupplyChainPlanningService {
                 throw new ResponseStatusException(HttpStatus.NOT_FOUND, "退货批次不存在: " + batchNo);
             }
         }
-        if (warehouseId == null) {
+        if (originalDeliveryId == null) {
             List<Long> whs = jdbcTemplate.queryForList("""
-                    SELECT warehouse_id FROM public.sc_inventory
-                    WHERE drug_id = ? AND batch_no = ? ORDER BY id LIMIT 1
-                    """, Long.class, productId, batchNo);
-            warehouseId = whs.isEmpty() ? 1L : whs.get(0);
+                    SELECT DISTINCT warehouse_id FROM public.sc_inventory
+                    WHERE drug_id = ? AND batch_no = ? AND (?::bigint IS NULL OR warehouse_id = ?)
+                    """, Long.class, productId, batchNo, warehouseId, warehouseId);
+            if (whs.size() != 1) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "无法唯一确认原批次仓库，请补齐出库证据");
+            }
+            warehouseId = whs.get(0);
         }
 
         Long id = jdbcTemplate.queryForObject(
@@ -342,11 +381,11 @@ public class SupplyChainPlanningService {
                 INSERT INTO sc.return_order
                 (id, return_no, original_delivery_id, terminal, product_id, batch_no, quantity,
                  reason, status, return_type, warehouse_id, reason_code, created_by,
-                 finance_status, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'CREATED', ?, ?, ?, ?, 'PENDING', now())
+                 finance_status, updated_at, outbound_batch_id, request_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'CREATED', ?, ?, ?, ?, 'PENDING', now(), ?, ?::uuid)
                 """, id, returnNo, originalDeliveryId, terminal, productId, batchNo, quantity,
-                reason, returnType, warehouseId, reasonCode, actor);
-        auditLogService.log("RETURN_CREATE", "sc.return_order", id,
+                reason, returnType, warehouseId, reasonCode, actor, lineId, key);
+        auditLogService.logStrict("RETURN_CREATE", "sc.return_order", id,
                 "创建退货单 " + returnNo + "，批次 " + batchNo + "，数量 " + quantity + "，原因: " + reason);
         return returnDetail(id);
     }
@@ -367,7 +406,7 @@ public class SupplyChainPlanningService {
                 UPDATE sc.return_order SET status = 'QUARANTINE', updated_at = now()
                 WHERE id = ? AND status = 'CREATED'
                 """, id);
-        auditLogService.log("RETURN_QUARANTINE", "sc.return_order", id,
+        auditLogService.logStrict("RETURN_QUARANTINE", "sc.return_order", id,
                 "退货单 " + rows.get(0).get("return_no") + " 隔离待检");
         return returnDetail(id);
     }
@@ -385,7 +424,11 @@ public class SupplyChainPlanningService {
                     "仅 QUARANTINE 状态退货单可质检，当前: " + rows.get(0).get("status"));
         }
         String raw = bodyString(body, "result");
-        if (raw == null) raw = "PASS";
+        if (raw == null) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "请明确选择质检结果");
+        String note = bodyString(body, "note");
+        if (note == null || note.length() > 300) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "请填写检验依据，最多 300 字");
+        }
         String result = raw.toUpperCase();
         if (!Set.of("PASS", "FAIL", "REJECTED").contains(result)) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
@@ -395,11 +438,11 @@ public class SupplyChainPlanningService {
         String actor = currentActor();
         jdbcTemplate.update("""
                 UPDATE sc.return_order
-                SET inspection_result = ?, inspected_by = ?, inspected_at = now(),
+                SET inspection_result = ?, inspected_by = ?, inspected_at = now(), note = ?,
                     status = ?, updated_at = now()
                 WHERE id = ? AND status = 'QUARANTINE'
-                """, result, actor, pass ? "INSPECTED" : "REJECTED", id);
-        auditLogService.log("RETURN_INSPECT", "sc.return_order", id,
+                """, result, actor, note, pass ? "INSPECTED" : "REJECTED", id);
+        auditLogService.logStrict("RETURN_INSPECT", "sc.return_order", id,
                 "退货单 " + rows.get(0).get("return_no") + " 质检结果 " + result);
         return returnDetail(id);
     }
@@ -418,7 +461,7 @@ public class SupplyChainPlanningService {
                     "仅 INSPECTED 状态退货单可处置，当前: " + ret.get("status"));
         }
         String disposition = bodyString(body, "disposition");
-        if (disposition == null) disposition = "DESTROY";
+        if (disposition == null) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "请明确选择处置方式");
         disposition = disposition.toUpperCase();
         if (!Set.of("RESTOCK", "DESTROY").contains(disposition)) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
@@ -431,11 +474,16 @@ public class SupplyChainPlanningService {
             List<Map<String, Object>> invRows = jdbcTemplate.queryForList("""
                     SELECT * FROM public.sc_inventory
                     WHERE drug_id = ? AND batch_no = ?
+                      AND warehouse_id = ?
+                      AND (?::bigint IS NULL OR id = (SELECT b.inventory_id FROM sc.outbound_delivery_batch b WHERE b.id = ?))
+                      AND NOT EXISTS (SELECT 1 FROM sc.quality_inspection q WHERE q.batch_no = ?
+                          AND q.result IN ('HOLD','FAIL','REJECTED'))
                     ORDER BY id FOR UPDATE
-                    """, productId, batchNo);
-            if (invRows.isEmpty()) {
+                    """, productId, batchNo, ret.get("warehouse_id"), ret.get("outbound_batch_id"),
+                    ret.get("outbound_batch_id"), batchNo);
+            if (invRows.size() != 1) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "原批次库存不存在，无法回库，请销毁或人工处理: " + batchNo);
+                        "原库存无法唯一定位或存在质量限制，暂停回库，请仓管复核批次 " + batchNo);
             }
             Map<String, Object> inv = invRows.get(0);
             LocalDate expiry = rowDate(inv.get("expiry_date"));
@@ -473,53 +521,15 @@ public class SupplyChainPlanningService {
                     status = ?, updated_at = now()
                 WHERE id = ? AND status = 'INSPECTED'
                 """, disposition, actor, newStatus, id);
-        auditLogService.log("RETURN_DISPOSE", "sc.return_order", id,
+        auditLogService.logStrict("RETURN_DISPOSE", "sc.return_order", id,
                 "退货单 " + ret.get("return_no") + " 处置 " + disposition + " -> " + newStatus);
         return returnDetail(id);
     }
 
-    /**
-     * 退货财务红冲/追回记录（最小闭环：记录金额、凭证与状态；不改动 Finance 模块表）。
-     */
+    /** 兼容历史路径，与财务中心共用唯一贷项和审计。 */
     @Transactional
     public Map<String, Object> processReturnFinance(long id, Map<String, Object> body) {
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT * FROM sc.return_order WHERE id = ? FOR UPDATE
-                """, id);
-        if (rows.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "退货单不存在: " + id);
-        }
-        Map<String, Object> ret = rows.get(0);
-        String status = str(ret.get("status"));
-        if (!Set.of("RESTOCKED", "DESTROYED").contains(String.valueOf(status).toUpperCase())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "退货单尚未完成处置，不能红冲/追回，当前: " + status);
-        }
-        String financeStatus = bodyString(body, "financeStatus", "finance_status");
-        if (financeStatus == null) financeStatus = "REVERSED";
-        financeStatus = financeStatus.toUpperCase();
-        if (!Set.of("REVERSED", "RECOVERED", "WRITTEN_OFF").contains(financeStatus)) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "财务处理状态仅支持 REVERSED/RECOVERED/WRITTEN_OFF");
-        }
-        BigDecimal refund = bodyDecimal(body, "refundAmount", "refund_amount", "amount");
-        if (refund == null) refund = BigDecimal.ZERO;
-        if (refund.signum() < 0) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "红冲金额不能为负");
-        }
-        String reference = bodyString(body, "financeReference", "finance_reference", "reference", "creditNoteNo");
-        if (reference == null) {
-            reference = "RET-" + ret.get("id") + "-" + financeStatus;
-        }
-        jdbcTemplate.update("""
-                UPDATE sc.return_order
-                SET finance_status = ?, refund_amount = ?, finance_reference = ?,
-                    finance_processed_at = now(), status = 'CLOSED', completed_at = now(), updated_at = now()
-                WHERE id = ?
-                """, financeStatus, refund, reference, id);
-        auditLogService.log("RETURN_FINANCE", "sc.return_order", id,
-                "退货单 " + ret.get("return_no") + " 财务处理 " + financeStatus
-                        + "，金额 " + refund + "，凭证 " + reference);
+        returnFinance.reverseReturn(id, body);
         return returnDetail(id);
     }
 
@@ -576,7 +586,7 @@ public class SupplyChainPlanningService {
                     """, orderNo, productId, plannedObj.intValue(), workshop,
                     java.sql.Date.valueOf(plannedDate));
         }
-        auditLogService.log("PRODUCTION_ORDER_CREATE", "sc.production_order", orderNo,
+        auditLogService.logStrict("PRODUCTION_ORDER_CREATE", "sc.production_order", orderNo,
                 "创建生产工单 " + orderNo + "，产品 " + productId + "，计划 " + plannedObj);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("orderNo", orderNo);
@@ -775,7 +785,7 @@ public class SupplyChainPlanningService {
                 java.sql.Date.valueOf(LocalDate.now()), java.sql.Date.valueOf(expiryDate),
                 expiryStatus, zone, supplierId, productUnit, batchId);
 
-        auditLogService.log("PRODUCTION_REPORT_BOM", "sc.production_report", reportId,
+        auditLogService.logStrict("PRODUCTION_REPORT_BOM", "sc.production_report", reportId,
                 "BOM 报工 " + batchNo + "（工单 " + orderNo + "，数量 " + reportQty
                         + "，原料扣减批次 " + consumed.size() + " 条）");
         Map<String, Object> result = new LinkedHashMap<>();
@@ -900,7 +910,7 @@ public class SupplyChainPlanningService {
             Object value = body.get(key);
             if (value != null && !String.valueOf(value).isBlank()) {
                 try {
-                    return new BigDecimal(String.valueOf(value).trim()).longValue();
+                    return new BigDecimal(String.valueOf(value).trim()).longValueExact();
                 } catch (Exception e) {
                     throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
                             "字段 " + key + " 必须为数字");

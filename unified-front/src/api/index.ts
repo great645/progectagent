@@ -2,6 +2,7 @@ import request from './request';
 import type {
   ApiResponse,
   LoginRequest,
+  UserInfo,
   RagRegisterRequest,
   RagRegisterResponse,
   KnowledgeBase,
@@ -25,7 +26,7 @@ export const authApi = {
   register: (data: RagRegisterRequest) =>
     request.post<ApiResponse<RagRegisterResponse>>('/auth/register', data),
   me: () =>
-    request.get<ApiResponse<{ userId: number; username: string; departmentId: string; role: string }>>('/auth/me'),
+    request.get<ApiResponse<Omit<UserInfo, "token">>>('/auth/me'),
   logout: () =>
     request.post<ApiResponse<void>>('/auth/logout'),
 };

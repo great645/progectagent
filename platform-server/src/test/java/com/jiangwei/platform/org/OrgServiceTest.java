@@ -93,6 +93,12 @@ class OrgServiceTest {
 
     @Test
     @DisplayName("update: 员工不存在 → 404")
+    void createRequiresDepartment() {
+        assertThrows(ResponseStatusException.class,
+                () -> service.createEmployee(Map.of("employeeNo", "E-QA", "name", "测试员工")));
+    }
+
+    @Test
     void updateMissingEmployee() {
         when(jdbcTemplate.queryForList(contains("SELECT * FROM org.employee WHERE id"),
                 any(Object[].class))).thenReturn(List.of());
@@ -132,6 +138,6 @@ class OrgServiceTest {
         Map<String, Object> result = service.updateEmployee(1L, body);
         assertEquals(1L, result.get("id"));
         verify(jdbcTemplate).update(anyString(), any(Object[].class));
-        verify(auditLogService).log(eq("ORG_EMPLOYEE_UPDATE"), eq("org.employee"), eq(1L), anyString());
+        verify(auditLogService).logStrict(eq("ORG_EMPLOYEE_UPDATE"), eq("org.employee"), eq(1L), anyString());
     }
 }

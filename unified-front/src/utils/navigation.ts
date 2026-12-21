@@ -30,7 +30,7 @@ export const destinations = [
   { group: '供应链', path: '/supply-chain/procurement', title: '采购与验收', task: '核对入库记录、采购订单和供应商资质', roles: ['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN'] },
   { group: '供应链', path: '/supply-chain/production', title: '生产与质量', task: '查看工单、报工和批次追溯', roles: ['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN'] },
   { group: '供应链', path: '/supply-chain/planning', title: '计划与召回', task: '检查补货建议与召回任务', roles: ['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN'] },
-  { group: '基础资料', path: '/master-data', title: '主数据', task: '选择源表，分页查看原始字段与记录', roles: FINANCE_ROLES },
+  { group: '基础资料', path: '/master-data', title: '主数据', task: '查客户、供应商、产品与终端映射，核对后维护', roles: FINANCE_ROLES },
   { group: '基础资料', path: '/org', title: '组织与员工', task: '按部门查找员工，打开档案', roles: ANY_ROLE },
   { group: '智能助手', path: '/chat', title: '智能对话', task: '查询经营数据或检索文档，核对引用', roles: ANY_ROLE },
   { group: '智能助手', path: '/kb', title: '知识库', task: '新建知识库或进入文档列表', roles: KNOWLEDGE_ROLES },
@@ -50,8 +50,9 @@ export function allows(roles: string[], role: string) {
   return roles.some(item => item.endsWith('_*') ? key.startsWith(item.slice(0, -1)) : item === key);
 }
 
-export function menuFor(role: string, search = '') {
+export function menuFor(role: string, search = '', permitted?: string[]) {
   const query = search.trim().toLowerCase();
   return destinations.filter(item => !item.path.includes(':') && allows(item.roles, role)
+    && (!permitted || permitted.includes(item.path))
     && [item.title, item.group, item.task].some(text => text.toLowerCase().includes(query)));
 }

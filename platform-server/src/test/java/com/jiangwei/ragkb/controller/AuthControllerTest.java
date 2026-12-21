@@ -91,21 +91,15 @@ class AuthControllerTest {
     // ==================== 登录测试（演示账号路径） ====================
 
     @Test
-    @DisplayName("login: 演示账号 hr001/demo123 → 进入 sys_user 查找，不存在则走 DEMO_USERS")
+    @DisplayName("login: 未明确开启演示模式时仅接受登记账号")
     void testLogin_DemoHr001() {
         when(sysUserRepository.findByUsername("hr001")).thenReturn(Optional.empty());
         AuthController.LoginRequest req = new AuthController.LoginRequest();
         req.setUsername("hr001");
         req.setPassword("demo123");
 
-        // 演示账号路径会走到 StpUtil.login()，需要 Spring 上下文，否则抛 NPE
-        try {
-            authController.login(req);
-        } catch (Exception e) {
-            // 期望进入演示账号分支后 Sa-Token 调用失败（NPE/IllegalState），
-            // 但 sys_user 已确认查过
-            verify(sysUserRepository, times(1)).findByUsername("hr001");
-        }
+        assertEquals(401, authController.login(req).getCode());
+        verify(sysUserRepository, times(1)).findByUsername("hr001");
     }
 
     @Test

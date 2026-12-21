@@ -23,6 +23,11 @@ public class SalesTobController {
         return ApiResponse.ok(service.orderProducts(CurrentActor.current(), keyword));
     }
 
+    @GetMapping("/representatives")
+    public ApiResponse<java.util.List<Map<String, Object>>> representatives(@RequestParam(required = false) Long customerId) {
+        return ApiResponse.ok(service.representatives(CurrentActor.current(), customerId));
+    }
+
     @GetMapping("/customers")
     public ApiResponse<Map<String, Object>> customers(
             @RequestParam(defaultValue = "0") int page,

@@ -1,3 +1,4 @@
+import { financeStage, ReturnFilter, returnStage } from './ReturnWorkflow';
 import { useSearchParams } from 'react-router-dom';
 import { useRef } from 'react';
 import { useDecision } from '@/components/enterprise/Decision';
@@ -57,7 +58,10 @@ function newIdempotencyKey() {
   } catch {
     // fallback below
   }
-  return `tob-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  return Array.from(bytes, (v, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + v.toString(16).padStart(2, '0')).join('');
 }
 
 function useOrderSearch(open: boolean, kind: 'customer' | 'product') {
@@ -99,13 +103,28 @@ export default function SalesTobPage() {
   const canCancelOrder = canCreateOrder || role === 'FINANCE';
   const canReturn = ['ADMIN', 'MANAGEMENT', 'FINANCE', 'SALES_MANAGER', 'SALES_DIRECTOR'].includes(role);
 
+  const [params, setParams] = useSearchParams();
+  const update = (values: Record<string, string | number | undefined>) => {
+    const next = new URLSearchParams(params);
+    for (const [key, val] of Object.entries(values)) {
+      if (val === '' || val == null) next.delete(key);
+      else next.set(key, String(val));
+    }
+    setParams(next);
+  };
+  const numberParam = (name: string, fallback: number) => {
+    const n = Number(params.get(name));
+    return Number.isSafeInteger(n) && n > 0 && n < 100000 ? n : fallback;
+  };
+
   // ------------------------------------------------------------------ 客户
   const [customers, setCustomers] = useState<any[]>([]);
   const [customerTotal, setCustomerTotal] = useState(0);
-  const [customerPage, setCustomerPage] = useState(1);
-  const [customerSize, setCustomerSize] = useState(10);
-  const [customerKeywordInput, setCustomerKeywordInput] = useState('');
-  const [customerKeyword, setCustomerKeyword] = useState('');
+  const customerPage = numberParam('customerPage', 1);
+  const customerSize = numberParam('customerSize', 10);
+  const customerKeyword = params.get('customer') || '';
+  const [customerKeywordInput, setCustomerKeywordInput] = useState(customerKeyword);
+  useEffect(() => { setCustomerKeywordInput(customerKeyword); }, [customerKeyword]);
   const [customerLoading, setCustomerLoading] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<any>(null);
@@ -145,6 +164,7 @@ export default function SalesTobPage() {
 
   useEffect(() => {
     if (!customerOpen) return;
+    customerForm.resetFields();
     if (editingCustomer) {
       customerForm.setFieldsValue({
         code: editingCustomer.code,
@@ -165,8 +185,7 @@ export default function SalesTobPage() {
   }, [customerOpen, editingCustomer, customerForm]);
 
   const searchCustomers = () => {
-    setCustomerPage(1);
-    setCustomerKeyword(customerKeywordInput.trim());
+    update({ customerPage: 1, customer: customerKeywordInput.trim() });
   };
 
   const saveCustomer = async () => {
@@ -178,6 +197,8 @@ export default function SalesTobPage() {
         name: v.name,
         type: v.type,
         region: v.region || null,
+        version: editingCustomer?.version,
+        ownerId: v.ownerId,
         contact: v.contact || null,
         phone: v.phone || null,
         paymentTermsDays: v.paymentTermsDays,
@@ -191,7 +212,8 @@ export default function SalesTobPage() {
         message.success('客户已更新');
       } else {
         await salesTobApi.createCustomer(body);
-        message.success('客户已创建');
+        message.success(v.creditLimit > 0 ? '客户与归属已保存，请核对可用额度' : '客户已分配，请由财务核定信用额度后再下单');
+        update({ customer: v.code, customerPage: 1 });
       }
       setCustomerOpen(false);
       setEditingCustomer(null);
@@ -252,9 +274,10 @@ export default function SalesTobPage() {
   // ------------------------------------------------------------------ 订单
   const [orders, setOrders] = useState<any[]>([]);
   const [orderTotal, setOrderTotal] = useState(0);
-  const [orderPage, setOrderPage] = useState(1);
-  const [orderSize, setOrderSize] = useState(10);
-  const [orderStatusFilter, setOrderStatusFilter] = useState<string | undefined>(undefined);
+  const orderPage = numberParam('orderPage', 1);
+  const orderSize = numberParam('orderSize', 10);
+  const status = params.get('status') || '';
+  const orderStatusFilter = Object.prototype.hasOwnProperty.call(ORDER_STATUS, status) ? status : undefined;
   const [orderLoading, setOrderLoading] = useState(false);
   const [orderOpen, setOrderOpen] = useState(false);
   const [orderSaving, setOrderSaving] = useState(false);
@@ -292,10 +315,31 @@ export default function SalesTobPage() {
 
   useEffect(() => { loadOrders(); }, [loadOrders]);
 
-  const [, changeTab] = useSearchParams();
   const customerSearch = useOrderSearch(orderOpen, 'customer');
   const productSearch = useOrderSearch(orderOpen, 'product');
   const customerId = Form.useWatch('customerId', orderForm);
+  const [reps, setReps] = useState<Array<{ value: number; label: string; region: string }>>([]);
+  const [repHint, setRepHint] = useState('');
+  useEffect(() => {
+    if (!canCreateCustomer || (!customerOpen && !orderOpen)) return;
+    let active = true;
+    setReps([]);
+    orderForm.setFieldValue('repId', undefined);
+    if (orderOpen && !customerId) { setRepHint('请先选择客户'); return; }
+    setRepHint('正在查询当期归属…');
+    salesTobApi.representatives(orderOpen ? customerId : undefined).then(res => {
+      if (!active) return;
+      const choices = res.data.data.map(rep => ({
+        value: rep.id, region: rep.region_name,
+        label: [rep.name, rep.employee_no, rep.region_name].filter(Boolean).join(' · '),
+      }));
+      setReps(choices);
+      setRepHint(choices.length ? '' : '未找到可用代表，请销售负责人核实客户归属和账号大区');
+      if (orderOpen && choices.length === 1) orderForm.setFieldValue('repId', choices[0].value);
+    }).catch(() => { if (active) setRepHint('代表查询失败，请重新打开后重试'); });
+    return () => { active = false; };
+  }, [canCreateCustomer, customerOpen, orderOpen, customerId, orderForm]);
+
   const [orderCredit, setOrderCredit] = useState<any>(null);
   const [price, setPrice] = useState<number>();
   const [prefill, setPrefill] = useState<any>();
@@ -331,7 +375,6 @@ export default function SalesTobPage() {
       };
       if (v.unitPrice !== undefined && v.unitPrice !== null) body.unitPrice = v.unitPrice;
       if (v.repId !== undefined && v.repId !== null) body.repId = v.repId;
-      if (v.regionId !== undefined && v.regionId !== null) body.regionId = v.regionId;
       if (v.orderNo) body.orderNo = v.orderNo;
       const res = await salesTobApi.createOrder(body, key);
       const created = res.data.data || {};
@@ -341,9 +384,7 @@ export default function SalesTobPage() {
           : `订单已创建${created.orderNo ? `：${created.orderNo}` : ''}`,
       );
       setOrderOpen(false);
-      setOrderStatusFilter(undefined);
-      setOrderPage(1);
-      changeTab({ tab: 'orders' });
+      update({ tab: 'orders', status: undefined, orderPage: 1 });
       loadOrders();
     } catch (err: any) {
       if (err?.errorFields) return;
@@ -379,10 +420,24 @@ export default function SalesTobPage() {
     }
   };
 
-  const openReturn = (record: any) => {
-    returnForm.resetFields();
-    returnForm.setFieldsValue({ quantity: record.quantity, reason: '销售退货' });
-    setReturnTarget(record);
+  const selectedBatch = Form.useWatch('outboundBatchId', returnForm);
+  const remaining = returnTarget?.lines.find((line: any) => line.outbound_batch_id === selectedBatch)?.remaining_qty;
+  const openReturn = async (record: any) => {
+    try {
+      const detail = (await salesTobApi.getOrder(record.id)).data.data;
+      if (!Array.isArray(detail.deliveryBatches)) {
+        message.warning('当前服务尚未提供按批次退货，请联系管理员核对版本');
+        return;
+      }
+      const lines = detail.deliveryBatches.filter((b: any) => Number(b.remaining_qty) > 0);
+      if (!lines.length) {
+        message.info('没有剩余可退批次，请核对出库记录或已有退货单');
+        return;
+      }
+      returnForm.resetFields();
+      if (lines.length === 1) returnForm.setFieldsValue({ outboundBatchId: lines[0].outbound_batch_id });
+      setReturnTarget({ ...record, lines, requestKey: newIdempotencyKey() });
+    } catch (e) { message.error(apiError(e, '出库批次加载失败，请重试')); }
   };
 
   const submitReturn = async () => {
@@ -391,14 +446,15 @@ export default function SalesTobPage() {
       const v = await returnForm.validateFields();
       setReturnSaving(true);
       const res = await salesTobApi.returnOrder(returnTarget.id, {
+        requestKey: returnTarget.requestKey,
+        outboundBatchId: v.outboundBatchId,
         quantity: v.quantity,
         reason: v.reason,
       });
       const data = res.data.data || {};
-      message.success(
-        `退货已生成${data.returnNo ? `：${data.returnNo}` : ''}${data.refundAmount ? `，退款 ${money(data.refundAmount)}` : ''}`,
-      );
+      message.success((data.idempotent ? '已登记，未重复提交' : '已交仓库隔离') + ' · ' + data.returnNo);
       setReturnTarget(null);
+      update({ tab: 'returns', returnQ: data.returnNo, returnStage: undefined });
       loadOrders();
       loadReturns();
     } catch (err: any) {
@@ -412,13 +468,14 @@ export default function SalesTobPage() {
   // ------------------------------------------------------------------ 退货
   const [returns, setReturns] = useState<any[]>([]);
   const [returnLoading, setReturnLoading] = useState(false);
+  const [returnError, setReturnError] = useState(false);
 
   const loadReturns = useCallback(() => {
     setReturnLoading(true);
     salesTobApi
       .listReturns()
-      .then((res) => setReturns(res.data.data?.items || []))
-      .catch((err) => message.error(apiError(err, '退货记录加载失败')))
+      .then((res) => { setReturnError(false); setReturns(res.data.data?.items || []); })
+      .catch((err) => { setReturnError(true); setReturns([]); message.error(apiError(err, '退货记录加载失败')); })
       .finally(() => setReturnLoading(false));
   }, [message]);
 
@@ -447,6 +504,7 @@ export default function SalesTobPage() {
       width: 90,
       render: (v: string) => CUSTOMER_TYPES.find((t) => t.value === v)?.label || v || '—',
     },
+    { title: '负责代表', dataIndex: 'owner_name', width: 126, render: (v: string) => v || <Tag color="orange">待核对归属</Tag> },
     { title: '大区', dataIndex: 'region', width: 100, render: (v: string) => v || '—' },
     { title: '信用额度', dataIndex: 'credit_limit', width: 120, align: 'right' as const, render: money },
     { title: '账期(天)', dataIndex: 'payment_terms_days', width: 90, align: 'right' as const },
@@ -556,13 +614,15 @@ export default function SalesTobPage() {
     { title: '订单号', dataIndex: 'order_no', width: 170, render: (v: string) => v || '—' },
     { title: '客户/终端', dataIndex: 'terminal', width: 140, ellipsis: true, render: (v: string) => v || '—' },
     { title: '数量', dataIndex: 'quantity', width: 80, align: 'right' as const },
-    { title: '退款金额', dataIndex: 'refund_amount', width: 110, align: 'right' as const, render: money },
-    { title: '退货状态', dataIndex: 'status', width: 110, render: (v: string) => <Tag color="blue">{v || '—'}</Tag> },
+    { title: '批号', dataIndex: 'batch_no', width: 150 },
+    { title: '应红冲', dataIndex: 'expected_amount', width: 100, align: 'right' as const, render: money },
+    { title: '已登记', dataIndex: 'refund_amount', width: 100, align: 'right' as const, render: money },
+    { title: '退货进度', dataIndex: 'status', width: 190, render: (v: string) => <Tag color="blue">{returnStage(v)}</Tag> },
     {
       title: '财务状态',
       dataIndex: 'finance_status',
       width: 120,
-      render: (v: string) => <Tag color={v === 'REVERSED' ? 'green' : v === 'RECOVERED' ? 'purple' : v === 'WRITTEN_OFF' ? 'default' : 'orange'}>{v || '—'}</Tag>,
+      render: (_: string, r: any) => <Tag color={r.status === 'CLOSED' ? 'green' : 'default'}>{financeStage(r)}</Tag>,
     },
     { title: '财务凭证', dataIndex: 'finance_reference', width: 160, render: (v: string) => v || '—' },
     { title: '原因', dataIndex: 'reason', ellipsis: true, render: (v: string) => v || '—' },
@@ -606,7 +666,7 @@ export default function SalesTobPage() {
                       />
                       <Button onClick={searchCustomers}>查询</Button>
                       <Button disabled={!customerKeyword && !customerKeywordInput}
-                        onClick={() => { setCustomerKeywordInput(''); setCustomerKeyword(''); setCustomerPage(1); }}>重置</Button>
+                        onClick={() => { setCustomerKeywordInput(''); update({ customer: '', customerPage: 1 }); }}>重置</Button>
                       <Button icon={<ReloadOutlined />} onClick={refreshAll}>刷新</Button>
                     </Space>
                     {canCreateCustomer && (
@@ -640,8 +700,7 @@ export default function SalesTobPage() {
                       showSizeChanger: true,
                       showTotal: (t) => `共 ${t} 条`,
                       onChange: (p, s) => {
-                        setCustomerPage(p);
-                        setCustomerSize(s);
+                        update({ customerPage: p, customerSize: s });
                       },
                     }}
                   />
@@ -661,8 +720,7 @@ export default function SalesTobPage() {
                         style={{ width: 160 }}
                         value={orderStatusFilter}
                         onChange={(v) => {
-                          setOrderPage(1);
-                          setOrderStatusFilter(v);
+                          update({ orderPage: 1, status: v });
                         }}
                         options={Object.entries(ORDER_STATUS).map(([value, s]) => ({ value, label: s.label }))}
                       />
@@ -688,8 +746,7 @@ export default function SalesTobPage() {
                       showSizeChanger: true,
                       showTotal: (t) => `共 ${t} 条`,
                       onChange: (p, s) => {
-                        setOrderPage(p);
-                        setOrderSize(s);
+                        update({ orderPage: p, orderSize: s });
                       },
                     }}
                   />
@@ -704,16 +761,16 @@ export default function SalesTobPage() {
                   <div className="flex justify-end mb-3">
                     <Button icon={<ReloadOutlined />} onClick={loadReturns}>刷新</Button>
                   </div>
-                  <Table
+                  <ReturnFilter rows={returns}>{items => <Table
                     size="small"
                     rowKey="id"
                     loading={returnLoading}
-                    dataSource={returns}
+                    dataSource={items}
                     scroll={{ x: 1400 }}
                     columns={returnColumns}
                     pagination={{ pageSize: 10, showSizeChanger: false }}
-                    locale={{ emptyText: '暂无退货记录' }}
-                  />
+                    locale={{ emptyText: returnError ? '退货读取失败，请点击刷新重试' : '当前筛选下暂无退货记录' }}
+                  />}</ReturnFilter>
                 </>
               ),
             },
@@ -740,9 +797,15 @@ export default function SalesTobPage() {
           <Form.Item name="type" label="客户类型" initialValue="TERMINAL">
             <Select options={CUSTOMER_TYPES} />
           </Form.Item>
-          <Form.Item name="region" label="大区">
-            <Input placeholder="例如 华东区（销售经理留空默认本大区）" />
-          </Form.Item>
+          {canCreateCustomer && !editingCustomer?.owner_name && (
+            <Form.Item name="ownerId" label="负责销售代表" extra={repHint || '首次分配当天生效，大区随代表带入。既有分配不在此覆盖。'}
+              rules={[{ required: !editingCustomer, message: '请选择负责代表' }]}>
+              <Select showSearch optionFilterProp="label" placeholder="按姓名、工号或大区查找" options={reps}
+                onChange={id => customerForm.setFieldValue('region', reps.find(r => r.value === id)?.region)} />
+            </Form.Item>
+          )}
+          <Form.Item name="region" label="大区"><Input disabled placeholder="随代表带入" /></Form.Item>
+          {!canCredit && !editingCustomer && <p>新客户信用额度为 0 元。建档后请财务在「客户与信用」核定额度。</p>}
           <Space className="w-full" styles={{ item: { flex: 1 } }}>
             <Form.Item name="contact" label="联系人" className="flex-1">
               <Input />
@@ -862,11 +925,11 @@ export default function SalesTobPage() {
               <Input placeholder="留空自动生成" />
             </Form.Item>
           </Space>
-          {role !== 'SALES_REP' && <details>
-            <summary>代他人建单（默认本人及所属大区）</summary>
-            <Form.Item name="repId" label="销售代表 ID（可选）"><InputNumber min={1} className="w-full" /></Form.Item>
-            {role !== 'SALES_MANAGER' && <Form.Item name="regionId" label="大区 ID（可选）"><InputNumber min={1} className="w-full" /></Form.Item>}
-          </details>}
+          {role !== 'SALES_REP' && <Form.Item name="repId" label="负责销售代表"
+            extra={repHint || '仅列出当前客户的有效归属，订单按代表所属大区记录。'}
+            rules={[{ required: true, message: '请确认本单归属' }]}>
+            <Select showSearch optionFilterProp="label" placeholder="选择客户后按姓名查找" options={reps} disabled={!customerId} />
+          </Form.Item>}
           <p>创建后到「销售订单」核对待确认单，本步不会出库。</p>
           <div className="text-xs text-slate-500 break-all">防重复提交编号：{idempotencyKey}</div>
         </Form>
@@ -907,20 +970,28 @@ export default function SalesTobPage() {
       <Modal
         title="订单退货"
         open={!!returnTarget}
-        onCancel={() => setReturnTarget(null)}
+        okText="提交给仓库"
+        onCancel={() => !returnSaving && setReturnTarget(null)}
         onOk={submitReturn}
         confirmLoading={returnSaving}
         okButtonProps={{ danger: true }}
       >
         <div className="mb-2 text-sm text-slate-600">
-          订单：{returnTarget?.order_no}，数量上限：{returnTarget?.quantity}
+          订单　{returnTarget?.order_no} · {returnTarget?.customer_name}<br/>
+          提交后由仓库隔离和检验，处置完毕后交财务红冲。此处不会退款或回库。
         </div>
         <Form form={returnForm} layout="vertical">
-          <Form.Item name="quantity" label="退货数量" rules={[{ required: true, message: '请填写退货数量' }]}>
-            <InputNumber min={1} max={returnTarget?.quantity || 1} precision={0} className="w-full" />
+          <Form.Item name="outboundBatchId" label="原出库批次" rules={[{required:true,message:'请选择原出库批次'}]}>
+            <Select placeholder="按出库单、批次或仓库查找" showSearch optionFilterProp="label"
+              onChange={() => returnForm.resetFields(['quantity'])}
+              options={returnTarget?.lines.map((b: any) => ({ value:b.outbound_batch_id,
+                label:[b.delivery_no,b.batch_no,b.warehouse_name,'可退 '+b.remaining_qty+' 件'].join(' · ') }))}/>
           </Form.Item>
-          <Form.Item name="reason" label="退货原因" rules={[{ required: true, message: '请填写退货原因' }]}>
-            <Input.TextArea rows={3} />
+          <Form.Item name="quantity" label="退货数量" rules={[{ required: true, message: '请填写退货数量' }]}>
+            <InputNumber disabled={!remaining} min={1} max={Number(remaining || 1)} precision={0} className="w-full" />
+          </Form.Item>
+          <Form.Item name="reason" label="退货原因" rules={[{ required: true, whitespace:true, message: '请填写退货原因' }]}>
+            <Input.TextArea rows={3} maxLength={200} showCount />
           </Form.Item>
         </Form>
       </Modal>

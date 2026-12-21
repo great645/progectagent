@@ -152,7 +152,7 @@ public class FinanceApService {
                 skippedExisting++;
             }
         }
-        FinanceAudit.log(auditLogService, "AP_GRN_CREATE", "sc.inbound_receipt", grnId,
+        FinanceAudit.strict(auditLogService, "AP_GRN_CREATE", "sc.inbound_receipt", grnId,
                 FinanceAudit.stageDetail(actor, "none",
                         "grn=" + grn.get("receipt_no") + ",created=" + created + ",skippedExisting=" + skippedExisting
                                 + ",skippedZero=" + skippedZero + ",total=" + total + ",payableIds=" + ids,
@@ -276,7 +276,7 @@ public class FinanceApService {
                 WHERE id = ?
                 """, invoiceNo, invoiceAmount.setScale(2, RoundingMode.HALF_UP), invoiceQty, invoiceDate,
                 matchStatus, diffQty, diffAmount, matchNote, id);
-        FinanceAudit.log(auditLogService, "AP_THREE_WAY_MATCH", "fin.ap_payable", id,
+        FinanceAudit.strict(auditLogService, "AP_THREE_WAY_MATCH", "fin.ap_payable", id,
                 FinanceAudit.stageDetail(actor, before,
                         "invoiceNo=" + invoiceNo + ",invoiceAmount=" + invoiceAmount + ",invoiceQty=" + invoiceQty
                                 + ",grnQty=" + grnQty + ",poQty=" + poQty + ",matchStatus=" + matchStatus
@@ -323,7 +323,7 @@ public class FinanceApService {
                     match_approved_at = now(), updated_at = now()
                 WHERE id = ? AND match_status = 'MISMATCH'
                 """, note, actor.name(), id);
-        FinanceAudit.log(auditLogService, "AP_MATCH_OVERRIDE", "fin.ap_payable", id,
+        FinanceAudit.strict(auditLogService, "AP_MATCH_OVERRIDE", "fin.ap_payable", id,
                 FinanceAudit.stageDetail(actor, before, "matchStatus=MATCHED_OVERRIDE", "OVERRIDE", reason));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
@@ -346,9 +346,6 @@ public class FinanceApService {
         String matchStatus = String.valueOf(row.get("match_status"));
         BigDecimal totalAmount = dec(row.get("amount"));
         BigDecimal paidAmount = dec(row.get("paid_amount"));
-        if ("PAID".equalsIgnoreCase(status) || paidAmount.compareTo(totalAmount) >= 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "应付已结清");
-        }
         if (!Set.of("MATCHED", "MATCHED_OVERRIDE").contains(matchStatus)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "三单未匹配一致，禁止付款，当前 matchStatus=" + matchStatus);
@@ -357,10 +354,10 @@ public class FinanceApService {
         if (amount == null || amount.signum() <= 0) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "付款金额必须大于 0");
         }
-        amount = amount.setScale(2, RoundingMode.HALF_UP);
-        if (paidAmount.add(amount).compareTo(totalAmount.add(AMOUNT_TOLERANCE)) > 0) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "付款金额超过应付未付金额");
+        if (amount.stripTrailingZeros().scale() > 2) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "核销金额最多保留两位小数");
         }
+        amount = amount.setScale(2, RoundingMode.UNNECESSARY);
         LocalDate paymentDate;
         try {
             String d = bodyString(body, "paymentDate", "payment_date");
@@ -370,7 +367,33 @@ public class FinanceApService {
         }
         String method = bodyString(body, "method", "paymentMethod");
         if (method == null || method.isBlank()) method = "BANK";
-        String reference = bodyString(body, "reference", "paymentReference", "payment_reference");
+        String reference = PayrollReview.receipt(bodyString(body, "reference", "paymentReference", "payment_reference"));
+        if (!Set.of("BANK", "CASH", "TRANSFER", "CHECK").contains(method.toUpperCase(java.util.Locale.ROOT))) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "付款方式不受支持");
+        }
+        if (paymentDate.isAfter(LocalDate.now())) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "不能登记未来的付款回执");
+        }
+        var recorded = jdbcTemplate.queryForList("""
+                SELECT payment_no, amount, payment_date, method FROM fin.ap_payment
+                WHERE payable_id = ? AND lower(btrim(reference)) = lower(?)
+                """, id, reference);
+        if (!recorded.isEmpty()) {
+            var previous = recorded.get(0);
+            if (recorded.size() != 1 || amount.compareTo(dec(previous.get("amount"))) != 0
+                    || !paymentDate.toString().equals(String.valueOf(previous.get("payment_date")))
+                    || !method.equalsIgnoreCase(String.valueOf(previous.get("method")))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "回执已登记且内容不同，请打开核销记录核对");
+            }
+            return Map.of("id", id, "paymentNo", previous.get("payment_no"), "status", status,
+                    "amount", amount, "paidAmount", paidAmount, "matchStatus", matchStatus, "replayed", true);
+        }
+        if (!Set.of("OPEN", "PARTIAL").contains(status) || paidAmount.compareTo(totalAmount) >= 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "该应付单已结清或不可核销");
+        }
+        if (paidAmount.add(amount).compareTo(totalAmount) > 0) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "付款金额超过应付未付金额");
+        }
         Long seq = jdbcTemplate.queryForObject("SELECT nextval('fin.ap_payment_no_seq')", Long.class);
         String paymentNo = "APPAY-" + YearMonth.from(paymentDate).toString().replace("-", "") + "-"
                 + String.format("%06d", seq == null ? 0 : seq);
@@ -380,20 +403,20 @@ public class FinanceApService {
                     status = CASE WHEN paid_amount + ? >= amount THEN 'PAID' ELSE 'PARTIAL' END,
                     paid_at = CASE WHEN paid_amount + ? >= amount THEN now() ELSE paid_at END,
                     updated_at = now()
-                WHERE id = ? AND status <> 'PAID' AND paid_amount + ? <= amount + 0.01
+                WHERE id = ? AND status IN ('OPEN','PARTIAL') AND paid_amount + ? <= amount
                 """, amount, amount, amount, id, amount);
         if (updated != 1) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "应付状态已变化，请刷新后重试");
         }
         jdbcTemplate.update("""
                 INSERT INTO fin.ap_payment
-                (payment_no, payable_id, amount, payment_date, method, reference, created_by, created_by_user_id, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, now())
-                """, paymentNo, id, amount, paymentDate, method.toUpperCase(), reference,
+                (payment_no, payable_id, amount, payment_date, method, reference, receipt_key, created_by, created_by_user_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, lower(?), ?, ?, now())
+                """, paymentNo, id, amount, paymentDate, method.toUpperCase(java.util.Locale.ROOT), reference, reference,
                 actor.name(), actor.userId());
         Map<String, Object> after = jdbcTemplate.queryForMap(
                 "SELECT id, status, amount, paid_amount, match_status FROM fin.ap_payable WHERE id = ?", id);
-        FinanceAudit.log(auditLogService, "AP_PAYMENT", "fin.ap_payable", id,
+        FinanceAudit.strict(auditLogService, "AP_PAYMENT", "fin.ap_payable", id,
                 FinanceAudit.stageDetail(actor,
                         "paidAmount=" + paidAmount + ",status=" + status,
                         "paidAmount=" + after.get("paid_amount") + ",status=" + after.get("status")

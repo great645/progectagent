@@ -1,3 +1,4 @@
+import type { PayrollLine } from '@/utils/payrollReview';
 import request from './request';
 import type { ApiResponse } from '@/types';
 
@@ -36,16 +37,16 @@ export const payrollApi = {
     request.post<ApiResponse<any>>(`/finance/payroll/adjustments/${id}/cancel`, { reason }),
   candidates: (month?: string) =>
     request.get<ApiResponse<any[]>>('/finance/payroll/candidates', { params: monthParams(month) }),
-  createBatch: (month?: string) =>
-    request.post<ApiResponse<any>>('/finance/payroll/batches', null, { params: monthParams(month) }),
+  createBatch: (month: string, lines: PayrollLine[]) =>
+    request.post<ApiResponse<any>>('/finance/payroll/batches', lines, { params: monthParams(month) }),
   batches: () => request.get<ApiResponse<any[]>>('/finance/payroll/batches'),
   batch: (id: number) => request.get<ApiResponse<any>>(`/finance/payroll/batches/${id}`),
-  submitBatch: (id: number) => request.post<ApiResponse<any>>(`/finance/payroll/batches/${id}/submit`),
+  submitBatch: (id: number, lines: PayrollLine[]) => request.post<ApiResponse<any>>(`/finance/payroll/batches/${id}/submit`, lines),
   financeApproveBatch: (id: number) => request.post<ApiResponse<any>>(`/finance/payroll/batches/${id}/finance-approve`),
   financeRejectBatch: (id: number, reason?: string) =>
     request.post<ApiResponse<any>>(`/finance/payroll/batches/${id}/finance-reject`, { reason }),
   dispatchBatch: (id: number) => request.post<ApiResponse<any>>(`/finance/payroll/batches/${id}/dispatch`),
-  markBatchPaid: (id: number) => request.post<ApiResponse<any>>(`/finance/payroll/batches/${id}/mark-paid`),
+  markBatchPaid: (id: number, reference: string, amount: string) => request.post<ApiResponse<any>>(`/finance/payroll/batches/${id}/mark-paid`, { reference, amount }),
   failBatch: (id: number, reason?: string) =>
     request.post<ApiResponse<any>>(`/finance/payroll/batches/${id}/fail`, { reason }),
   cancelBatch: (id: number, reason?: string) =>

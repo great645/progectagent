@@ -1,10 +1,11 @@
+import ReturnWorkflow from './ReturnWorkflow';
 import ProcurementDrawer, { type ProcurementTask } from './ProcurementDrawer';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useDecision } from '@/components/enterprise/Decision';
 import TaskTabs from '@/components/enterprise/TaskTabs';
 import { useCallback, useEffect, useState } from 'react';
-import { App, Alert, Button, Card, Col, Descriptions, Input, Progress, Row, Space, Table, Tag } from 'antd';
+import { App, Alert, Button, Card, Col, Descriptions, Input, Progress, Select, Row, Space, Table, Tag } from 'antd';
 import { SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { supplyApi } from '@/api/supplyApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
@@ -26,7 +27,7 @@ const MODE_META: Record<SupplyMode, { title: string; subtitle: string; tabs: str
   inventory: {
     title: '库存与效期',
     subtitle: '库存批次、可用/锁定库存、效期与质量状态、FEFO 出库及库存预警',
-    tabs: ['stock'],
+    tabs: ['stock', 'returns'],
   },
   procurement: {
     title: '采购与验收',
@@ -51,7 +52,13 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
   const meta = MODE_META[mode] || MODE_META.inventory;
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [orderId, setOrderId] = useState('');
+  const [orderId, setOrderId] = useState<number>();
+  const [dispatch, setDispatch] = useState<any[]>([]);
+  const [dispatchFailed, setDispatchFailed] = useState(false);
+  const loadDispatch = useCallback(async () => {
+    try { setDispatch((await supplyApi.dispatchable()).data.data); setDispatchFailed(false); }
+    catch { setDispatch([]); setDispatchFailed(true); }
+  }, []);
   const [keyword, setKeyword] = useState('');
   const [onlyOpen, setOnlyOpen] = useState(false);
   const [allocating, setAllocating] = useState(false);
@@ -80,6 +87,8 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
   };
 
   useEffect(() => { load(); }, [load, mode]);
+  useEffect(() => { if (mode === 'inventory' && canOperate) void loadDispatch(); }, [mode, canOperate, loadDispatch]);
+  const chosen = dispatch.find(o => o.id === orderId);
   useEffect(() => {
     setBatchNo(batch);
     setTrace(null);
@@ -100,8 +109,10 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
       const d = res.data.data;
       if (d.error) message.warning(`${d.error}：需要 ${d.need}，可用 ${d.available}`);
       else message.success(d.alreadyAllocated ? `订单已有出库单 ${d.deliveryNo}` : `已生成出库单 ${d.deliveryNo}`);
+      setOrderId(undefined);
+      void loadDispatch();
       load();
-    } catch { message.error('FEFO 出库失败'); } finally { setAllocating(false); }
+    } catch (e: any) { message.error(e.response?.data?.message || e.message || '出库未确认，请核对库存和原订单'); } finally { setAllocating(false); }
   };
 
   const ack = async (id: number) => {
@@ -139,11 +150,16 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
 
       <Card className="!mt-4" styles={{ body: { padding: 14 } }}>
         {mode === 'inventory' && !canOperate && <p>当前岗位仅可查阅库存与预警，请联系供应链办理出库或关闭预警。</p>}
-        {mode === 'inventory' && canOperate && <div className="flex flex-wrap items-center gap-2 mb-3">
-          <span className="text-sm text-slate-600">FEFO 出库 · 销售订单 ID</span>
-          <Input value={orderId} placeholder="输入订单 ID" inputMode="numeric" onChange={e => setOrderId(e.target.value.trim())} style={{ width: 110 }} />
-          <Button type="primary" icon={<ThunderboltOutlined />} loading={allocating} disabled={!/^[1-9]\d*$/.test(orderId) || !Number.isSafeInteger(Number(orderId))} onClick={() => confirm('分配出库', '订单 ' + orderId + ' 将按最早效期分配可用库存。', allocate)}>按最早效期分配</Button>
-          <span className="text-xs text-slate-400">仅统计合格、未过期、可用库存；一个出库单固定一个仓库。</span>
+        {mode === 'inventory' && params.get('tab') !== 'returns' && canOperate && <div className="flex flex-wrap items-center gap-2 mb-3">
+          <span className="text-sm text-slate-600">待出库订单</span>
+          <Select showSearch allowClear optionFilterProp="label" value={orderId} onChange={setOrderId}
+            style={{width:400,maxWidth:'100%'}} aria-label="待出库订单" placeholder="输入订单号、客户或产品查找"
+            notFoundContent={dispatchFailed ? '订单加载失败，请刷新' : '暂无符合条件的待出库订单'}
+            options={dispatch.map(o => ({value:o.id, label:[o.order_no,o.customer_name,o.product_name,o.quantity+' 件'].join(' · ')}))}/>
+          <Button onClick={loadDispatch}>刷新订单</Button>
+          <Button type="primary" icon={<ThunderboltOutlined />} loading={allocating} disabled={!chosen}
+            onClick={() => confirm('确认出库', [chosen.order_no,chosen.customer_name,chosen.product_name,chosen.quantity+' 件'].join(' · ') + '。确认后将按最早效期扣减合格库存并生成出库单。', allocate)}>按最早效期出库</Button>
+          {dispatchFailed && <Alert type="error" message="待出库清单读取失败，请刷新订单"/>}
         </div>}
 
         <TaskTabs
@@ -189,6 +205,9 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
                   />
                 </>
               ),
+            },
+            {
+              key: 'returns', label: '退货处理', children: <ReturnWorkflow canOperate={canOperate} onStockChange={load} />,
             },
             {
               key: 'materials',

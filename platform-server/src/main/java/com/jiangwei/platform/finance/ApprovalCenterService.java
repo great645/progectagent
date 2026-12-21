@@ -468,7 +468,9 @@ public class ApprovalCenterService {
         List<Map<String, Object>> result = new ArrayList<>();
         List<Map<String, Object>> requests = jdbcTemplate.queryForList("""
                 SELECT r.id, r.request_no, r.request_type, r.title, r.content, r.applicant_name AS applicant,
-                       r.start_date, r.end_date, r.days,
+                       r.start_date, r.end_date, r.days, r.target_amount, r.adjustment_type, r.period_month,
+                       r.permission_code, r.target_job_level,
+                       (SELECT p.name FROM org.position p WHERE p.id = r.target_position_id) AS target_position,
                        r.status, r.current_step, r.total_steps, r.submitted_at, r.finished_at AS approved_at,
                        r.writeback_type, r.writeback_ref_id, r.writeback_status, r.writeback_detail, r.writeback_at,
                        r.applicant_id, r.applicant_employee_id,
@@ -487,6 +489,11 @@ public class ApprovalCenterService {
                     && actorUserId.equals(asLong(r.get("applicant_id"))))
                     || (actorEmployeeId != null && asLong(r.get("applicant_employee_id")) != null
                     && actorEmployeeId.equals(asLong(r.get("applicant_employee_id"))));
+            // 同为部门主管不代表可以查阅别人的审批单。本人、被指派人及全局岗位各按已有范围查看。
+            if (!self && !admin && !"HR".equals(role) && !"MANAGEMENT".equals(role)
+                    && (actorEmployeeId == null || dbSteps.stream().noneMatch(s -> actorEmployeeId.equals(asLong(s.get("approver_id")))))) {
+                continue;
+            }
             List<Map<String, Object>> steps = new ArrayList<>();
             int index = 0;
             for (Map<String, Object> s : dbSteps) {
@@ -504,6 +511,15 @@ public class ApprovalCenterService {
                         current, approverName, canAct, str(s.get("approver"))));
             }
             Map<String, Object> m = row("OA", "OA", oaType(str(r.get("request_type"))), r, "申请人", "OA申请");
+            m.put("requestType", r.get("request_type"));
+            m.put("permissionCode", r.get("permission_code"));
+            m.put("targetPosition", r.get("target_position"));
+            m.put("targetJobLevel", r.get("target_job_level"));
+            if ("SALARY_ADJUST".equals(r.get("request_type"))) {
+                m.put("amount", r.get("target_amount"));
+                m.put("adjustmentType", r.get("adjustment_type"));
+                m.put("periodMonth", r.get("period_month"));
+            }
             if ("LEAVE".equals(r.get("request_type"))) {
                 m.put("startDate", str(r.get("start_date")));
                 m.put("endDate", str(r.get("end_date")));

@@ -113,7 +113,7 @@ public class FinanceBatchLinkService {
                 WHERE id = ?
                 """, deliveryId, orderId, batchCost, invoiceId);
         if (audit) {
-            FinanceAudit.log(auditLogService, "FIN_BATCH_LINK", "sc.outbound_delivery", deliveryId,
+            FinanceAudit.strict(auditLogService, "FIN_BATCH_LINK", "sc.outbound_delivery", deliveryId,
                     FinanceAudit.stageDetail(actor,
                             "invoiceId=" + existingDeliveryInvoice + ",invoiceDeliveryId=" + existingInvoiceDelivery,
                             "invoiceId=" + invoiceId + ",invoiceNo=" + invoice.get("invoice_no")
@@ -185,7 +185,7 @@ public class FinanceBatchLinkService {
         result.put("autoLinked", autoLinked);
         result.put("skipped", skipped);
         result.put("coverage", coverage);
-        FinanceAudit.log(auditLogService, "FIN_BATCH_LINK_SYNC", "sc.outbound_delivery", null,
+        FinanceAudit.strict(auditLogService, "FIN_BATCH_LINK_SYNC", "sc.outbound_delivery", null,
                 FinanceAudit.stageDetail(actor, "reverseLinked=" + reverseLinked,
                         "autoLinked=" + autoLinked + ",skipped=" + skipped + ",coverage=" + coverage,
                         "SYNC", null));

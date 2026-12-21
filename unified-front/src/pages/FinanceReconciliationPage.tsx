@@ -1,3 +1,4 @@
+import { financeStage, ReturnFilter, returnStage } from './ReturnWorkflow';
 import { useSearchParams } from 'react-router-dom';
 import { useRef } from 'react';
 import { useDecision } from '@/components/enterprise/Decision';
@@ -114,6 +115,15 @@ export default function FinanceReconciliationPage() {
   const [overrideTarget, setOverrideTarget] = useState<any>(null);
   const [overrideReason, setOverrideReason] = useState('');
   const [overrideSaving, setOverrideSaving] = useState(false);
+  const [ledger, setLedger] = useState<any>(null);
+  const ledgerVersion = useRef(0);
+  const showLedger = async (id: number) => {
+    const request = ++ledgerVersion.current;
+    try {
+      const record = (await financeReconciliationApi.payable(id)).data.data;
+      if (request === ledgerVersion.current) setLedger(record);
+    } catch (e: any) { message.error(apiError(e, '核销记录查询失败，请重试')); }
+  };
   const [settleTarget, setSettleTarget] = useState<any>(null);
   const [settleForm] = Form.useForm();
   const [settleSaving, setSettleSaving] = useState(false);
@@ -226,24 +236,28 @@ export default function FinanceReconciliationPage() {
     if (!settleTarget) return;
     try {
       const v = await settleForm.validateFields();
-      setSettleSaving(true);
-      const res = await financeReconciliationApi.settlePayable(settleTarget.id, {
-        amount: v.amount,
-        paymentDate: v.paymentDate || undefined,
-        method: v.method,
-        reference: v.reference || undefined,
+      confirm('登记核销', <>{settleTarget.payable_no} · {settleTarget.supplier_name}<br />
+        本次 {money(v.amount)} · 回执 {v.reference.trim()}<br />请核对实际付款凭据，本操作不会向银行发起付款。</>, async () => {
+        setSettleSaving(true);
+        try {
+          const res = await financeReconciliationApi.settlePayable(settleTarget.id, {
+            amount: v.amount,
+            paymentDate: v.paymentDate || undefined,
+            method: v.method,
+            reference: v.reference || undefined,
+          });
+          const d = res.data.data || {};
+          message.success(
+            (d.replayed ? '原回执已登记，未重复核销' : '核销已登记') + ' · ' + d.paymentNo + ' · ' + (PAYABLE_STATUS[d.status]?.label || d.status),
+          );
+          setSettleTarget(null);
+          loadPayables();
+          await showLedger(settleTarget.id);
+        } catch (e: any) { message.error(apiError(e, '核销结果未确认，请先查核销记录')); }
+        finally { setSettleSaving(false); }
       });
-      const d = res.data.data || {};
-      message.success(
-        `付款已核销${d.paymentNo ? `：${d.paymentNo}` : ''}，应付状态 ${d.status || ''}`,
-      );
-      setSettleTarget(null);
-      loadPayables();
     } catch (err: any) {
-      if (err?.errorFields) return;
-      message.error(apiError(err, '付款核销失败'));
-    } finally {
-      setSettleSaving(false);
+      if (!err?.errorFields) message.error('请核对付款凭据');
     }
   };
 
@@ -338,7 +352,7 @@ export default function FinanceReconciliationPage() {
     reversalForm.resetFields();
     reversalForm.setFieldsValue({
       financeStatus: 'REVERSED',
-      refundAmount: record.refund_amount ? Number(record.refund_amount) : undefined,
+      refundAmount: record.expected_amount ? Number(record.expected_amount) : undefined,
       creditDate: '',
       reason: record.reason || '',
     });
@@ -406,11 +420,13 @@ export default function FinanceReconciliationPage() {
       width: 220,
       fixed: 'right' as const,
       render: (_v: any, r: any) => {
-        if (!canWrite) return <span className="text-slate-400">只读</span>;
+        const evidence = <Button size="small" onClick={() => showLedger(r.id)}>核销记录</Button>;
+        if (!canWrite) return evidence;
         const paid = Number(r.paid_amount || 0);
         const amount = Number(r.amount || 0);
         return (
           <Space size={4} wrap>
+            {evidence}
             {r.status !== 'PAID' && paid === 0 && (
               <Button size="small" onClick={() => openMatch(r)}>三单匹配</Button>
             )}
@@ -429,7 +445,7 @@ export default function FinanceReconciliationPage() {
             {r.status !== 'PAID'
               && ['MATCHED', 'MATCHED_OVERRIDE'].includes(r.match_status)
               && paid < amount && (
-                <Button size="small" type="primary" onClick={() => openSettle(r)}>付款</Button>
+                <Button size="small" type="primary" onClick={() => openSettle(r)}>登记核销</Button>
               )}
           </Space>
         );
@@ -461,17 +477,15 @@ export default function FinanceReconciliationPage() {
     { title: '订单号', dataIndex: 'order_no', width: 170, render: (v: string) => v || '—' },
     { title: '客户/终端', dataIndex: 'terminal', width: 130, ellipsis: true, render: (v: string) => v || '—' },
     { title: '数量', dataIndex: 'quantity', width: 70, align: 'right' as const },
-    { title: '退款金额', dataIndex: 'refund_amount', width: 110, align: 'right' as const, render: money },
-    { title: '退货状态', dataIndex: 'status', width: 100, render: (v: string) => <Tag color="blue">{v || '—'}</Tag> },
+    { title: '批号', dataIndex: 'batch_no', width: 150 },
+    { title: '应红冲', dataIndex: 'expected_amount', width: 100, align: 'right' as const, render: money },
+    { title: '已登记', dataIndex: 'refund_amount', width: 100, align: 'right' as const, render: money },
+    { title: '退货进度', dataIndex: 'status', width: 190, render: (v: string) => <Tag color="blue">{returnStage(v)}</Tag> },
     {
       title: '财务状态',
       dataIndex: 'finance_status',
-      width: 110,
-      render: (v: string) => (
-        <Tag color={v === 'REVERSED' ? 'green' : v === 'RECOVERED' ? 'purple' : v === 'WRITTEN_OFF' ? 'default' : 'orange'}>
-          {v || 'PENDING'}
-        </Tag>
-      ),
+      width: 120,
+      render: (_: string, r: any) => <Tag color={r.status === 'CLOSED' ? 'green' : 'default'}>{financeStage(r)}</Tag>,
     },
     { title: '财务凭证', dataIndex: 'finance_reference', width: 150, render: (v: string) => v || '—' },
     {
@@ -483,9 +497,12 @@ export default function FinanceReconciliationPage() {
           (c) => Number(c.return_order_id) === Number(r.id),
         );
         if (hasCredit) return <span className="text-slate-400">已红冲</span>;
-        if (!['RESTOCKED', 'DESTROYED', 'CLOSED'].includes(String(r.status || '').toUpperCase())) {
+        if (r.status === 'REJECTED') return '已驳回';
+        if (r.status === 'CLOSED') return '核对历史凭证';
+        if (!['RESTOCKED', 'DESTROYED'].includes(String(r.status || '').toUpperCase())) {
           return <span className="text-slate-400">待处置</span>;
         }
+        if (!r.invoice_no || !Number(r.expected_amount)) return '待核对原票';
         return <Button size="small" danger onClick={() => openReversal(r)}>退货红冲</Button>;
       },
     },
@@ -640,17 +657,17 @@ export default function FinanceReconciliationPage() {
                       刷新
                     </Button>
                   </div>
-                  <div className="text-sm font-semibold text-slate-700 mb-2">待红冲退货单</div>
-                  <Table
+                  <div className="text-sm font-semibold text-slate-700 mb-2">退货与财务处理进度</div>
+                  <ReturnFilter rows={returnRows}>{items => <Table
                     size="small"
                     rowKey="id"
                     loading={returnLoading}
-                    dataSource={returnRows}
+                    dataSource={items}
                     columns={returnColumns}
                     scroll={{ x: 1400 }}
                     pagination={{ pageSize: 8, showSizeChanger: false }}
-                    locale={{ emptyText: '暂无退货单' }}
-                  />
+                    locale={{ emptyText: '当前筛选下暂无退货单' }}
+                  />}</ReturnFilter>
                   <div className="text-sm font-semibold text-slate-700 mt-4 mb-2">红字贷项通知单</div>
                   <Table
                     size="small"
@@ -719,9 +736,22 @@ export default function FinanceReconciliationPage() {
         />
       </Modal>
 
+      <Modal title="核销记录" open={!!ledger} footer={null} onCancel={() => setLedger(null)} width={760}>
+        {ledger && <>
+          <p className="my-2">{ledger.payable_no} · {ledger.supplier_name} · 尚未核销 {money(Number(ledger.amount) - Number(ledger.paid_amount))}</p>
+          <p className="my-2">采购单 {ledger.po_no || '—'}　入库单 {ledger.receipt_no || '—'}　发票 {ledger.invoice_no || '待核对'}</p>
+          <Table size="small" rowKey="id" scroll={{x: 660}} dataSource={ledger.payments || []} pagination={{ pageSize: 8 }}
+            locale={{emptyText: '尚未登记回执'}} columns={[
+              {title:'核销单号',dataIndex:'payment_no'}, {title:'回执编号',dataIndex:'reference'},
+              {title:'付款日期',dataIndex:'payment_date'}, {title:'本次金额',dataIndex:'amount',render:money},
+              {title:'登记人',dataIndex:'created_by'},
+            ]} />
+        </>}
+      </Modal>
+
       {/* 付款核销 */}
       <Modal
-        title="应付付款核销"
+        title="登记已付款回执" okText="核对凭据" cancelText="取消"
         open={!!settleTarget}
         onCancel={() => setSettleTarget(null)}
         onOk={submitSettle}
@@ -735,8 +765,8 @@ export default function FinanceReconciliationPage() {
             <InputNumber min={0.01} precision={2} className="w-full" addonBefore="¥" />
           </Form.Item>
           <Space className="w-full">
-            <Form.Item name="paymentDate" label="付款日期">
-              <Input placeholder="YYYY-MM-DD（留空今天）" />
+            <Form.Item name="paymentDate" label="付款日期" rules={[{required:true,message:'请选择实际付款日期'}]}>
+              <Input type="date" />
             </Form.Item>
             <Form.Item name="method" label="付款方式" initialValue="BANK">
               <Select
@@ -749,8 +779,9 @@ export default function FinanceReconciliationPage() {
               />
             </Form.Item>
           </Space>
-          <Form.Item name="reference" label="付款参考号">
-            <Input />
+          <Form.Item name="reference" label="付款回执编号" extra="同一应付单的同一回执只能核销一次。"
+            rules={[{ required: true, whitespace: true, message: '请填写实际付款凭据编号' }]}>
+            <Input maxLength={120} />
           </Form.Item>
         </Form>
       </Modal>
@@ -761,11 +792,14 @@ export default function FinanceReconciliationPage() {
         open={!!reversalTarget}
         onCancel={() => setReversalTarget(null)}
         onOk={submitReversal}
+        okText="确认生成贷项"
         confirmLoading={reversalSaving}
         okButtonProps={{ danger: true }}
       >
         <div className="mb-2 text-sm text-slate-600">
-          退货单：{reversalTarget?.return_no}，订单：{reversalTarget?.order_no || '—'}
+          退货单　{reversalTarget?.return_no} · 原发票 {reversalTarget?.invoice_no}<br/>
+          {reversalTarget?.terminal} · 批号 {reversalTarget?.batch_no} · {reversalTarget?.quantity} 件<br/>
+          核对后将生成账内贷项，并按处理结果登记待核对的奖金追回记录。此操作不向客户转账。
         </div>
         <Form form={reversalForm} layout="vertical">
           <Form.Item name="financeStatus" label="财务处理状态" rules={[{ required: true }]}>
@@ -777,13 +811,13 @@ export default function FinanceReconciliationPage() {
               ]}
             />
           </Form.Item>
-          <Form.Item name="refundAmount" label="红冲金额" rules={[{ required: true, message: '请填写红冲金额' }]}>
-            <InputNumber min={0.01} precision={2} className="w-full" addonBefore="¥" />
+          <Form.Item name="refundAmount" label="按原票核算的红冲金额" rules={[{ required: true, message: '请填写红冲金额' }]}>
+            <InputNumber readOnly min={0.01} precision={2} className="w-full" addonBefore="¥" />
           </Form.Item>
           <Form.Item name="creditDate" label="红冲日期">
-            <Input placeholder="YYYY-MM-DD（留空默认今天）" />
+            <Input type="date" />
           </Form.Item>
-          <Form.Item name="reason" label="红冲原因">
+          <Form.Item name="reason" label="红冲原因" rules={[{ required:true,whitespace:true,message:"请填写红冲依据" }]}>
             <Input.TextArea rows={2} />
           </Form.Item>
         </Form>

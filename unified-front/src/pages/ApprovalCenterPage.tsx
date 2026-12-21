@@ -15,7 +15,7 @@ import {
   getCurrentStepLabel,
   pickValue,
 } from '@/components/ApprovalChain';
-import { useAuthStore } from '@/store/useAuthStore';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 const STATUS: Record<string, { color: string; label: string }> = {
   PENDING: { color: 'orange', label: '审批中' },
@@ -104,6 +104,15 @@ function leavePeriod(row: any) {
     : '';
 }
 
+function subject(row: any): string {
+  if (leavePeriod(row)) return leavePeriod(row);
+  if (row.requestType === 'PROMOTION') return ['晋升至', row.targetPosition, row.targetJobLevel].filter(Boolean).join(' ');
+  if (row.requestType === 'SALARY_ADJUST') return String(row.periodMonth || '').slice(0, 7) +
+    (['CLAWBACK', 'DEDUCTION'].includes(row.adjustmentType) ? ' 扣减' : ' 补发');
+  if (row.requestType === 'PERMISSION') return '权限事项 ' + (row.permissionCode || '待核对') + ' · 仅记录';
+  return '';
+}
+
 function rowKey(r: any): string {
   return `${normalizeSource(r)}-${pickValue(r, 'sourceId', 'source_id', 'id') ?? r?.approvalNo ?? r?.approval_no ?? ''}`;
 }
@@ -133,13 +142,21 @@ function applicantNameOf(row: any) {
 export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'finance' }) {
   const { message } = App.useApp();
   const confirm = useDecision();
-  const role = useAuthStore((s) => s.user?.role || '');
+  const location = useLocation();
+  const navigate = useNavigate();
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useApprovalFilter<string>('status', 'ALL');
   const [tab, setTab] = useApprovalFilter<TabKey>('tab', mode === 'finance' ? 'finance' : 'all');
   const [keyword, setKeyword] = useApprovalFilter<string>('keyword', '');
   const [actingKey, setActingKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get('view') !== 'mine') return;
+    setTab('mine');
+    setStatus('ALL');
+    setKeyword(location.state?.locate || '');
+    navigate(location.pathname, { replace: true });
+  }, [location.key]);
   const [chainRow, setChainRow] = useState<any>(null);
 
   const load = useCallback(() => {
@@ -147,7 +164,7 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
     approvalApi
       .center()
       .then((res) => setRows(res.data.data || []))
-      .catch(() => message.error('审批中心加载失败'))
+      .catch(() => { setRows([]); message.error('审批中心加载失败，请刷新后核对待办'); })
       .finally(() => setLoading(false));
   }, [message]);
 
@@ -160,53 +177,10 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
       if (!isPendingStatus(r?.status)) return false;
       const backend = parseBool(pickValue(r, 'canApprove', 'can_approve', 'actionable'));
       if (backend !== undefined) return backend;
-      const normalized = String(role || '').toUpperCase();
-      if (normalized === 'ADMIN' || normalized === 'AUDIT') return true;
-      const source = normalizeSource(r);
-      const st = String(r?.status || '').toUpperCase();
-      const roleIn = (...roles: string[]) => roles.includes(normalized);
-
-      if (source === 'PAYROLL') {
-        if (st === 'PENDING_DIRECT_MANAGER') {
-          return roleIn('SALES_MANAGER', 'SALES_DIRECTOR', 'DEPT_MANAGER', 'MANAGEMENT');
-        }
-        if (st === 'PENDING_DEPT_MANAGER') {
-          return roleIn('DEPT_MANAGER', 'SALES_MANAGER', 'SALES_DIRECTOR', 'MANAGEMENT');
-        }
-        if (st === 'PENDING_FINANCE') return roleIn('FINANCE');
-        if (st === 'PENDING_MANAGEMENT') return roleIn('MANAGEMENT');
-        return roleIn('FINANCE', 'MANAGEMENT');
-      }
-      if (source === 'PAYROLL_BATCH') return st === 'PENDING_FINANCE' && roleIn('FINANCE');
-      if (source === 'EXPENSE') return roleIn('FINANCE');
-      if (source === 'RATING') {
-        if (st === 'PENDING_DEPT' || st === 'PENDING_DEPT_MANAGER') {
-          return roleIn('SALES_MANAGER', 'SALES_DIRECTOR', 'MANAGEMENT');
-        }
-        if (st === 'PENDING_FINANCE') return roleIn('FINANCE');
-        return false;
-      }
-      if (source === 'ANNUAL_BONUS') {
-        if (st === 'PENDING_DEPT') return roleIn('SALES_MANAGER', 'SALES_DIRECTOR', 'MANAGEMENT');
-        if (st === 'PENDING_FINANCE') return roleIn('FINANCE');
-        if (st === 'PENDING_MANAGEMENT') return roleIn('MANAGEMENT');
-        return false;
-      }
-      if (source === 'BUDGET') {
-        if (st === 'PENDING_FINANCE') return roleIn('FINANCE');
-        if (st === 'PENDING_MANAGEMENT') return roleIn('MANAGEMENT');
-        if (st === 'PENDING_SHAREHOLDER_CEO') return false;
-        return false;
-      }
-      if (source === 'OA') {
-        return roleIn('MANAGEMENT', 'FINANCE', 'HR', 'DEPT_MANAGER', 'SALES_MANAGER', 'SALES_DIRECTOR', 'SUPPLY_CHAIN');
-      }
-      if (source === 'GENERIC') {
-        return roleIn('MANAGEMENT', 'FINANCE', 'HR', 'DEPT_MANAGER', 'SALES_MANAGER', 'SALES_DIRECTOR');
-      }
+      // 如服务未确认动作资格，保留查看，不根据菜单角色猜测审批权限。
       return false;
     },
-    [role],
+    [],
   );
 
   const matchesTab = useCallback(
@@ -384,7 +358,10 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
         { label: '标题', value: chainRow.title || '—' },
         { label: '申请人', value: applicantNameOf(chainRow) },
         { label: '提交时间', value: safeTime(pickValue(chainRow, 'submittedAt', 'submitted_at', 'createdAt', 'created_at')) },
-        leavePeriod(chainRow) ? { label: '请假日期', value: leavePeriod(chainRow) } : { label: '金额', value: money(chainRow.amount) },
+        ...(subject(chainRow) ? [{ label: leavePeriod(chainRow) ? '请假日期' : '申请事项', value: subject(chainRow) }] : []),
+        ...(chainRow.amount != null ? [{ label: '金额', value: money(chainRow.amount) }] : []),
+        ...(chainRow.info ? [{ label: '事由', value: String(chainRow.info) }] : []),
+        ...(chainRow.writebackDetail ? [{ label: '处理结果', value: chainRow.writebackDetail }] : []),
         { label: '当前节点', value: getCurrentStepLabel(chainRow) || '—' },
         { label: '当前审批人', value: getCurrentApprover(chainRow) || '—' },
         { label: '状态', value: statusTag(chainRow.status) },
@@ -452,7 +429,7 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
               render: (v: any, r: any) => (
                 <Tooltip title={r.info ? String(r.info) : undefined}>
                   <div className="whitespace-normal"><strong>{v || '—'}</strong>
-                    {leavePeriod(r) && <div className="text-xs">{leavePeriod(r)}</div>}
+                    {subject(r) && <div className="text-xs">{subject(r)}</div>}
                     <div className="text-xs text-slate-500">{r.approvalNo || r.approval_no || '#' + pickValue(r, 'sourceId', 'source_id', 'id')}</div>
                   </div>
                 </Tooltip>
@@ -514,7 +491,7 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
                           type="primary"
 
                           loading={actingKey === key}
-                          onClick={() => confirm('通过', <>{r.approvalNo || r.approval_no || key} · {r.title}<br />{leavePeriod(r) && <>{leavePeriod(r)}<br /></>}{applicantNameOf(r)} · {getCurrentStepLabel(r)}{r.amount != null && <> · {money(r.amount)}</>}</>, note => approveAction(r, 'APPROVED', note), true)}
+                          onClick={() => confirm('通过', <>{r.approvalNo || r.approval_no || key} · {r.title}<br />{subject(r) && <>{subject(r)}<br /></>}{applicantNameOf(r)} · {getCurrentStepLabel(r)}{r.amount != null && <> · {money(r.amount)}</>}</>, note => approveAction(r, 'APPROVED', note), true)}
                         >
                           通过
                         </Button>
@@ -523,7 +500,7 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
                           danger
 
                           loading={actingKey === key}
-                          onClick={() => confirm('驳回', <>{r.approvalNo || r.approval_no || key} · {r.title}<br />{leavePeriod(r) && <>{leavePeriod(r)}<br /></>}{applicantNameOf(r)} · {getCurrentStepLabel(r)}{r.amount != null && <> · {money(r.amount)}</>}</>, note => approveAction(r, 'REJECTED', note), true)}
+                          onClick={() => confirm('驳回', <>{r.approvalNo || r.approval_no || key} · {r.title}<br />{subject(r) && <>{subject(r)}<br /></>}{applicantNameOf(r)} · {getCurrentStepLabel(r)}{r.amount != null && <> · {money(r.amount)}</>}</>, note => approveAction(r, 'REJECTED', note), true)}
                         >
                           驳回
                         </Button>

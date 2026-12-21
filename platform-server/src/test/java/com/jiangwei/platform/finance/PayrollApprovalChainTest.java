@@ -99,7 +99,7 @@ class PayrollApprovalChainTest {
             assertEquals("李明", result.get("deptApproverName"));
             assertEquals("陈静", result.get("financeApproverName"));
             verify(jdbc).update(contains("direct_approver_employee_id"), any(Object[].class));
-            verify(audit).log(eq("PAYROLL_CREATE"), eq("fin.payroll_adjustment"), eq(66L),
+            verify(audit).logStrict(eq("PAYROLL_CREATE"), eq("fin.payroll_adjustment"), eq(66L),
                     contains("status=PENDING_DIRECT_MANAGER"));
         }
     }
@@ -189,7 +189,7 @@ class PayrollApprovalChainTest {
             Map<String, Object> result = service.directApproveAdjustment(1L);
             assertEquals("PENDING_DEPT_MANAGER", result.get("status"));
             assertEquals("刘建国", result.get("directApprovedBy"));
-            verify(audit).log(eq("PAYROLL_DIRECT_APPROVE"), eq("fin.payroll_adjustment"), eq(1L),
+            verify(audit).logStrict(eq("PAYROLL_DIRECT_APPROVE"), eq("fin.payroll_adjustment"), eq(1L),
                     contains("after=status=PENDING_DEPT_MANAGER"));
         }
     }
@@ -209,7 +209,7 @@ class PayrollApprovalChainTest {
             Map<String, Object> result = service.deptApproveAdjustment(1L);
             assertEquals("PENDING_FINANCE", result.get("status"));
             assertEquals(true, result.get("adminFallback"));
-            verify(audit).log(eq("PAYROLL_DEPT_APPROVE"), eq("fin.payroll_adjustment"), eq(1L),
+            verify(audit).logStrict(eq("PAYROLL_DEPT_APPROVE"), eq("fin.payroll_adjustment"), eq(1L),
                     contains("管理员兜底"));
         }
     }
@@ -229,7 +229,7 @@ class PayrollApprovalChainTest {
             Map<String, Object> result = service.directRejectAdjustment(1L, "金额有误");
             assertEquals("REJECTED", result.get("status"));
             assertEquals("金额有误", result.get("rejectReason"));
-            verify(audit).log(eq("PAYROLL_DIRECT_REJECT"), eq("fin.payroll_adjustment"), eq(1L),
+            verify(audit).logStrict(eq("PAYROLL_DIRECT_REJECT"), eq("fin.payroll_adjustment"), eq(1L),
                     contains("金额有误"));
         }
         // 财务不能越过直属/部门节点直接审批
@@ -275,6 +275,7 @@ class PayrollApprovalChainTest {
         assertEquals("2026-12-04", schedule.get("reviewDate"));
         assertEquals("2026-12-05", schedule.get("payDate"));
         assertEquals(true, schedule.get("companyWide"));
-        assertEquals(true, schedule.get("demoMode"));
+        assertEquals(false, schedule.get("demoMode"));
+        assertEquals(true, schedule.get("receiptRequired"));
     }
 }

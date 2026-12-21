@@ -1,4 +1,4 @@
-import { canReviewPeriod, matchesPreview } from '@/utils/payrollReview';
+import { canReviewPeriod, matchesPreview, reviewLines, sameRecipients } from '@/utils/payrollReview';
 import { useSearchParams } from 'react-router-dom';
 import { useDecision } from '@/components/enterprise/Decision';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -33,7 +33,7 @@ const BATCH_STATUS: Record<string, { color: string; label: string }> = {
   PENDING_FINANCE: { color: 'orange', label: '待财务审核' },
   PENDING_MANAGEMENT: { color: 'blue', label: '待管理层' },
   APPROVED: { color: 'blue', label: '已批准待投送' },
-  DISPATCHED: { color: 'purple', label: '已投送待发放' },
+  DISPATCHED: { color: 'purple', label: '已投送，待回执' },
   PAID: { color: 'green', label: '已发放' },
   REJECTED: { color: 'red', label: '已驳回' },
   CANCELLED: { color: 'default', label: '已取消' },
@@ -119,6 +119,10 @@ export default function PayrollPaymentPage() {
   const [actingKey, setActingKey] = useState<string | null>(null);
   const [detail, setDetail] = useState<any>(null);
   const [reasonModal, setReasonModal] = useState<{ action: ReasonAction; batch: any } | null>(null);
+  const [receipt, setReceipt] = useState<any>(null);
+  const [receiptNo, setReceiptNo] = useState('');
+  const [paid, setPaid] = useState('');
+  const [receiptError, setReceiptError] = useState('');
   const [reason, setReason] = useState('');
 
   const [revision, reload] = useState(0);
@@ -131,6 +135,7 @@ export default function PayrollPaymentPage() {
     setReasonModal(null);
     setChecked(false);
     setDetail(null);
+    setReceipt(null);
     setData(null);
     payrollApi.overview(requested || undefined)
       .then(res => { if (active) setData(res.data.data); })
@@ -140,7 +145,8 @@ export default function PayrollPaymentPage() {
   }, [requested, revision, message]);
 
   const monthValue: string = data?.month || currentMonth();
-  const periodReady = !loading && canReviewPeriod(targetMonth, data);
+  const evidenceSupported = data?.schedule?.receiptRequired === true;
+  const periodReady = !loading && evidenceSupported && canReviewPeriod(targetMonth, data);
   const candidates: any[] = data?.candidates || [];
 
   const groups = useMemo(() => {
@@ -213,7 +219,7 @@ export default function PayrollPaymentPage() {
     [batches, monthValue],
   );
   const activeBatch = periodBatches.find((b) =>
-    ['DRAFT', 'PENDING_FINANCE', 'APPROVED'].includes(upper(b.status)),
+    ['DRAFT', 'PENDING_FINANCE', 'APPROVED', 'DISPATCHED'].includes(upper(b.status)),
   );
   const pendingReviewBatches = periodBatches.filter((b) => upper(b.status) === 'PENDING_FINANCE');
   const pendingPayBatches = periodBatches.filter((b) =>
@@ -233,12 +239,12 @@ export default function PayrollPaymentPage() {
   const companyWide = asBool(pickValue(scheduleRaw, 'companyWide', 'company_wide'), true);
   const demoMode = asBool(pickValue(scheduleRaw, 'demoMode', 'demo_mode'), true);
 
-  const demoCtaLabel =
+  const batchCtaLabel =
     upper(activeBatch?.status) === 'DRAFT'
       ? '核对已有草稿'
       : activeBatch
-        ? '演示确认 · 查看批次'
-        : '演示确认 · 生成并提交';
+        ? '查看进行中批次'
+        : '核对明细 · 生成并提交';
 
   const latestBatch = periodBatches[0];
   const latestStatus = upper(latestBatch?.status);
@@ -278,7 +284,7 @@ export default function PayrollPaymentPage() {
     setConfirmOpen(true);
   };
 
-  const confirmDemo = async () => {
+  const confirmBatch = async () => {
     if (!periodReady || actingKey) return;
     if (!canFinance) {
       message.warning('仅财务/ADMIN 可确认、审核与发放工资');
@@ -292,14 +298,15 @@ export default function PayrollPaymentPage() {
     setActingKey('demo');
     try {
       if (activeBatch && upper(activeBatch.status) === 'DRAFT') {
-        await payrollApi.submitBatch(activeBatch.id);
-        message.success('批次已提交财务审核');
+        message.warning('请先打开已有草稿，核对人员和来源后再提交');
+        return;
       } else if (activeBatch) {
         message.info('当前期间已有进行中批次，请在批次表中处理');
         setConfirmOpen(false);
         return;
       } else {
-        const createdRes = await payrollApi.createBatch(data?.month);
+        const preview = reviewLines(candidates);
+        const createdRes = await payrollApi.createBatch(data?.month, preview);
         const result = createdRes.data.data || {};
         if (result.created === false) {
           message.warning(result.reason || '没有可支付的已审批工资调整');
@@ -324,7 +331,14 @@ export default function PayrollPaymentPage() {
             load();
             return;
           }
-          await payrollApi.submitBatch(batchId);
+          const draft = (await payrollApi.batch(batchId)).data.data;
+          if (!draft || draft.status !== 'DRAFT' || !sameMonth(draft.period_month, targetMonth)
+              || !sameRecipients(candidates, draft.lines || [])) {
+            message.warning('草稿明细与已核对的收款人或来源不一致。未送审，请查看草稿。');
+            load();
+            return;
+          }
+          await payrollApi.submitBatch(batchId, preview);
           message.success(`已生成批次 ${batchNo} 并提交财务审核`);
         } else {
           message.success(`已生成批次 ${batchNo}（状态：${BATCH_STATUS[resultStatus]?.label || resultStatus}）`);
@@ -433,6 +447,24 @@ export default function PayrollPaymentPage() {
     }
   };
 
+  const registerReceipt = async () => {
+    if (!periodReady || !receipt || actingKey) return;
+    if (!receiptNo.trim() || !/^\d+(?:\.\d{1,2})?$/.test(paid) || Number(paid) !== Number(receipt.total_amount)) {
+      setReceiptError('请核对回执编号和实付金额，金额必须与批次一致。');
+      return;
+    }
+    setActingKey('receipt-' + receipt.id);
+    try {
+      const response = await payrollApi.markBatchPaid(receipt.id, receiptNo.trim(), paid);
+      if (response.data.data?.status !== 'PAID') throw new Error('未返回已登记状态');
+      message.success('已登记支付回执，可在批次明细重查');
+      setReceipt(null);
+      load();
+    } catch (e: any) {
+      setReceiptError(apiError(e, '未确认登记结果，请重查原批次，勿重复发放。'));
+    } finally { setActingKey(null); }
+  };
+
   const renderBatchActions = (b: any) => {
     const st = upper(b.status);
     const keyBase = `${b.id}`;
@@ -447,9 +479,9 @@ export default function PayrollPaymentPage() {
             type="primary"
             icon={<ThunderboltOutlined />}
             loading={actingKey === `submit-${keyBase}`}
-            onClick={() => confirm('提交审核', <>{targetMonth} 工资批次 {b.batch_no || b.id} · ¥{fmtMoney(b.total_amount)}</>, () => runBatchAction(`submit-${keyBase}`, () => payrollApi.submitBatch(b.id), '批次已提交财务审核'))}
+            onClick={() => openDetail(b.id)}
           >
-            提交
+            核对后提交
           </Button>
         )}
         {st === 'PENDING_FINANCE' && batchActionAllowed(b, 'approve') && (
@@ -494,12 +526,9 @@ export default function PayrollPaymentPage() {
             size="small"
             type="primary"
             icon={<CheckCircleOutlined />}
-            loading={actingKey === `markPaid-${keyBase}`}
-            onClick={() =>
-              confirm('标记已发放', <>{targetMonth} 工资批次 {b.batch_no || b.id} · ¥{fmtMoney(b.total_amount)}</>, () => runBatchAction(`markPaid-${keyBase}`, () => payrollApi.markBatchPaid(b.id), '已标记发放'))
-            }
+            onClick={() => { setReceipt(b); setReceiptNo(''); setPaid(''); setReceiptError(''); }}
           >
-            标记已发
+            登记回执
           </Button>
         )}
         {st === 'DISPATCHED' && batchActionAllowed(b, 'fail') && (
@@ -552,23 +581,24 @@ export default function PayrollPaymentPage() {
 
       <div className="my-3" role="status">请求期间 {targetMonth}　实际期间 {data?.month || '—'}　来源 工资调整及支付批次</div>
       {!loading && !periodReady && <Alert type="warning" showIcon
-        message={data ? '回退或期间不一致，仅供查阅。请明确选择支付期间后重新核对。' : '本次查询未成功，禁止提交批次。'}
+        message={data ? (!evidenceSupported ? '当前服务不支持逐笔核对和回执登记，工资批次仅供查阅。' : '回退或期间不一致，仅供查阅。请明确选择支付期间后重新核对。') : '本次查询未成功，禁止提交批次。'}
         action={<Button onClick={load}>重新查询</Button>} />}
       <Alert
         className="!mt-4"
         type="warning"
         showIcon
         icon={<ThunderboltOutlined />}
-        message={demoMode ? '演示排期放开日期限制，操作会写入批次记录' : '请按排期核对批次及支付范围'}
+        message="工资处理只登记批次和回执，不连接银行。请核对来源、收款人和金额。"
         description={
           <div className="text-sm leading-7">
             <div>
-              <strong>每月 4 日审核、5 日全公司统一发放。</strong>
+              <strong>参考排期为每月 4 日审核、5 日发放。</strong>
+              {Number(data?.excludedDemoCount) > 0 && <div>已排除 {data.excludedDemoCount} 笔带演示标识的调整，不计入待付。</div>}
             </div>
             <div>
               审核日：<strong>{reviewDate}</strong>；发放日：<strong>{payDate}</strong>；发放范围：
               <strong>{companyWide ? '全公司' : '按范围'}</strong>；当前期间：<strong>{monthValue}</strong>；
-              排期模式：<strong>{demoMode ? '演示环境（放开日期限制）' : '正式排期'}</strong>。
+              排期模式：<strong>{demoMode ? '演示环境（放开日期限制）' : '参考排期'}</strong>。
             </div>
             <div>
               请核实期间、金额和批次。提交审核不代表已发放。
@@ -584,7 +614,7 @@ export default function PayrollPaymentPage() {
               disabled={!canFinance || !periodReady || !!actingKey || (!activeBatch && totalAmount <= 0)}
               onClick={openConfirm}
             >
-              {demoCtaLabel}
+              {batchCtaLabel}
             </Button>
           </Tooltip>
         }
@@ -626,14 +656,14 @@ export default function PayrollPaymentPage() {
             { title: '提交财务审核', description: '生成或提交批次' },
             { title: '财务审核', description: '审核通过或驳回' },
             { title: '投送财会', description: '全公司统一发放' },
-            { title: '标记已发', description: '确认发放完成' },
+            { title: '登记回执', description: '确认发放完成' },
           ]}
         />
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
           <Tag color="blue">每月 4 日审核</Tag>
           <Tag color="green">每月 5 日全公司发放</Tag>
           <Tag>{companyWide ? '全公司统一支付' : '按范围支付'}</Tag>
-          <Tag color={demoMode ? 'purple' : 'default'}>{demoMode ? '演示模式：放开日期限制' : '正式排期'}</Tag>
+          <Tag color={demoMode ? 'purple' : 'default'}>{demoMode ? '演示模式：放开日期限制' : '参考排期'}</Tag>
           <span>
             当前期间 {monthValue} · 审核日 {reviewDate} · 发放日 {payDate}
           </span>
@@ -726,7 +756,7 @@ export default function PayrollPaymentPage() {
         />
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
           <div className="text-xs text-slate-500">
-            固定规则：每月 4 日审核、5 日全公司发放。已批准未纳入批次的调整会出现在本确认表，确认后生成/提交批次。
+            仅列出已批准且尚未进入批次的调整。生成后将按来源单、员工和金额再次核对。
           </div>
           <Button
             type="primary"
@@ -734,7 +764,7 @@ export default function PayrollPaymentPage() {
             disabled={!canFinance || !periodReady || !!actingKey || (!activeBatch && totalAmount <= 0)}
             onClick={openConfirm}
           >
-            {demoCtaLabel}
+            {batchCtaLabel}
           </Button>
         </div>
       </Card>
@@ -748,7 +778,7 @@ export default function PayrollPaymentPage() {
         <Table
           size="small"
           rowKey="id"
-          dataSource={batches}
+          dataSource={periodBatches}
           pagination={false}
           scroll={{ x: 1200 }}
           locale={{ emptyText: '暂无支付批次' }}
@@ -772,7 +802,7 @@ export default function PayrollPaymentPage() {
                 );
               },
             },
-            { title: '人数', dataIndex: 'line_count', width: 80, align: 'right' },
+            { title: '笔数', dataIndex: 'line_count', width: 80, align: 'right' },
             {
               title: '金额',
               dataIndex: 'total_amount',
@@ -787,6 +817,7 @@ export default function PayrollPaymentPage() {
               render: (v: string, r: any) => (
                 <div className="leading-5">
                   <div>{batchStatusTag(v)}</div>
+                  {v === 'PAID' && <div className="text-xs">{r.receipt_reference ? '回执已登记' : '历史记录未附回执'}</div>}
                   {r.reject_reason && <div className="text-[11px] text-red-500">驳回：{r.reject_reason}</div>}
                   {r.failed_reason && <div className="text-[11px] text-red-500">失败：{r.failed_reason}</div>}
                   {r.cancel_reason && <div className="text-[11px] text-slate-400">取消：{r.cancel_reason}</div>}
@@ -804,10 +835,10 @@ export default function PayrollPaymentPage() {
       </Card>
 
       <Modal
-        title="演示确认 · 工资支付"
+        title="核对明细 · 工资支付"
         open={confirmOpen}
         onCancel={() => setConfirmOpen(false)}
-        onOk={confirmDemo}
+        onOk={confirmBatch}
         okText={upper(activeBatch?.status) === 'DRAFT' ? '确认提交批次' : '确认生成并提交'}
         cancelText="取消"
         confirmLoading={actingKey === 'demo'}
@@ -818,7 +849,7 @@ export default function PayrollPaymentPage() {
           className="!mb-3"
           type="warning"
           showIcon
-          message={demoMode ? '演示排期放开日期限制，操作会写入批次记录' : '请按排期核对批次及支付范围'}
+          message="本次仅生成工资批次并提交财务审核，不执行转账。"
         />
         <Descriptions size="small" column={2} bordered>
           <Descriptions.Item label="请求期间">{targetMonth}</Descriptions.Item>
@@ -884,18 +915,31 @@ export default function PayrollPaymentPage() {
         />
       </Modal>
 
+      <Modal title="登记工资支付回执" open={!!receipt} onCancel={() => !actingKey && setReceipt(null)}
+        okText="确认登记" onOk={registerReceipt} confirmLoading={!!actingKey} maskClosable={false}>
+        <p>请对照已完成的银行回单或财务凭证填写，本操作不会发起转账。</p>
+        <p className="my-3">{targetMonth} · {receipt?.batch_no} · 应付 ¥{fmtMoney(receipt?.total_amount)}</p>
+        <label>回执编号<Input maxLength={120} value={receiptNo} onChange={e => setReceiptNo(e.target.value)} /></label>
+        <label>回执实付金额（元）<Input inputMode="decimal" value={paid} onChange={e => setPaid(e.target.value)} /></label>
+        {receiptError && <Alert showIcon type="error" message={receiptError} />}
+      </Modal>
+
       <Modal
         title={detail?.batch_no || '批次明细'}
         open={!!detail}
         onCancel={() => setDetail(null)}
-        footer={null}
+        footer={detail?.status === 'DRAFT' && batchActionAllowed(detail, 'submit')
+          ? <Button type="primary" onClick={() => confirm('提交审核',
+              <>{detail.batch_no} · {detail.lines.length} 笔 · ¥{fmtMoney(detail.total_amount)}<br />请逐笔核对收款人、来源单与金额。</>,
+              () => runBatchAction('submit-' + detail.id, () => payrollApi.submitBatch(detail.id, reviewLines(detail.lines)), '已提交财务审核'))}>核对明细并提交</Button>
+          : null}
         width={960}
       >
         {detail && (
           <>
             <Descriptions size="small" column={3} bordered>
               <Descriptions.Item label="期间">{String(detail.period_month || '').slice(0, 7)}</Descriptions.Item>
-              <Descriptions.Item label="人数">{detail.line_count}</Descriptions.Item>
+              <Descriptions.Item label="笔数">{detail.line_count}</Descriptions.Item>
               <Descriptions.Item label="金额">¥{fmtMoney(detail.total_amount)}</Descriptions.Item>
               <Descriptions.Item label="状态" span={3}>
                 {batchStatusTag(detail.status)}
@@ -908,8 +952,11 @@ export default function PayrollPaymentPage() {
               <Descriptions.Item label="投送时间">{formatTime(detail.dispatched_at) || '—'}</Descriptions.Item>
               <Descriptions.Item label="发放确认人">{detail.paid_by || '—'}</Descriptions.Item>
               <Descriptions.Item label="发放确认时间">{formatTime(detail.paid_at) || '—'}</Descriptions.Item>
-              <Descriptions.Item label="驳回原因">{detail.reject_reason || '—'}</Descriptions.Item>
+              <Descriptions.Item label="处理说明">{detail.reject_reason || detail.failed_reason || detail.cancel_reason || '—'}</Descriptions.Item>
+              <Descriptions.Item label="回执编号">{detail.receipt_reference || (detail.status === 'PAID' ? '历史记录未附回执' : '尚未登记')}</Descriptions.Item>
+              <Descriptions.Item label="实付金额">{detail.receipt_amount != null ? fmtMoney(detail.receipt_amount) : '—'}</Descriptions.Item>
             </Descriptions>
+            {detail.archived && <Alert message="以下为释放前的明细快照，不再占用待支付调整单。" type="info" />}
             <Table
               className="mt-3"
               size="small"
@@ -921,6 +968,7 @@ export default function PayrollPaymentPage() {
                 { title: '大区', dataIndex: 'region_name', width: 120 },
                 { title: '部门', dataIndex: 'department_name', width: 140 },
                 { title: '人员', dataIndex: 'employee_name', width: 110 },
+                { title: '调整单号', dataIndex: 'adjustment_no', width: 180 },
                 { title: '收款人', dataIndex: 'payee', width: 110 },
                 {
                   title: '类别',

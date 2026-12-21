@@ -115,8 +115,17 @@ public class OaRequestService {
             }
         }
 
+        if (!fullScope) {
+            where.append("""
+                     AND (r.request_type <> 'SALARY_ADJUST' OR r.applicant_id = ?
+                          OR EXISTS (SELECT 1 FROM oa.request_step t WHERE t.request_id = r.id AND t.approver_id = ?))
+                    """);
+            params.add(userId);
+            params.add(employeeId);
+        }
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT r.*,
+                       (SELECT p.name FROM org.position p WHERE p.id = r.target_position_id) AS target_position_name,
                        (SELECT s.step_role FROM oa.request_step s
                         WHERE s.request_id = r.id AND s.step_no = r.current_step ORDER BY s.id LIMIT 1) AS current_step_role,
                        (SELECT s.approver FROM oa.request_step s
@@ -126,28 +135,44 @@ public class OaRequestService {
                 FROM oa.request r
                 """ + where + " ORDER BY r.submitted_at DESC, r.id DESC", params.toArray());
         // Keep comments private to the applicant. Department scope alone does not grant access.
-        Map<Long, Map<String, Object>> ownLeaves = new LinkedHashMap<>();
+        Map<Long, Map<String, Object>> ownRequests = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
             row.remove("submission_key");
             boolean own = Long.valueOf(userId).equals(asLong(row.get("applicant_id")));
             boolean self = own || (employeeId != null && employeeId.equals(asLong(row.get("applicant_employee_id"))));
             boolean assigned = employeeId != null && employeeId.equals(asLong(row.get("current_approver_id")));
             row.put("can_approve", "PENDING".equals(row.get("status")) && !self && (assigned || "ADMIN".equals(role)));
-            if (own && "LEAVE".equals(row.get("request_type"))) {
-                ownLeaves.put(asLong(row.get("id")), row);
+            if (own) {
+                ownRequests.put(asLong(row.get("id")), row);
             }
         }
-        if (!ownLeaves.isEmpty()) {
+        if (!ownRequests.isEmpty()) {
             Map<Long, List<Map<String, Object>>> history = new LinkedHashMap<>();
             for (Map<String, Object> step : jdbcTemplate.queryForList("""
                     SELECT s.request_id, s.step_no, s.step_role, s.approver, s.status, s.comment, s.decided_at
                     FROM oa.request_step s JOIN oa.request r ON r.id = s.request_id
-                    WHERE r.applicant_id = ? AND r.request_type = 'LEAVE' AND s.decided_at IS NOT NULL
+                    WHERE r.applicant_id = ? AND s.decided_at IS NOT NULL
                     ORDER BY s.request_id, s.step_no
                     """, userId)) {
                 history.computeIfAbsent(asLong(step.get("request_id")), k -> new ArrayList<>()).add(step);
             }
-            ownLeaves.forEach((id, row) -> row.put("history", history.getOrDefault(id, List.of())));
+            ownRequests.forEach((id, row) -> row.put("history", history.getOrDefault(id, List.of())));
+            // 仅向申请人返回本人调整单的业务号和当前状态，不暴露批次内其他员工及金额。
+            if (ownRequests.values().stream().anyMatch(row -> "SALARY_ADJUST".equals(row.get("request_type")))) {
+                for (var adjustment : jdbcTemplate.queryForList("""
+                        SELECT r.id AS request_id, a.adjustment_no, a.status AS adjustment_status, b.status AS batch_status,
+                               (b.status = 'PAID' AND b.receipt_reference IS NOT NULL AND b.receipt_amount = b.total_amount)
+                                   AS receipt_recorded
+                        FROM oa.request r JOIN fin.payroll_adjustment a ON a.source_type = 'OA'
+                            AND a.source_id = r.id AND a.employee_id = r.applicant_employee_id
+                        LEFT JOIN fin.payroll_batch_line l ON l.source_type = 'ADJUSTMENT' AND l.source_id = a.id
+                        LEFT JOIN fin.payroll_batch b ON b.id = l.batch_id
+                        WHERE r.applicant_id = ? AND r.request_type = 'SALARY_ADJUST'
+                        """, userId)) {
+                    var request = ownRequests.get(asLong(adjustment.get("request_id")));
+                    if (request != null) request.put("payroll", adjustment);
+                }
+            }
         }
         return rows;
     }
@@ -314,11 +339,11 @@ public class OaRequestService {
         int totalSteps = route.size();
 
         UUID submissionKey = null;
-        if ("LEAVE".equals(type) && body.get("submissionKey") != null) {
+        if (body.get("submissionKey") != null) {
             try {
                 submissionKey = UUID.fromString(text(body.get("submissionKey")));
             } catch (IllegalArgumentException e) {
-                throw bad("请假提交标识无效");
+                throw bad("申请提交标识无效");
             }
         }
         Long id;
@@ -342,10 +367,18 @@ public class OaRequestService {
             if (submissionKey == null) throw duplicate;
             Map<String, Object> previous = jdbcTemplate.queryForMap("""
                     SELECT id, request_no AS "requestNo", status, total_steps AS steps,
-                           (title = ? AND coalesce(content, '') = ? AND start_date = ? AND end_date = ?
-                            AND days = CAST(? AS NUMERIC(6,1))) AS matches
+                           (request_type = ? AND title = ? AND coalesce(content, '') = ?
+                            AND start_date IS NOT DISTINCT FROM ?::date AND end_date IS NOT DISTINCT FROM ?::date
+                            AND days IS NOT DISTINCT FROM ?::numeric
+                            AND target_position_id IS NOT DISTINCT FROM ?::bigint
+                            AND target_job_level IS NOT DISTINCT FROM ?::varchar
+                            AND target_amount IS NOT DISTINCT FROM ?::numeric
+                            AND adjustment_type IS NOT DISTINCT FROM ?::varchar
+                            AND period_month IS NOT DISTINCT FROM ?::date
+                            AND permission_code IS NOT DISTINCT FROM ?::varchar) AS matches
                     FROM oa.request WHERE applicant_id = ? AND submission_key = ?
-                    """, title, content, startDate, endDate, days, userId, submissionKey);
+                    """, type, title, content, startDate, endDate, days, targetPositionId, targetJobLevel,
+                    targetAmount, adjustmentType, periodMonth, permissionCode, userId, submissionKey);
             if (!Boolean.TRUE.equals(previous.remove("matches"))) {
                 throw conflict("提交标识已用于其他申请，请重新发起");
             }
@@ -365,7 +398,7 @@ public class OaRequestService {
                     VALUES (?, ?, ?, ?, ?, 'PENDING')
                     """, id, stepNo++, person.get("stepType"), person.get("approverId"), person.get("approverName"));
         }
-        auditLogService.log("OA_SUBMIT", "oa.request", id,
+        auditLogService.logStrict("OA_SUBMIT", "oa.request", id,
                 "提交" + type + "申请：" + title + "，审批步数：" + totalSteps);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
@@ -383,6 +416,7 @@ public class OaRequestService {
             throw bad("审批决定只能是 APPROVED 或 REJECTED");
         }
         String safeComment = comment == null ? "" : comment.trim();
+        if ("REJECTED".equals(normalizedDecision) && safeComment.isBlank()) throw bad("请说明驳回原因和补充要求");
         if (safeComment.length() > 500) {
             throw bad("审批意见不能超过 500 个字");
         }
@@ -420,6 +454,9 @@ public class OaRequestService {
                 : String.valueOf(StpUtil.getSession().get("displayName") == null
                     ? StpUtil.getSession().get("username") : StpUtil.getSession().get("displayName"));
 
+        if (actor != null && !"ACTIVE".equals(actor.get("status"))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前员工已停用，请由人事核实审批人");
+        }
         Object approverIdObj = step.get("approver_id");
         if (approverIdObj != null) {
             long expected = ((Number) approverIdObj).longValue();
@@ -512,7 +549,7 @@ public class OaRequestService {
                 + (adminFallback ? "；管理员代录股东会决议（虚拟步骤）" : "")
                 + (writeback == null || writeback.type() == null ? ""
                     : "；writeback=" + writeback.type() + ":" + writeback.refId() + ":" + writeback.status());
-        auditLogService.log("OA_APPROVE", "oa.request", id, auditMessage);
+        auditLogService.logStrict("OA_APPROVE", "oa.request", id, auditMessage);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
         result.put("status", resultStatus);
@@ -609,7 +646,7 @@ public class OaRequestService {
                 : String.valueOf(targetPosition.get("name"));
         String detail = "晋升回写：岗位 " + beforePositionId + "→" + targetPositionId + "（" + positionName
                 + "），职级 " + beforeJobLevel + "→" + targetJobLevel;
-        auditLogService.log("OA_PROMOTION_WRITEBACK", "org.employee", employeeId,
+        auditLogService.logStrict("OA_PROMOTION_WRITEBACK", "org.employee", employeeId,
                 "OA晋升 " + row.get("request_no") + "：beforePosition=" + beforePositionId
                         + ",beforeJobLevel=" + beforeJobLevel + "; afterPosition=" + targetPositionId
                         + ",afterJobLevel=" + targetJobLevel + "; historyId=" + historyId
@@ -687,7 +724,7 @@ public class OaRequestService {
         String detail = (existed ? "工资调整单已存在：" : "已生成工资调整单：") + adjustmentNo
                 + "（" + adjustmentType + "，" + period + "，" + signedAmount.toPlainString()
                 + "，状态 " + adjustmentStatus + "，sourceType=OA，sourceId=" + requestId + "）";
-        auditLogService.log("OA_SALARY_WRITEBACK", "fin.payroll_adjustment", adjustmentId,
+        auditLogService.logStrict("OA_SALARY_WRITEBACK", "fin.payroll_adjustment", adjustmentId,
                 "OA调薪 " + row.get("request_no") + "：before=none; after=id=" + adjustmentId
                         + ",no=" + adjustmentNo + ",status=" + adjustmentStatus
                         + ",type=" + adjustmentType + ",amount=" + signedAmount.toPlainString()
@@ -699,7 +736,7 @@ public class OaRequestService {
         String detail = "请假记录：" + displayDate(row.get("start_date")) + " 至 "
                 + displayDate(row.get("end_date")) + "，共 " + displayNumber(row.get("days"))
                 + " 天（无考勤表，仅写入 OA 审批结果与审计，不生成考勤）";
-        auditLogService.log("OA_LEAVE_RECORD", "oa.request", requestId,
+        auditLogService.logStrict("OA_LEAVE_RECORD", "oa.request", requestId,
                 "OA请假 " + row.get("request_no") + " 终审通过：" + detail);
         return new Writeback("LEAVE_RECORD", null, "RECORDED", detail);
     }
@@ -708,14 +745,14 @@ public class OaRequestService {
         String code = nullableUpper(row.get("permission_code"));
         String detail = (code == null ? "未提供权限码" : "权限码 " + code)
                 + " 的权限申请审批通过；当前无统一权限授权机制，仅记录审批结果，未实际授权";
-        auditLogService.log("OA_PERMISSION_RECORD", "oa.request", requestId,
+        auditLogService.logStrict("OA_PERMISSION_RECORD", "oa.request", requestId,
                 "OA权限申请 " + row.get("request_no") + " 终审通过：" + detail);
         return new Writeback("PERMISSION_RECORD", null, "RECORDED", detail);
     }
 
     private Writeback writebackOther(Map<String, Object> row, long requestId) {
         String detail = "其他行政事项终审通过，仅记录 OA 审批结果";
-        auditLogService.log("OA_OTHER_RECORD", "oa.request", requestId,
+        auditLogService.logStrict("OA_OTHER_RECORD", "oa.request", requestId,
                 "OA其他申请 " + row.get("request_no") + " 终审通过：" + detail);
         return new Writeback("RECORD_ONLY", null, "RECORDED", detail);
     }
@@ -809,6 +846,7 @@ public class OaRequestService {
             if (days == null) {
                 days = BigDecimal.valueOf(span);
             }
+            if (days.stripTrailingZeros().scale() > 1) throw bad("请假天数最多保留一位小数");
             if (days.compareTo(BigDecimal.ZERO) <= 0) {
                 throw bad("请假天数必须大于 0");
             }

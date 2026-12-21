@@ -1,6 +1,6 @@
-import { useEffect, useState, useRef } from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
-import { allows, rolesFor } from '@/utils/navigation';
+import { useEffect, useState } from 'react';
+import { Routes, Route, Navigate, useLocation, matchPath } from 'react-router-dom';
+import { allows, rolesFor, destinations } from '@/utils/navigation';
 import { Link } from 'react-router-dom';
 import { Result, Spin } from 'antd';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -52,40 +52,39 @@ function PrivateRoute({ children }: { children: React.ReactNode }) {
 
 function RoleRoute({ roles, children }: { roles: string[]; children: React.ReactNode }) {
   const role = useAuthStore((s) => s.user?.role || '');
-  if (!allows(roles, role)) {
+  const pages = useAuthStore(s => s.user?.permissions?.pages);
+  const { pathname } = useLocation();
+  const route = destinations.find(d => matchPath(d.path, pathname));
+  if (!allows(roles, role) || (pages && (!route || !pages.includes(route.path)))) {
     return <Result status="403" title="无权访问此页面" subTitle="请从导航中选择当前角色可用的功能。" extra={<Link to="/">返回角色首页</Link>} />;
   }
   return <>{children}</>;
 }
 
-type VerifyStatus = 'pending' | 'ok' | 'fail';
-
-function RagRoute({ children }: { children: React.ReactNode }) {
-  const ragAuth = useAuthStore((s) => s.isAuthenticated());
-  const [status, setStatus] = useState<VerifyStatus>('pending');
-  const verifiedRef = useRef(false);
-
+function SessionGate({ children }: { children: React.ReactNode }) {
+  const [status, setStatus] = useState<'pending' | 'ok' | 'fail'>('pending');
+  const [attempt, setAttempt] = useState(0);
+  const token = useAuthStore(s => s.token);
   useEffect(() => {
-    if (!ragAuth) {
-      setStatus('fail');
-      return;
-    }
-    if (verifiedRef.current) return; // 同一会话只验证一次
-    verifiedRef.current = true;
-    authApi
-      .me()
-      .then(() => {
-        setStatus('ok');
-      })
-      .catch(() => {
-        // 401 已由拦截器处理；这里再清一遍本地状态
-        useAuthStore.getState().logout();
-        setStatus('fail');
-      });
-  }, [ragAuth]);
-
+    let active = true;
+    if (!token) return;
+    setStatus('pending');
+    authApi.me().then(({ data }) => {
+      if (!active || token !== useAuthStore.getState().token) return;
+      if (data.code === 401) { useAuthStore.getState().logout(); return; }
+      if (data.code !== 200 || !data.data?.role || !data.data.userId) throw Error('岗位信息不完整');
+      useAuthStore.getState().setAuth({ ...data.data, userId: Number(data.data.userId), token }, token);
+      setStatus('ok');
+    }).catch(e => {
+      if (!active) return;
+      if (e?.response?.status === 401 || e?.response?.data?.code === 401) useAuthStore.getState().logout();
+      else setStatus('fail');
+    });
+    return () => { active = false; };
+  }, [token, attempt]);
   if (status === 'pending') return <FullPageLoading />;
-  if (status === 'fail') return <Navigate to="/login" replace />;
+  if (status === 'fail') return <Result status="warning" title="暂时无法核实登录岗位" subTitle="请检查连接后重试。"
+    extra={<button onClick={() => setAttempt(n => n + 1)}>重新核实</button>} />;
   return <>{children}</>;
 }
 
@@ -103,7 +102,7 @@ export default function App() {
         path="/"
         element={
           <PrivateRoute>
-            <MainLayout />
+            <SessionGate><MainLayout /></SessionGate>
           </PrivateRoute>
         }
       >
@@ -119,33 +118,33 @@ export default function App() {
         <Route
           path="kb"
           element={
-            <RoleRoute roles={rolesFor('/kb')}><RagRoute>
+            <RoleRoute roles={rolesFor('/kb')}>
               <KnowledgeBasePage />
-            </RagRoute></RoleRoute>
+            </RoleRoute>
           }
         />
         <Route
           path="kb/:kbId/documents"
           element={
-            <RoleRoute roles={rolesFor('/kb/:kbId/documents')}><RagRoute>
+            <RoleRoute roles={rolesFor('/kb/:kbId/documents')}>
               <KbDocumentsPage />
-            </RagRoute></RoleRoute>
+            </RoleRoute>
           }
         />
         <Route
           path="eval"
           element={
-            <RoleRoute roles={rolesFor('/eval')}><RagRoute>
+            <RoleRoute roles={rolesFor('/eval')}>
               <EvalPage />
-            </RagRoute></RoleRoute>
+            </RoleRoute>
           }
         />
         <Route
           path="dashboard"
           element={
-            <RoleRoute roles={rolesFor('/dashboard')}><RagRoute>
+            <RoleRoute roles={rolesFor('/dashboard')}>
               <DashboardPage />
-            </RagRoute></RoleRoute>
+            </RoleRoute>
           }
         />
         <Route path="master-data" element={<PrivateRoute><RoleRoute roles={rolesFor('/master-data')}><MasterDataPage /></RoleRoute></PrivateRoute>} />

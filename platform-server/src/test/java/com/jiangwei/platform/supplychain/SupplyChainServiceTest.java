@@ -70,6 +70,14 @@ class SupplyChainServiceTest {
     }
 
     @Test
+    void refusesStockBeforeOrderConfirmation() {
+        when(jdbcTemplate.queryForList(contains("FROM sales.sales_order WHERE id = ? FOR UPDATE"), eq(9L)))
+                .thenReturn(List.of(Map.of("id", 9L, "status", "PENDING")));
+        org.junit.jupiter.api.Assertions.assertThrows(ResponseStatusException.class, () -> service.allocateFefo(9L));
+        verify(jdbcTemplate, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
     @DisplayName("FEFO：同一订单已有有效出库单时幂等返回，不重复扣库存")
     void allocateFefo_idempotentExistingDelivery() {
         Map<String, Object> order = map(
@@ -123,7 +131,7 @@ class SupplyChainServiceTest {
     void allocateFefo_nearExpiryBatchIsUsableAndDeductsSafely() {
         Map<String, Object> order = map(
                 "id", 1474L, "order_no", "ORD-B01-005", "product_id", 8L,
-                "quantity", 5, "status", "PENDING", "customer_name", "上海测试医院");
+                "quantity", 5, "status", "CONFIRMED", "customer_name", "上海测试医院");
         // 近效期、质量可用、锁定 2（可用 8），订单 5 可分配
         Map<String, Object> batch = map(
                 "id", 3L, "warehouse_id", 1L, "batch_no", "B-NEAR-001", "quantity", 10,
@@ -171,7 +179,7 @@ class SupplyChainServiceTest {
         assertTrue(candidateSql.contains("sc.recall_task"));
         assertTrue(candidateSql.contains("zone_type"));
 
-        verify(auditLogService).log(eq("FEFO_ALLOCATE"), eq("sc.outbound_delivery"), eq(100L),
+        verify(auditLogService).logStrict(eq("FEFO_ALLOCATE"), eq("sc.outbound_delivery"), eq(100L),
                 contains("FEFO 出库"));
     }
 
@@ -180,7 +188,7 @@ class SupplyChainServiceTest {
     void allocateFefo_insufficientStockConflict() {
         Map<String, Object> order = map(
                 "id", 1475L, "order_no", "ORD-B01-006", "product_id", 5L,
-                "quantity", 4, "status", "PENDING", "customer_name", "杭州某电商");
+                "quantity", 4, "status", "CONFIRMED", "customer_name", "杭州某电商");
         Map<String, Object> batch = map(
                 "id", 13L, "warehouse_id", 4L, "batch_no", "B20260220", "quantity", 2,
                 "locked_qty", 0, "unit_cost", new BigDecimal("6.00"),
@@ -206,7 +214,7 @@ class SupplyChainServiceTest {
     void allocateFefo_conditionalUpdateConflict() {
         Map<String, Object> order = map(
                 "id", 1476L, "order_no", "ORD-B01-007", "product_id", 5L,
-                "quantity", 1, "status", "PENDING", "customer_name", "深圳某连锁超市");
+                "quantity", 1, "status", "CONFIRMED", "customer_name", "深圳某连锁超市");
         Map<String, Object> batch = map(
                 "id", 13L, "warehouse_id", 4L, "batch_no", "B20260220", "quantity", 2,
                 "locked_qty", 0, "unit_cost", new BigDecimal("6.00"),
@@ -357,7 +365,7 @@ class SupplyChainServiceTest {
                 eq("HOLD"), eq("B20260399"));
         verify(jdbcTemplate).update(contains("UPDATE public.sc_inventory SET quality_status = ? WHERE batch_no = ?"),
                 eq("HOLD"), eq("B20260399"));
-        verify(auditLogService).log(eq("QUALITY_INSPECTION_CREATE"), eq("sc.quality_inspection"), eq(77L),
+        verify(auditLogService).logStrict(eq("QUALITY_INSPECTION_CREATE"), eq("sc.quality_inspection"), eq(77L),
                 contains("HOLD"));
     }
 
@@ -388,6 +396,6 @@ class SupplyChainServiceTest {
         assertEquals("已安排补货", result.get("handleReason"));
         verify(jdbcTemplate).update(contains("handled_by = ?, handled_at = now()"),
                 anyString(), eq("已安排补货"), eq(5L));
-        verify(auditLogService).log(eq("ALERT_ACK"), eq("sc.inventory_alert"), eq(5L), contains("已安排补货"));
+        verify(auditLogService).logStrict(eq("ALERT_ACK"), eq("sc.inventory_alert"), eq(5L), contains("已安排补货"));
     }
 }

@@ -38,6 +38,9 @@ import java.util.regex.Pattern;
 @Slf4j
 public class AuthController {
 
+    @org.springframework.beans.factory.annotation.Value("${platform.demo.allow-login:false}")
+    private boolean allowDemoLogin;
+
     private final SysUserRepository sysUserRepository;
     private final SalesRepRepository salesRepRepository;
     private final RegisterRateLimiter rateLimiter;
@@ -119,6 +122,7 @@ public class AuthController {
         }
 
         // 3) 演示账号（demo 兼容）
+        if (!allowDemoLogin) return loginFailed(req.getUsername(), "invalid_credentials");
         UserProfile profile = DEMO_USERS.get(req.getUsername());
         if (profile == null || !"demo123".equals(req.getPassword())) {
             return loginFailed(req.getUsername(), "invalid_credentials");
@@ -212,6 +216,7 @@ public class AuthController {
         data.put("displayName", StpUtil.getSession().get("displayName"));
         data.put("departmentId", StpUtil.getSession().get("departmentId"));
         data.put("role", StpUtil.getSession().get("role"));
+        data.put("permissions", WorkspacePermissions.forRole(String.valueOf(data.get("role"))));
         data.put("regionId", StpUtil.getSession().get("regionId"));
         data.put("repId", StpUtil.getSession().get("repId"));
         return ApiResponse.ok(data);

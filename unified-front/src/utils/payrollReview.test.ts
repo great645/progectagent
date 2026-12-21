@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canReviewPeriod, matchesPreview } from './payrollReview';
+import { canReviewPeriod, matchesPreview, sameRecipients } from './payrollReview';
 
 describe('工资批次提交前核对', () => {
   const month = '2026-09';
@@ -17,5 +17,24 @@ describe('工资批次提交前核对', () => {
       { status: 'PENDING_FINANCE' }, { total: undefined }]) {
       expect(matchesPreview({ ...draft, ...change }, month, 120, 2)).toBe(false);
     }
+  });
+});
+
+describe('工资来源与收款人逐笔核对', () => {
+  const preview = [
+    { adjustment_id: 1, employee_id: 7, employee_name: '员工甲', amount: '300.00' },
+    { adjustment_id: 2, employee_id: 8, employee_name: '员工乙', amount: '-20.00' },
+  ];
+  const lines = [
+    { source_id: 2, employee_id: 8, payee: '员工乙', amount: -20, source_type: 'ADJUSTMENT' },
+    { source_id: 1, employee_id: 7, payee: '员工甲', amount: 300, source_type: 'ADJUSTMENT' },
+  ];
+  it('不依赖行序，扣款方向与金额一致', () => expect(sameRecipients(preview, lines)).toBe(true));
+  it('拒绝总额相同的换人、调包、来源重复、方向变化或精度异常', () => {
+    for (const change of [{ employee_id: 9 }, { source_id: 1 }, { payee: '员工丙' },
+      { amount: 20 }, { amount: -20.001 }, { source_type: 'OTHER' }]) {
+      expect(sameRecipients(preview, [{ ...lines[0], ...change }, lines[1]])).toBe(false);
+    }
+    expect(sameRecipients(preview, [{ ...lines[0], amount: -10 }, { ...lines[1], amount: 290 }])).toBe(false);
   });
 });

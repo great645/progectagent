@@ -36,7 +36,7 @@ public class OrgService {
                    e.email, e.phone, e.job_level, e.employment_type, e.work_location,
                    c.name AS company_name, r.name AS region_name, d.name AS department_name,
                    d.code AS department_code, p.name AS position_name, t.name AS title_name,
-                   u.username AS login_name, m.name AS manager_name, m.employee_no AS manager_no
+                   u.username AS login_name, u.department_id AS account_department_code, m.name AS manager_name, m.employee_no AS manager_no
             FROM org.employee e
             LEFT JOIN org.company c ON c.id = e.company_id
             LEFT JOIN org.region r ON r.id = e.region_id
@@ -138,6 +138,7 @@ public class OrgService {
         Long companyId = num(body.get("companyId"), "公司");
         Long regionId = num(body.get("regionId"), "大区");
         Long departmentId = num(body.get("departmentId"), "部门");
+        if (departmentId == null) throw bad("请选择员工所属部门");
         Long positionId = num(body.get("positionId"), "岗位");
         Long titleId = num(body.get("titleId"), "职称");
         validateReference("org.company", companyId, "公司");
@@ -151,7 +152,9 @@ public class OrgService {
             validateEmployeeExists(managerId);
         }
         Long userId = num(body.get("userId"), "系统账号");
-        validateUserId(userId, null);
+        if (userId != null) {
+            throw bad("请先建立员工档案，再核对部门和姓名绑定现有账号");
+        }
 
         String jobLevel = nullableText(body.get("jobLevel"));
         if (jobLevel == null && positionId != null) {
@@ -178,7 +181,7 @@ public class OrgService {
         }
         Long id = jdbcTemplate.queryForObject(
                 "SELECT id FROM org.employee WHERE employee_no = ?", Long.class, employeeNo);
-        auditLogService.log("ORG_EMPLOYEE_CREATE", "org.employee", id,
+        auditLogService.logStrict("ORG_EMPLOYEE_CREATE", "org.employee", id,
                 "新增员工 " + employeeNo + " " + name);
         return employeeById(id);
     }
@@ -189,7 +192,7 @@ public class OrgService {
             throw bad("请求体不能为空");
         }
         List<Map<String, Object>> existingRows = jdbcTemplate.queryForList(
-                "SELECT * FROM org.employee WHERE id = ?", id);
+                "SELECT * FROM org.employee WHERE id = ? FOR UPDATE", id);
         if (existingRows.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "员工不存在");
         }
@@ -219,7 +222,13 @@ public class OrgService {
         }
         if (body.containsKey("userId")) {
             Long userId = num(body.get("userId"), "系统账号");
-            validateUserId(userId, id);
+            if (body.size() != 1 || userId == null || existing.get("user_id") != null) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "仅可单独绑定未关联的账号，不能在此解绑或替换");
+            }
+            var locked = jdbcTemplate.queryForList("SELECT id FROM public.sys_user WHERE id = ? FOR UPDATE", Long.class, userId);
+            if (locked.isEmpty() || availableAccounts(id).stream().noneMatch(a -> userId.equals(((Number) a.get("id")).longValue()))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "账号已绑定或姓名、在职状态、所属部门不匹配，请重新核对");
+            }
             addSet(sets, params, "user_id", userId);
         }
         if (body.containsKey("companyId")) {
@@ -234,6 +243,7 @@ public class OrgService {
         }
         if (body.containsKey("departmentId")) {
             Long departmentId = num(body.get("departmentId"), "部门");
+            if (departmentId == null) throw bad("请选择员工所属部门");
             validateReference("public.md_department", departmentId, "部门");
             addSet(sets, params, "department_id", departmentId);
         }
@@ -322,7 +332,11 @@ public class OrgService {
         if (updated != 1) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "员工更新失败，请刷新后重试");
         }
-        auditLogService.log("ORG_EMPLOYEE_UPDATE", "org.employee", id,
+        if (sets.containsKey("user_id")) {
+            auditLogService.logStrict("ORG_ACCOUNT_BIND", "org.employee", id,
+                    Map.of("message", "首次绑定系统账号", "accountId", sets.get("user_id")));
+        }
+        auditLogService.logStrict("ORG_EMPLOYEE_UPDATE", "org.employee", id,
                 "更新员工 " + existing.get("employee_no") + " 字段：" + String.join(",", sets.keySet()));
         return employeeById(id);
     }
@@ -344,28 +358,36 @@ public class OrgService {
 
     private void validateEmployeeExists(Long id) {
         Integer c = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM org.employee WHERE id = ?", Integer.class, id);
+                "SELECT COUNT(*) FROM org.employee WHERE id = ? AND status = 'ACTIVE' "
+                        + "AND (leave_date IS NULL OR leave_date > CURRENT_DATE)", Integer.class, id);
         if (c == null || c == 0) {
-            throw bad("直属上级不存在");
+            throw bad("请选择在职的直属上级");
         }
     }
 
-    private void validateUserId(Long userId, Long selfEmployeeId) {
-        if (userId == null) {
-            return;
-        }
-        Integer exists = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM public.sys_user WHERE id = ?", Integer.class, userId);
-        if (exists == null || exists == 0) {
-            throw bad("系统账号不存在");
-        }
-        long self = selfEmployeeId == null ? -1L : selfEmployeeId;
-        Integer bound = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM org.employee WHERE user_id = ? AND id <> ?",
-                Integer.class, userId, self);
-        if (bound != null && bound > 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "该账号已绑定其他员工");
-        }
+    public List<Map<String, Object>> availableAccounts(long employeeId) {
+        return jdbcTemplate.queryForList("""
+                SELECT u.id, u.username, u.display_name, d.name AS department_name
+                FROM org.employee e JOIN public.md_department d ON d.id = e.department_id
+                JOIN public.sys_user u ON u.department_id = d.code AND btrim(u.display_name) = btrim(e.name)
+                WHERE e.id = ? AND e.user_id IS NULL AND e.status = 'ACTIVE'
+                  AND (e.leave_date IS NULL OR e.leave_date > CURRENT_DATE)
+                  AND COALESCE(d.status, 'ACTIVE') = 'ACTIVE'
+                  AND NOT EXISTS (SELECT 1 FROM org.employee other WHERE other.user_id = u.id)
+                ORDER BY u.username
+                """, employeeId);
+    }
+
+    public List<Map<String, Object>> promotions(long employeeId) {
+        return jdbcTemplate.queryForList("""
+                SELECT r.request_no, r.finished_at, c.before_job_level, c.after_job_level,
+                       p.name AS before_position, q.name AS after_position
+                FROM org.employee_change c JOIN oa.request r ON r.id = c.source_id
+                LEFT JOIN org.position p ON p.id = c.before_position_id
+                LEFT JOIN org.position q ON q.id = c.after_position_id
+                WHERE c.employee_id = ? AND c.change_type = 'PROMOTION' AND c.source_type = 'OA'
+                ORDER BY c.id DESC
+                """, employeeId);
     }
 
     private void ensureNoManagerCycle(long employeeId, long managerId) {

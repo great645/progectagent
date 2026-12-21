@@ -59,7 +59,7 @@ class FinanceBatchLinkServiceTest {
             assertEquals(new BigDecimal("31.00"), result.get("costAmount"));
             verify(jdbc).update(contains("UPDATE sc.outbound_delivery SET invoice_id"), any(Object[].class));
             verify(jdbc).update(contains("UPDATE public.fin_invoice"), any(Object[].class));
-            verify(audit).log(eq("FIN_BATCH_LINK"), eq("sc.outbound_delivery"), eq(1L),
+            verify(audit).logStrict(eq("FIN_BATCH_LINK"), eq("sc.outbound_delivery"), eq(1L),
                     contains("costAmount=31.00"));
         }
     }

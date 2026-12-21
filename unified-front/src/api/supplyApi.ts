@@ -11,6 +11,10 @@ export const supplyApi = {
   release: (id: number) => request.post<ApiResponse<any>>(`/sc/inbound-receipts/${id}/release`),
   rejectReceipt: (id: number, reason: string) =>
     request.post<ApiResponse<any>>(`/sc/inbound-receipts/${id}/reject`, null, { params: { reason } }),
+  dispatchable: () => request.get<ApiResponse<any[]>>('/sc/fefo/orders'),
+  returns: () => request.get<ApiResponse<any[]>>('/sc/returns'),
+  handleReturn: (id: number, action: 'quarantine'|'inspect'|'dispose', body: object) =>
+    request.post<ApiResponse<any>>(`/sc/returns/${id}/${action}`, body),
   overview: () => request.get<ApiResponse<any>>('/sc/overview'),
   inventory: (expiringOnly = false) => request.get<ApiResponse<any[]>>('/sc/inventory', { params: { expiringOnly } }),
   trace: (batchNo: string) => request.get<ApiResponse<any>>(`/sc/trace/${encodeURIComponent(batchNo)}`),

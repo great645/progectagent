@@ -59,7 +59,7 @@ class FinanceApServiceTest {
             Map<String, Object> result = service.matchPayable(1L, body);
             assertEquals("MATCHED", result.get("matchStatus"));
             assertEquals(0, new BigDecimal("0.00").compareTo((BigDecimal) result.get("diffAmount")));
-            verify(audit).log(eq("AP_THREE_WAY_MATCH"), eq("fin.ap_payable"), eq(1L),
+            verify(audit).logStrict(eq("AP_THREE_WAY_MATCH"), eq("fin.ap_payable"), eq(1L),
                     contains("matchStatus=MATCHED"));
         }
     }
@@ -103,6 +103,21 @@ class FinanceApServiceTest {
     }
 
     @Test
+    void paymentNeverExceedsBalanceByACentOrLosesReceipt() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        FinanceApService service = new FinanceApService(jdbc, mock(AuditLogService.class));
+        when(jdbc.queryForList(contains("SELECT * FROM fin.ap_payable WHERE id = ? FOR UPDATE"), any(Object[].class)))
+                .thenReturn(List.of(apRow("OPEN", "MATCHED")));
+        for (Map<String, Object> request : List.<Map<String, Object>>of(
+                Map.of("amount", "0.005", "reference", "QA"), Map.of("amount", "23100.01", "reference", "QA"),
+                Map.of("amount", "100"))) {
+            assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, assertThrows(ResponseStatusException.class,
+                    () -> service.settlePayable(1L, request)).getStatusCode());
+        }
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
     void overrideThenSettleWritesPaymentAndAudit() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         AuditLogService audit = mock(AuditLogService.class);
@@ -114,7 +129,7 @@ class FinanceApServiceTest {
             m.when(CurrentActor::current).thenReturn(actor);
             Map<String, Object> override = service.overrideMatch(1L, "供应商折让已确认");
             assertEquals("MATCHED_OVERRIDE", override.get("matchStatus"));
-            verify(audit).log(eq("AP_MATCH_OVERRIDE"), eq("fin.ap_payable"), eq(1L),
+            verify(audit).logStrict(eq("AP_MATCH_OVERRIDE"), eq("fin.ap_payable"), eq(1L),
                     contains("matchStatus=MATCHED_OVERRIDE"));
         }
 
@@ -136,14 +151,15 @@ class FinanceApServiceTest {
                 .thenReturn(after);
         Map<String, Object> settle = new LinkedHashMap<>();
         settle.put("amount", new BigDecimal("100.00"));
-        settle.put("paymentDate", "2026-12-01");
+        settle.put("reference", "QA-RECEIPT-001");
+        settle.put("paymentDate", "2025-12-01");
         try (MockedStatic<CurrentActor> m = Mockito.mockStatic(CurrentActor.class)) {
             m.when(CurrentActor::current).thenReturn(actor);
             Map<String, Object> result = service2.settlePayable(1L, settle);
             assertEquals("PAID", result.get("status"));
-            assertEquals("APPAY-202612-010001", result.get("paymentNo"));
-            verify(audit2).log(eq("AP_PAYMENT"), eq("fin.ap_payable"), eq(1L),
-                    contains("paymentNo=APPAY-202612-010001"));
+            assertEquals("APPAY-202512-010001", result.get("paymentNo"));
+            verify(audit2).logStrict(eq("AP_PAYMENT"), eq("fin.ap_payable"), eq(1L),
+                    contains("paymentNo=APPAY-202512-010001"));
         }
     }
 

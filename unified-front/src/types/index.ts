@@ -24,7 +24,16 @@ export interface RagRegisterResponse {
   role: string;
 }
 
+export interface WorkspacePermissions {
+  pages: string[];
+  masterWrite: boolean;
+  orgWrite: boolean;
+  bindAccount: boolean;
+  salesScope: 'SELF' | 'REGION' | 'ALL' | 'NONE';
+}
+
 export interface UserInfo {
+  permissions?: WorkspacePermissions;
   userId: number;
   username: string;
   departmentId: string;

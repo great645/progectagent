@@ -70,9 +70,9 @@ class FinanceWorkflowServiceTest {
             m.when(CurrentActor::current).thenReturn(finance);
             Map<String, Object> result = service.financeApproveAdjustment(1L);
             assertEquals("APPROVED", result.get("status"));
-            verify(audit).log(eq("PAYROLL_FINANCE_APPROVE"), eq("fin.payroll_adjustment"), eq(1L),
+            verify(audit).logStrict(eq("PAYROLL_FINANCE_APPROVE"), eq("fin.payroll_adjustment"), eq(1L),
                     contains("before=status=PENDING_FINANCE"));
-            verify(audit).log(eq("PAYROLL_FINANCE_APPROVE"), eq("fin.payroll_adjustment"), eq(1L),
+            verify(audit).logStrict(eq("PAYROLL_FINANCE_APPROVE"), eq("fin.payroll_adjustment"), eq(1L),
                     contains("after=status=APPROVED"));
         }
     }
@@ -141,7 +141,7 @@ class FinanceWorkflowServiceTest {
             assertEquals(8L, result.get("repId"));
             assertEquals(new BigDecimal("-120.00"), result.get("signedAmount"));
             assertEquals("PENDING_FINANCE", result.get("status"));
-            verify(audit).log(eq("PAYROLL_CREATE"), eq("fin.payroll_adjustment"), eq(66L),
+            verify(audit).logStrict(eq("PAYROLL_CREATE"), eq("fin.payroll_adjustment"), eq(66L),
                     contains("direction=DEDUCTION"));
         }
     }
@@ -184,7 +184,7 @@ class FinanceWorkflowServiceTest {
         active.put("status", "PENDING_FINANCE");
         when(jdbc.queryForList(contains("FROM fin.payroll_batch"), any(Object[].class)))
                 .thenReturn(List.of(active));
-        Map<String, Object> result = service.createBatch("2026-11");
+        Map<String, Object> result = service.createBatch("2026-11", List.of());
         assertEquals(false, result.get("created"));
         assertEquals(7L, result.get("batchId"));
         verify(jdbc, never()).update(contains("INSERT INTO fin.payroll_batch"), any(Object[].class));

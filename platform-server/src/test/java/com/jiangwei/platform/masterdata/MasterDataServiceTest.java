@@ -49,6 +49,7 @@ class MasterDataServiceTest {
     @Test
     @DisplayName("客户编码/名称唯一：重复直接 409")
     void duplicateCustomerRejected() {
+        when(jdbc.queryForList(contains("SELECT partner_id"), eq(Long.class), anyString())).thenReturn(List.of());
         when(jdbc.queryForObject(contains("SELECT COUNT(*) FROM public.md_customer"), eq(Long.class), any(Object[].class)))
                 .thenReturn(1L);
         Map<String, Object> body = Map.of("code", "C-001", "name", "北京协和医院", "type", "HOSPITAL");
@@ -63,6 +64,7 @@ class MasterDataServiceTest {
     @Test
     @DisplayName("创建客户写入审计并返回落库记录")
     void createCustomerAudits() {
+        when(jdbc.queryForList(contains("SELECT partner_id"), eq(Long.class), anyString())).thenReturn(List.of());
         when(jdbc.queryForObject(contains("SELECT COUNT(*) FROM public.md_customer"), eq(Long.class), any(Object[].class)))
                 .thenReturn(0L);
         when(jdbc.queryForObject(contains("INSERT INTO public.md_customer"), eq(Long.class), any(Object[].class)))
@@ -75,8 +77,8 @@ class MasterDataServiceTest {
         Map<String, Object> result = service().createCustomer(ADMIN, body);
 
         assertEquals(9L, result.get("id"));
-        verify(audit).logAs(eq(1L), eq("admin"), eq("ADMIN"), eq("MASTER_CUSTOMER_CREATE"),
-                eq("masterdata"), eq(9L), anyString());
+        verify(audit).logStrictAs(eq(1L), eq("admin"), eq("ADMIN"), eq("MASTER_CUSTOMER_CREATE"),
+                eq("masterdata"), eq(9L), org.mockito.ArgumentMatchers.anyMap());
     }
 
     @Test
@@ -96,10 +98,16 @@ class MasterDataServiceTest {
     @Test
     @DisplayName("批量导入客户合法数据按 code 幂等 upsert 并审计")
     void importCustomersIdempotentUpsert() {
+        when(jdbc.queryForList(contains("SELECT partner_id"), eq(Long.class), anyString())).thenReturn(List.of());
         when(jdbc.queryForList(contains("SELECT id FROM public.md_customer WHERE lower(btrim(code))"), eq(Long.class), eq("C-1")))
                 .thenReturn(List.of());
         when(jdbc.queryForList(contains("SELECT id FROM public.md_customer WHERE lower(btrim(code))"), eq(Long.class), eq("C-2")))
                 .thenReturn(List.of(22L));
+        when(jdbc.queryForObject(contains("SELECT COUNT(*) FROM public.md_customer"), eq(Long.class), any(Object[].class))).thenReturn(0L);
+        when(jdbc.queryForObject(contains("INSERT INTO public.md_customer"), eq(Long.class), any(Object[].class))).thenReturn(10L);
+        when(jdbc.queryForList(contains("FROM public.md_customer WHERE id = ?"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("id", 10L)), List.of(Map.of("id", 22L)));
+        when(jdbc.update(contains("UPDATE public.md_customer SET"), any(Object[].class))).thenReturn(1);
         Map<String, Object> body = Map.of("items", List.of(
                 Map.of("code", "C-1", "name", "甲", "type", "HOSPITAL"),
                 Map.of("code", "C-2", "name", "乙", "type", "PHARMACY")));
@@ -108,10 +116,10 @@ class MasterDataServiceTest {
 
         assertEquals(1, result.get("created"));
         assertEquals(1, result.get("updated"));
-        verify(jdbc).update(contains("INSERT INTO public.md_customer"), any(Object[].class));
+        verify(jdbc).queryForObject(contains("INSERT INTO public.md_customer"), eq(Long.class), any(Object[].class));
         verify(jdbc).update(contains("UPDATE public.md_customer SET"), any(Object[].class));
-        verify(audit).logAs(eq(1L), eq("admin"), eq("ADMIN"), eq("MASTER_CUSTOMER_IMPORT"),
-                eq("masterdata"), eq("batch"), anyString());
+        verify(audit).logStrictAs(eq(1L), eq("admin"), eq("ADMIN"), eq("MASTER_CUSTOMER_IMPORT"),
+                eq("masterdata"), eq("batch"), org.mockito.ArgumentMatchers.anyMap());
     }
 
     @Test
@@ -133,9 +141,20 @@ class MasterDataServiceTest {
         assertEquals(1, items.size());
         verify(jdbc).queryForObject(contains("a.rep_id = ?"), eq(Long.class), any(Object[].class));
 
-        // 相同查询命中本地缓存：不再访问数据库
-        Map<String, Object> cached = service.listCustomers(SALES_REP, 0, 20, null, null);
-        assertEquals(Boolean.TRUE, cached.get("cached"));
+        // 归属变化必须即时生效，不能复用上次的客户结果。
+        service.listCustomers(SALES_REP, 0, 20, null, null);
+        verify(jdbc, org.mockito.Mockito.times(2)).queryForList(contains("a.effective_from <= CURRENT_DATE"), any(Object[].class));
+    }
+
+    @Test
+    void rejectsStaleChangesAndAliasTakeovers() {
+        when(jdbc.queryForList(contains("SELECT xmin"), eq(String.class), eq(9L))).thenReturn(List.of("11"));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> service().updateCustomer(ADMIN, 9L, Map.of("version", "10", "name", "更新"))).getStatusCode());
+        when(jdbc.queryForList(contains("SELECT partner_id"), eq(Long.class), eq("别名"))).thenReturn(List.of(8L));
+        assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException.class,
+                () -> service().updateCustomer(ADMIN, 9L, Map.of("name", "别名"))).getStatusCode());
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
     }
 
     @Test

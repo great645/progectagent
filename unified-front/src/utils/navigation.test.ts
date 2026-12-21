@@ -14,6 +14,10 @@ describe('角色入口、导航与路由权限一致', () => {
     expect(menuFor(role).some(item => item.path === path)).toBe(true);
     expect(allows(rolesFor(path), role.toLowerCase())).toBe(true);
   });
+  it('后端许可只能缩小登录岗位菜单', () => {
+    expect(menuFor('HR', '', ['/org', '/finance']).map(x => x.path)).toEqual(['/org']);
+    expect(menuFor('ADMIN', '', [])).toEqual([]);
+  });
   it('不展示动态占位符或无权访问的结果', () => {
     expect(menuFor('ADMIN').some(item => item.path.includes(':'))).toBe(false);
     expect(menuFor('MEMBER', '工资支付')).toEqual([]);

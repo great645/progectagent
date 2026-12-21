@@ -1,7 +1,8 @@
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useApprovalFilter } from '@/utils/useApprovalFilter';
 import { useDecision } from '@/components/enterprise/Decision';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { App, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Select, Table, Tag } from 'antd';
+import { Alert, App, AutoComplete, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Select, Table, Tag } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { oaApi } from '@/api/oaApi';
 import { orgApi } from '@/api/orgApi';
@@ -15,6 +16,12 @@ const STATUS: Record<string, { color: string; label: string }> = {
 
 const TYPE: Record<string, string> = { LEAVE: '请假', PERMISSION: '权限申请', PROMOTION: '晋升申请', SALARY_ADJUST: '调薪申请', OTHER: '其他' };
 
+const downstream: Record<string, string> = {
+  PENDING_DIRECT_MANAGER: '待直属上级审核', PENDING_DEPT_MANAGER: '待部门主管审核',
+  PENDING_FINANCE: '待财务审核', PENDING_MANAGEMENT: '待管理层审核', PENDING: '审批中',
+  DRAFT: '草稿', APPROVED: '审核通过', DISPATCHED: '已登记投送，待回执', PAID: '已登记支付回执',
+  FAILED: '处理失败，请财务核查', CANCELLED: '已取消', REJECTED: '已驳回',
+};
 const WRITEBACK_STATUS: Record<string, { color: string; label: string }> = {
   APPLIED: { color: 'green', label: '已回写' },
   RECORDED: { color: 'blue', label: '已记录' },
@@ -66,12 +73,25 @@ export default function OaRequestPage() {
   const [receipt, setReceipt] = useState('');
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const version = useRef(0);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useApprovalFilter<string>('query', '');
   const submitting = useRef(false);
   const draft = useRef<{ body: string; key: string } | null>(null);
   const [filter, setFilter] = useApprovalFilter<string>('status', '');
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [own, setOwn] = useApprovalFilter<string>('scope', '');
+  useEffect(() => {
+    const view = new URLSearchParams(location.search).get('view');
+    if (view !== 'rejected' && view !== 'pending') return;
+    setOwn('my');
+    setFilter(view.toUpperCase());
+    setQuery(location.state?.locate || '');
+    navigate(location.pathname, { replace: true });
+  }, [location.key]);
   const visible = rows.filter(row => (!filter || row.status === filter) &&
     [row.request_no, row.title, row.applicant_name, TYPE[row.request_type]].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const [positions, setPositions] = useState<any[]>([]);
@@ -79,10 +99,14 @@ export default function OaRequestPage() {
   const requestType = Form.useWatch('requestType', form) || 'PERMISSION';
 
   const load = useCallback(() => {
+    const current = ++version.current;
     setLoading(true);
-    oaApi.requests().then((res) => setRows(res.data.data || []))
-      .catch(() => message.error('OA 申请加载失败')).finally(() => setLoading(false));
-  }, [message]);
+    setLoadError('');
+    oaApi.requests(own ? 'my' : undefined).then((res) => { if (current === version.current) setRows(res.data.data || []); })
+      .catch(() => {
+        if (current === version.current) { setRows([]); setLoadError('申请记录未载入，暂时无法核对处理状态'); }
+      }).finally(() => { if (current === version.current) setLoading(false); });
+  }, [own]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -111,14 +135,9 @@ export default function OaRequestPage() {
         permissionCode: v.permissionCode,
       };
       // A retry of the same draft reuses its key even if the first response was lost.
-      if (v.requestType === 'LEAVE') {
-        const snapshot = JSON.stringify(body);
-        if (draft.current?.body !== snapshot) {
-          draft.current = { body: snapshot, key: newSubmissionKey() };
-        }
-      }
-      const result = await oaApi.create(v.requestType === 'LEAVE'
-        ? { ...body, submissionKey: draft.current?.key } : body);
+      const snapshot = JSON.stringify(body);
+      if (draft.current?.body !== snapshot) draft.current = { body: snapshot, key: newSubmissionKey() };
+      const result = await oaApi.create({ ...body, submissionKey: draft.current.key });
       setReceipt(result.data.data.requestNo || '');
       draft.current = null;
       message.success((result.data.data.replayed ? '已确认原申请 ' : '申请已提交 ') + (result.data.data.requestNo || ''));
@@ -165,6 +184,10 @@ export default function OaRequestPage() {
       </div>
 
       <Card className="!mt-4" title="申请记录" styles={{ body: { padding: 12 } }}>
+        <Button size="small" className="mb-2" type={own ? 'primary' : 'default'} onClick={() => setOwn(own ? '' : 'my')}>
+          {own ? '仅看我的申请 · 查看全部' : '只看我发起的'}
+        </Button>
+        {loadError && <Alert type="error" showIcon message={loadError} action={<Button onClick={load}>重试</Button>} />}
         {receipt && <div role="status" className="filter-row">
           已受理 {receipt}
           <Button size="small" onClick={() => { setQuery(receipt); setFilter(''); }}>定位申请</Button>
@@ -187,26 +210,34 @@ export default function OaRequestPage() {
               {row.status === 'PENDING' && <strong>第 {row.current_step} 步{row.total_steps ? ' / 共 ' + row.total_steps + ' 步' : ''} · {row.can_approve ? '请核对内容并处理' :
                 '等待' + (row.current_approver || row.current_step_role || '分配审批人')}</strong>}
               {row.status === 'APPROVED' && row.request_type === 'PERMISSION' && <div>这里只保留审批记录，实际权限请联系管理员核实。</div>}
-              {row.status === 'APPROVED' && row.request_type === 'SALARY_ADJUST' && <div>请由财务核对工资调整记录，支付结果需另行确认。</div>}
+              {row.status === 'APPROVED' && row.request_type === 'SALARY_ADJUST' && !row.payroll && <div>请由财务核对工资调整记录，支付结果需另行确认。</div>}
+              {row.request_type === 'PROMOTION' && <div>目标岗位　{row.target_position_name || '待核对'} · {row.target_job_level}
+                {status === 'APPLIED' && ' · 已更新员工档案，HR 可按申请单号核对晋升记录'}</div>}
+              {row.request_type === 'SALARY_ADJUST' && <div>归属期间　{String(row.period_month || '').slice(0,7)} ·
+                {['CLAWBACK','DEDUCTION'].includes(row.adjustment_type) ? ' 扣减' : ' 补发'} {row.target_amount} 元</div>}
+              {row.payroll && <div role="status">工资调整单　{row.payroll.adjustment_no} · {downstream[row.payroll.adjustment_status] || '待核实'}
+                {row.payroll.batch_status === 'PAID' && !row.payroll.receipt_recorded
+                  ? ' · 历史批次标记已发放，未附回执，请联系财务核实'
+                  : row.payroll.batch_status ? ' · 支付批次' + (downstream[row.payroll.batch_status] || '待核实') : ' · 尚未进入支付批次'}</div>}
+              {row.status === 'REJECTED' && <div>本次申请已结束，请按审批意见补充资料后重新发起。</div>}
               <div>申请内容　{row.content || '—'}</div>
               {row.request_type === 'LEAVE' && <>
                 <div>请假日期　{row.start_date} 至 {row.end_date} · {Number(row.days)} 天</div>
                 <div>仅记录审批结果，不同步考勤。</div>
-                {row.history?.length > 0 && <div>
+              </>}
+              {row.history?.length > 0 && <div>
                   <strong>审批历史</strong>
                   {row.history.map((step: any) => <div key={step.step_no} className="mt-1 break-words">
                     {step.step_no}. {step.approver || step.step_role} · {STATUS[step.status]?.label || step.status}
                     {' · '}{String(step.decided_at).replace('T', ' ').slice(0, 16)}　{step.comment || '未填写意见'}
                   </div>)}
                 </div>}
-              </>}
               <div>申请部门　{row.department_code || '—'}</div>
               <div>提交时间　{String(row.submitted_at || '—').replace('T', ' ').slice(0,19)}</div>
               {final && <>
                 <div>完成时间　{String(row.finished_at || '—').replace('T', ' ').slice(0,19)}</div>
-                <div>回写状态　{WRITEBACK_STATUS[status]?.label || status || '—'} · {WRITEBACK_TYPE[type] || type || '—'}</div>
-                <div>回写结果　{String(wbValue(row, 'detail') || '—')}</div>
-                <div>回写引用　{String(wbValue(row, 'refId') ?? '—')}</div>
+                <div>终审时处理结果　{WRITEBACK_STATUS[status]?.label || downstream[status] || status || '—'} · {WRITEBACK_TYPE[type] || type || '—'}</div>
+                {!row.payroll && <div>处理说明　{String(wbValue(row, 'detail') || '—')}</div>}
               </>}
             </div>;
           } }}
@@ -231,7 +262,7 @@ export default function OaRequestPage() {
       </Card>
 
       <Modal okText="提交审批" title="提交 OA 申请" open={open} onCancel={() => { if (!submitting.current) { draft.current = null; form.resetFields(); setOpen(false); } }} onOk={create} confirmLoading={saving}>
-        <Form form={form} layout="vertical" className="pt-2">
+        <Form form={form} layout="vertical" preserve={false} className="pt-2">
           <Form.Item name="requestType" label="申请类型" initialValue="PERMISSION">
             <Select options={[
               { label: '权限申请', value: 'PERMISSION' },
@@ -270,6 +301,7 @@ export default function OaRequestPage() {
           )}
           {requestType === 'SALARY_ADJUST' && (
             <>
+              <p>终审后生成工资调整单。另经工资审批和支付批次处理，可在本申请下追踪进度。</p>
               <Form.Item name="targetAmount" label="调整金额（正数）" rules={[{ required: true, message: '请填写金额' }]}>
                 <InputNumber min={0.01} precision={2} className="w-full" addonBefore="¥" />
               </Form.Item>
@@ -287,8 +319,9 @@ export default function OaRequestPage() {
             </>
           )}
           {requestType === 'PERMISSION' && (
-            <Form.Item name="permissionCode" label="权限编码" rules={[{ required: true, message: '请填写权限编码' }, { pattern: /^[A-Za-z][A-Za-z0-9_.:-]{1,79}$/, message: '2-80位，字母开头' }]}>
-              <Input placeholder="例如 SC_COST_VIEW / FIN_VOUCHER_EXPORT" />
+            <Form.Item name="permissionCode" label="权限事项" extra="仅记录申请，审批后需管理员核对和办理，平台不会自动授权。" rules={[{ required: true, message: '请填写权限编码' }, { pattern: /^[A-Za-z][A-Za-z0-9_.:-]{1,79}$/, message: '2-80位，字母开头' }]}>
+              <AutoComplete placeholder="选择常用事项，或输入管理员提供的编码"
+                options={[{ value: 'SC_COST_VIEW', label: '查看供应链成本' }, { value: 'FIN_VOUCHER_EXPORT', label: '导出财务凭证' }]} />
             </Form.Item>
           )}
           {requestType === 'LEAVE' && (
@@ -314,7 +347,7 @@ export default function OaRequestPage() {
                   const start = getFieldValue('startDate'), end = getFieldValue('endDate');
                   if (start && end && days != null && days > end.diff(start, 'day') + 1) throw new Error('天数不能超过起止日期范围');
                 } })]}>
-                <InputNumber min={0.5} step={0.5} className="w-full" />
+                <InputNumber min={0.5} step={0.5} precision={1} className="w-full" />
               </Form.Item>
             </>
           )}

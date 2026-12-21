@@ -16,6 +16,10 @@ public final class FinanceAudit {
         audit.log(operation, resource, resourceId, clean);
     }
 
+    public static void strict(AuditLogService audit, String operation, String resource, Object resourceId, String message) {
+        audit.logStrict(operation, resource, resourceId, message);
+    }
+
     public static String stageDetail(CurrentActor.Actor actor, String before, String after, String decision, String comment) {
         String cmt = comment == null ? "" : comment.replace("|", "/");
         return "actor=" + actor.name() + "(userId=" + actor.userId() + ",role=" + actor.role() + "); before=" + before

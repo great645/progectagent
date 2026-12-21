@@ -51,13 +51,15 @@ class SupplyChainP1ServiceTest {
     @Mock
     private SupplyChainProcurementService procurementServiceMock;
 
+    @Mock
+    private com.jiangwei.platform.finance.FinanceReturnService finance;
     private SupplyChainProcurementService procurement;
     private SupplyChainPlanningService planning;
 
     @BeforeEach
     void setUp() {
         procurement = new SupplyChainProcurementService(jdbcTemplate, auditLogService);
-        planning = new SupplyChainPlanningService(jdbcTemplate, auditLogService, procurementServiceMock);
+        planning = new SupplyChainPlanningService(jdbcTemplate, auditLogService, procurementServiceMock, finance);
     }
 
     private Map<String, Object> map(Object... kv) {
@@ -145,7 +147,7 @@ class SupplyChainP1ServiceTest {
         Map<String, Object> result = procurement.createPurchaseOrder(body);
         assertEquals(true, ((Map<?, ?>) result.get("order")).get("special_approval"));
         verify(jdbcTemplate, atLeastOnce()).update(contains("INSERT INTO public.sc_purchase_order"), any(Object[].class));
-        verify(auditLogService).log(eq("PO_CREATE"), eq("sc.purchase_order"), eq(99L), contains("特批"));
+        verify(auditLogService).logStrict(eq("PO_CREATE"), eq("sc.purchase_order"), eq(99L), contains("特批"));
     }
 
     @Test
@@ -221,7 +223,7 @@ class SupplyChainP1ServiceTest {
         verify(jdbcTemplate).update(contains("INSERT INTO sc.material_inventory"), any(Object[].class));
         verify(jdbcTemplate).update(contains("UPDATE sc.purchase_order_line"), any(Object[].class));
         verify(jdbcTemplate).update(contains("UPDATE public.sc_purchase_order"), any(Object[].class));
-        verify(auditLogService).log(eq("GRN_RELEASE"), eq("sc.inbound_receipt"), eq(5L), contains("放行"));
+        verify(auditLogService).logStrict(eq("GRN_RELEASE"), eq("sc.inbound_receipt"), eq(5L), contains("放行"));
     }
 
     @Test
@@ -250,7 +252,7 @@ class SupplyChainP1ServiceTest {
         assertEquals(1, rows.size());
         assertEquals("2026-11", rows.get(0).get("period_month"));
         verify(jdbcTemplate).update(contains("INSERT INTO sc.supplier_eval"), any(Object[].class));
-        verify(auditLogService).log(eq("SUPPLIER_EVAL_REFRESH"), eq("sc.supplier_eval"), eq("2026-11"),
+        verify(auditLogService).logStrict(eq("SUPPLIER_EVAL_REFRESH"), eq("sc.supplier_eval"), eq("2026-11"),
                 contains("2026-11"));
         expectStatus(422, () -> procurement.refreshSupplierEvals("2026/11"));
     }
@@ -278,7 +280,7 @@ class SupplyChainP1ServiceTest {
 
         assertFalse(plans.isEmpty());
         verify(jdbcTemplate).update(contains("INSERT INTO sc.replenishment_plan"), any(Object[].class));
-        verify(auditLogService).log(eq("REPLENISHMENT_REFRESH"), eq("sc.replenishment_plan"), any(),
+        verify(auditLogService).logStrict(eq("REPLENISHMENT_REFRESH"), eq("sc.replenishment_plan"), any(),
                 contains("近90天销量"));
     }
 
@@ -299,7 +301,7 @@ class SupplyChainP1ServiceTest {
         assertEquals("CONVERTED", result.get("status"));
         assertEquals(55L, ((Map<?, ?>) ((Map<?, ?>) result.get("purchaseOrder")).get("order")).get("id"));
         verify(jdbcTemplate).update(contains("UPDATE sc.replenishment_plan"), any(Object[].class));
-        verify(auditLogService).log(eq("REPLENISHMENT_TO_PO"), eq("sc.replenishment_plan"), eq(7L), contains("55"));
+        verify(auditLogService).logStrict(eq("REPLENISHMENT_TO_PO"), eq("sc.replenishment_plan"), eq(7L), contains("55"));
     }
 
     // ==================== 退货闭环 ====================
@@ -307,13 +309,13 @@ class SupplyChainP1ServiceTest {
     @Test
     @DisplayName("退货创建：关联出库单派生产品/批次/客户，数量校验并审计")
     void createReturn_fromDeliveryAndQuantityCheck() {
-        when(jdbcTemplate.queryForList(contains("FROM sc.outbound_delivery d"), eq(1L), eq("B20260101"), eq("B20260101")))
+        when(jdbcTemplate.queryForList(contains("FROM sc.outbound_delivery d"), eq(1L), eq("B20260101"), eq("B20260101"), eq(null), eq(null)))
                 .thenReturn(new ArrayList<>(List.of(map(
                 "delivery_id", 1L, "delivery_no", "OUT-DEMO-1470", "warehouse_id", 1L,
                 "delivery_status", "DELIVERED", "product_id", 1L, "customer_name", "上海某科技公司",
                 "batch_no", "B20260101", "shipped_qty", 2, "outbound_batch_id", 1L))));
         when(jdbcTemplate.queryForObject(contains("COALESCE(SUM(quantity), 0) FROM sc.return_order"),
-                eq(Integer.class), eq(1L), eq("B20260101"))).thenReturn(0);
+                eq(Integer.class), eq(1L), eq(1L), eq("B20260101"))).thenReturn(0);
         when(jdbcTemplate.queryForObject(contains("SELECT nextval(pg_get_serial_sequence('sc.return_order','id'))"),
                 eq(Long.class))).thenReturn(100L);
         when(jdbcTemplate.update(anyString(), any(Object[].class))).thenReturn(1);
@@ -327,12 +329,12 @@ class SupplyChainP1ServiceTest {
 
         assertEquals("CREATED", result.get("status"));
         verify(jdbcTemplate).update(contains("INSERT INTO sc.return_order"), any(Object[].class));
-        verify(auditLogService).log(eq("RETURN_CREATE"), eq("sc.return_order"), eq(100L), contains("RET-2026-100"));
+        verify(auditLogService).logStrict(eq("RETURN_CREATE"), eq("sc.return_order"), eq(100L), contains("RET-2026-100"));
 
         // 超过原出库数量 -> 409
         body.put("quantity", 5);
         when(jdbcTemplate.queryForObject(contains("COALESCE(SUM(quantity), 0) FROM sc.return_order"),
-                eq(Integer.class), eq(1L), eq("B20260101"))).thenReturn(0);
+                eq(Integer.class), eq(1L), eq(1L), eq("B20260101"))).thenReturn(0);
         expectStatus(409, () -> planning.createReturn(body));
     }
 
@@ -343,7 +345,7 @@ class SupplyChainP1ServiceTest {
                 .thenReturn(new ArrayList<>(List.of(map("id", 5L, "return_no", "RET-2026-005",
                         "status", "INSPECTED", "product_id", 1L, "batch_no", "B20260101",
                         "quantity", 1, "warehouse_id", 1L))));
-        when(jdbcTemplate.queryForList(contains("SELECT * FROM public.sc_inventory"), eq(1L), eq("B20260101")))
+        when(jdbcTemplate.queryForList(contains("SELECT * FROM public.sc_inventory"), eq(1L), eq("B20260101"), eq(1L), eq(null), eq(null), eq("B20260101")))
                 .thenReturn(new ArrayList<>(List.of(map("id", 1L, "quantity", 11998,
                         "expiry_date", future(365), "quality_status", "AVAILABLE", "status", "AVAILABLE"))));
         when(jdbcTemplate.queryForObject(contains("SELECT COUNT(*) FROM sc.recall_task"),
@@ -357,7 +359,7 @@ class SupplyChainP1ServiceTest {
 
         assertEquals("RESTOCKED", result.get("status"));
         verify(jdbcTemplate).update(contains("UPDATE public.sc_inventory"), any(Object[].class));
-        verify(auditLogService).log(eq("RETURN_DISPOSE"), eq("sc.return_order"), eq(5L), contains("RESTOCK"));
+        verify(auditLogService).logStrict(eq("RETURN_DISPOSE"), eq("sc.return_order"), eq(5L), contains("RESTOCK"));
     }
 
     @Test
@@ -387,7 +389,8 @@ class SupplyChainP1ServiceTest {
 
         assertEquals("CLOSED", result.get("status"));
         assertEquals("REVERSED", result.get("finance_status"));
-        verify(auditLogService).log(eq("RETURN_FINANCE"), eq("sc.return_order"), eq(7L), contains("REVERSED"));
+        verify(finance).reverseReturn(eq(7L), any());
+        verify(jdbcTemplate, never()).update(contains("UPDATE sc.return_order"), any(Object[].class));
     }
 
     // ==================== 召回状态机 ====================
@@ -416,9 +419,9 @@ class SupplyChainP1ServiceTest {
         service.startRecall(1L);
         service.closeRecall(1L, "完成回收", new BigDecimal("10"));
 
-        verify(auditLogService).log(eq("RECALL_NOTIFY"), eq("sc.recall_task"), eq(1L), contains("通知召回"));
-        verify(auditLogService).log(eq("RECALL_START"), eq("sc.recall_task"), eq(1L), contains("启动召回"));
-        verify(auditLogService).log(eq("RECALL_CLOSE"), eq("sc.recall_task"), eq(1L), contains("完成回收"));
+        verify(auditLogService).logStrict(eq("RECALL_NOTIFY"), eq("sc.recall_task"), eq(1L), contains("通知召回"));
+        verify(auditLogService).logStrict(eq("RECALL_START"), eq("sc.recall_task"), eq(1L), contains("启动召回"));
+        verify(auditLogService).logStrict(eq("RECALL_CLOSE"), eq("sc.recall_task"), eq(1L), contains("完成回收"));
     }
 
     @Test

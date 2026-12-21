@@ -10,7 +10,7 @@ export function confirmedOa<T extends { data: ApiResponse<any> }>(response: T): 
 }
 
 export const oaApi = {
-  requests: () => request.get<ApiResponse<any[]>>('/oa/requests'),
+  requests: (scope?: 'my' | 'pending') => request.get<ApiResponse<any[]>>('/oa/requests', { params: { scope } }),
   create: (body: any) => request.post<ApiResponse<any>>('/oa/requests', body).then(confirmedOa),
   approve: (id: number, decision: 'APPROVED' | 'REJECTED', comment = '') =>
     request.post<ApiResponse<any>>(`/oa/requests/${id}/approve`, { decision, comment }).then(confirmedOa),

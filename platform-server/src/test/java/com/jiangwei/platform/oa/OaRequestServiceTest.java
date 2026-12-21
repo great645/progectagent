@@ -284,7 +284,7 @@ class OaRequestServiceTest {
             Map<String, Object> result = service.approve(1L, "APPROVED", "同意");
             assertEquals("PENDING", result.get("status"));
             assertEquals(2, result.get("currentStep"));
-            verify(auditLogService).log(eq("OA_APPROVE"), eq("oa.request"), eq(1L), anyString());
+            verify(auditLogService).logStrict(eq("OA_APPROVE"), eq("oa.request"), eq(1L), anyString());
         }
     }
 
@@ -339,7 +339,7 @@ class OaRequestServiceTest {
             assertEquals("APPLIED", result.get("writebackStatus"));
             verify(jdbcTemplate).update(contains("UPDATE org.employee SET position_id"),
                     eq(7L), eq("P6"), eq(88L));
-            verify(auditLogService).log(eq("OA_PROMOTION_WRITEBACK"), eq("org.employee"), eq(88L),
+            verify(auditLogService).logStrict(eq("OA_PROMOTION_WRITEBACK"), eq("org.employee"), eq(88L),
                     contains("afterPosition=7"));
         }
     }
@@ -373,7 +373,7 @@ class OaRequestServiceTest {
             assertTrue(String.valueOf(result.get("writebackDetail")).contains("PA-202611-000001"));
             verify(payrollWorkflowService).createAdjustmentFromSource(eq(88L), eq(99L), eq("2026-11"),
                     eq("SALARY"), eq(new BigDecimal("1000.00")), anyString(), eq("OA"), eq(1L));
-            verify(auditLogService).log(eq("OA_SALARY_WRITEBACK"), eq("fin.payroll_adjustment"), eq(300L),
+            verify(auditLogService).logStrict(eq("OA_SALARY_WRITEBACK"), eq("fin.payroll_adjustment"), eq(300L),
                     contains("sourceType=OA,sourceId=1"));
         }
     }
@@ -421,7 +421,7 @@ class OaRequestServiceTest {
             assertEquals("LEAVE_RECORD", result.get("writebackType"));
             assertEquals("RECORDED", result.get("writebackStatus"));
             assertTrue(String.valueOf(result.get("writebackDetail")).contains("不生成考勤"));
-            verify(auditLogService).log(eq("OA_LEAVE_RECORD"), eq("oa.request"), eq(1L), contains("不生成考勤"));
+            verify(auditLogService).logStrict(eq("OA_LEAVE_RECORD"), eq("oa.request"), eq(1L), contains("不生成考勤"));
             ArgumentCaptor<String> sqls = ArgumentCaptor.forClass(String.class);
             verify(jdbcTemplate, org.mockito.Mockito.atLeastOnce()).update(sqls.capture(), any(Object[].class));
             assertTrue(sqls.getAllValues().stream().noneMatch(s -> s.contains("INSERT INTO org.employee_change")
@@ -444,7 +444,7 @@ class OaRequestServiceTest {
             assertEquals("PERMISSION_RECORD", result.get("writebackType"));
             assertEquals("RECORDED", result.get("writebackStatus"));
             assertTrue(String.valueOf(result.get("writebackDetail")).contains("未实际授权"));
-            verify(auditLogService).log(eq("OA_PERMISSION_RECORD"), eq("oa.request"), eq(1L),
+            verify(auditLogService).logStrict(eq("OA_PERMISSION_RECORD"), eq("oa.request"), eq(1L),
                     contains("未实际授权"));
         }
     }
@@ -466,7 +466,7 @@ class OaRequestServiceTest {
         ArgumentCaptor<String> sqls = ArgumentCaptor.forClass(String.class);
         verify(jdbcTemplate, org.mockito.Mockito.atLeastOnce()).update(sqls.capture(), any(Object[].class));
         assertTrue(sqls.getAllValues().stream().noneMatch(s -> s.contains("writeback_type = ?")));
-        verify(auditLogService, never()).log(eq("OA_APPROVE"), eq("oa.request"), eq(1L), anyString());
+        verify(auditLogService, never()).logStrict(eq("OA_APPROVE"), eq("oa.request"), eq(1L), anyString());
     }
 
     @Test

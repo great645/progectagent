@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Key } from 'react';
 import { App, Button, Card, Col, Descriptions, Drawer, Form, Input, Modal, Row, Select, Table, Tag, Tree } from 'antd';
 import { PlusOutlined, SearchOutlined, TeamOutlined } from '@ant-design/icons';
+import { useDecision } from '@/components/enterprise/Decision';
 import { orgApi } from '@/api/orgApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -9,7 +10,9 @@ import { useAuthStore } from '@/store/useAuthStore';
 export default function OrgPage() {
   const { message } = App.useApp();
   const role = useAuthStore((s) => s.user?.role || '');
-  const canManage = ['ADMIN', 'MANAGEMENT', 'HR'].includes(role);
+  const permissions = useAuthStore(s => s.user?.permissions);
+  const canManage = permissions?.orgWrite ?? ['ADMIN', 'MANAGEMENT', 'HR'].includes(role);
+  const bindAllowed = permissions?.bindAccount ?? (role === 'ADMIN');
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState('');
@@ -36,6 +39,47 @@ export default function OrgPage() {
       setExpandedKeys(['company', ...data.departments.map((d: any) => `dept-${d.id}`)]);
     }
   }, [data]);
+
+  const confirm = useDecision();
+  const [accounts, setAccounts] = useState<any[]>([]);
+  const [account, setAccount] = useState<number>();
+  const [accountHint, setAccountHint] = useState('');
+  const [promotions, setPromotions] = useState<any[]>([]);
+  const [historyHint, setHistoryHint] = useState('');
+  useEffect(() => {
+    let active = true;
+    setAccount(undefined);
+    setAccounts([]);
+    setPromotions([]);
+    if (!selectedEmployee || !canManage) return;
+    setHistoryHint('正在读取晋升记录…');
+    orgApi.promotions(selectedEmployee.id).then(res => {
+      if (active) { setPromotions(res.data.data); setHistoryHint(res.data.data.length ? '' : '暂无 OA 晋升记录'); }
+    }).catch(() => { if (active) setHistoryHint('晋升记录未载入，请重新打开档案'); });
+    if (bindAllowed && !selectedEmployee.user_id && selectedEmployee.status === 'ACTIVE') {
+      setAccountHint('正在核对未绑定账号…');
+      orgApi.accounts(selectedEmployee.id).then(res => {
+        if (!active) return;
+        setAccounts(res.data.data);
+        setAccountHint(res.data.data.length ? '请核对登录名。仅关联现有账号，不变更岗位权限。' : '没有同部门同名的可绑定账号，请核对部门或按注册流程开通。');
+      }).catch(() => { if (active) setAccountHint('账号查询失败，请重新打开档案'); });
+    }
+    return () => { active = false; };
+  }, [selectedEmployee, bindAllowed, canManage]);
+  const bind = () => {
+    const target = accounts.find(a => a.id === account);
+    if (!target || !selectedEmployee) return;
+    confirm('绑定系统账号', [selectedEmployee.employee_no, selectedEmployee.name, target.department_name, '登录名 ' + target.username].join(' · '),
+      async () => {
+        try {
+          const saved = await orgApi.updateEmployee(selectedEmployee.id, { userId: target.id });
+          if (saved.data.data?.user_id !== target.id) throw Error();
+          setSelectedEmployee(saved.data.data);
+          message.success('绑定已保存，请员工登录核对 OA 申请身份');
+          load();
+        } catch (e: any) { message.error(e.response?.data?.message || '无法确认绑定结果，请刷新档案'); }
+      });
+  };
 
   const departments = data?.departments || [];
   const selectedDeptName = departments.find((d: any) => d.id === selectedDept)?.name;
@@ -66,7 +110,7 @@ export default function OrgPage() {
     return [{ key: 'company', title: '中华人康医药（集团）', children: clean(roots) }];
   }, [departments]);
 
-  const gaps = (e: any) => [!e.user_id && '账号', !e.department_id && '部门', !e.manager_id && '上级'].filter(Boolean).join('、');
+  const gaps = (e: any) => [!e.user_id && '账号', e.user_id && e.account_department_code !== e.department_code && '账号部门', !e.department_id && '部门', !e.manager_id && '上级'].filter(Boolean).join('、');
   const employees = useMemo(() => {
     const k = keyword.trim().toLowerCase();
     return (data?.employees || []).filter((e: any) => {
@@ -217,7 +261,24 @@ export default function OrgPage() {
                 form.setFieldsValue({ departmentId: selectedEmployee.department_id, managerId: selectedEmployee.manager_id });
                 setOpen(true);
               }}>维护组织关系</Button>
-              {!selectedEmployee.user_id && <p>尚未绑定系统账号，请联系管理员核对。未绑定账号无法发起 OA。</p>}
+              {selectedEmployee.user_id && selectedEmployee.account_department_code !== selectedEmployee.department_code &&
+                <p className="text-amber-700">系统账号与档案部门不一致，请管理员核对。调整组织关系不会自动变更权限。</p>}
+              {!selectedEmployee.user_id && !bindAllowed && <p>尚未绑定系统账号，请联系管理员核对。未绑定账号无法发起 OA。</p>}
+              {!selectedEmployee.user_id && bindAllowed && selectedEmployee.status === 'ACTIVE' && <div className="my-4 grid gap-2">
+                <strong>绑定现有账号</strong>
+                <span>{accountHint}</span>
+                {!!accounts.length && <>
+                  <Select aria-label="选择登录账号" placeholder="核对姓名与登录名" value={account} onChange={setAccount}
+                    options={accounts.map(a => ({ label: a.display_name + ' · ' + a.username, value: a.id }))} />
+                  <Button onClick={bind} disabled={!account}>核对并绑定</Button>
+                </>}
+              </div>}
+              <div className="mt-5 grid gap-2"><strong>OA 晋升记录</strong>
+                {historyHint || promotions.map(row => <div key={row.request_no}>
+                  {row.request_no} · {String(row.finished_at || '').slice(0,10)}<br />
+                  {row.before_position || '未设岗位'} {row.before_job_level} → {row.after_position} {row.after_job_level}
+                </div>)}
+              </div>
             </div>}
             <div className="mt-4 text-xs text-slate-400">员工晋升、调薪、权限申请可通过「OA 申请」发起，审批路由会解析到直属上级、部门负责人、HR、财务和管理层。</div>
           </>

@@ -56,6 +56,14 @@ public class FinanceReturnService {
         List<Map<String, Object>> existing = jdbcTemplate.queryForList(
                 "SELECT * FROM fin.credit_note WHERE return_order_id = ?", returnId);
         if (!existing.isEmpty()) {
+            BigDecimal amount = bodyDecimal(body, "refundAmount", "refund_amount", "amount");
+            String state = bodyString(body, "financeStatus", "finance_status");
+            String date = bodyString(body, "creditDate", "credit_date");
+            if ((amount != null && amount.compareTo(dec(existing.get(0).get("amount"))) != 0)
+                    || (state != null && !state.equalsIgnoreCase(String.valueOf(ret.get("finance_status"))))
+                    || (date != null && !date.equals(String.valueOf(existing.get(0).get("credit_date"))))) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "该退货已有不同的贷项记录，请核对原凭证");
+            }
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("returnOrderId", returnId);
             result.put("returnNo", ret.get("return_no"));
@@ -68,9 +76,9 @@ public class FinanceReturnService {
             return result;
         }
         String returnStatus = ret.get("status") == null ? "" : String.valueOf(ret.get("status")).toUpperCase();
-        if (!Set.of("RESTOCKED", "DESTROYED", "CLOSED").contains(returnStatus)) {
+        if (!Set.of("RESTOCKED", "DESTROYED").contains(returnStatus)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "退货单尚未完成处置/关闭，不能财务红冲，当前: " + returnStatus);
+                    "仅处置完毕且未结案的退货可以红冲，当前状态 " + returnStatus);
         }
         String financeStatus = bodyString(body, "financeStatus", "finance_status");
         financeStatus = financeStatus == null || financeStatus.isBlank() ? "REVERSED" : financeStatus.toUpperCase();
@@ -103,22 +111,31 @@ public class FinanceReturnService {
             if (link.get("rep_id") != null) repId = ((Number) link.get("rep_id")).longValue();
             else if (link.get("order_rep_id") != null) repId = ((Number) link.get("order_rep_id")).longValue();
         }
-        BigDecimal refund = bodyDecimal(body, "refundAmount", "refund_amount", "amount");
-        if (refund == null) refund = dec(ret.get("refund_amount"));
-        if (refund == null || refund.signum() <= 0) {
-            BigDecimal invoiceAmount = link == null ? BigDecimal.ZERO : dec(link.get("invoice_amount"));
-            BigDecimal orderQty = link == null ? BigDecimal.ZERO : dec(link.get("order_qty"));
-            BigDecimal returnQty = dec(ret.get("quantity"));
-            if (invoiceAmount.signum() > 0 && orderQty.signum() > 0 && returnQty.signum() > 0) {
-                refund = invoiceAmount.multiply(returnQty)
-                        .divide(orderQty, 2, RoundingMode.HALF_UP);
-            }
+        if (invoiceId == null || customerId == null || deliveryId == null || link.get("sales_order_id") == null
+                || !"COMPLETED".equals(link.get("order_status")) || !"DELIVERED".equals(link.get("delivery_status"))
+                || !"AR".equals(link.get("invoice_type")) || "CANCELLED".equals(link.get("invoice_status"))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请先核实已交付订单、原应收发票与客户的对应关系");
         }
-        if (refund == null || refund.signum() <= 0) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "红冲金额必须大于 0（无法按发票/订单比例推算）");
+        LocalDate issued = toLocalDate(link.get("invoice_issue_date"));
+        if (creditDate.isAfter(LocalDate.now()) || (issued != null && creditDate.isBefore(issued))) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "红冲日期须在开票日至今天之间");
         }
-        refund = refund.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal invoiceAmount = dec(link.get("invoice_amount"));
+        BigDecimal orderQty = dec(link.get("order_qty"));
+        BigDecimal returnQty = dec(ret.get("quantity"));
+        if (invoiceAmount.signum() <= 0 || orderQty.signum() <= 0 || returnQty.signum() <= 0
+                || returnQty.compareTo(orderQty) > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "发票金额或退货数量异常，请核对原单");
+        }
+        BigDecimal previouslyIssued = dec(jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(amount),0) FROM fin.credit_note WHERE invoice_id = ? AND status = 'ISSUED'
+                """, BigDecimal.class, invoiceId));
+        BigDecimal refund = invoiceAmount.multiply(returnQty).divide(orderQty, 2, RoundingMode.HALF_UP);
+        BigDecimal requested = bodyDecimal(body, "refundAmount", "refund_amount", "amount");
+        if (refund.signum() <= 0 || previouslyIssued.add(refund).compareTo(invoiceAmount) > 0
+                || (requested != null && requested.compareTo(refund) != 0)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "红冲金额应与退货数量对应，累计金额不可超过原发票");
+        }
 
         Long seq = jdbcTemplate.queryForObject("SELECT nextval('fin.credit_note_no_seq')", Long.class);
         String creditNoteNo = "CN-" + YearMonth.from(creditDate).toString().replace("-", "") + "-"
@@ -142,6 +159,16 @@ public class FinanceReturnService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "退货单状态已变化，请刷新后重试");
         }
 
+        // 仅在所有件数均已开具有效贷项后将订单置为已退货，部分退回仍可继续按批次处理。
+        jdbcTemplate.update("""
+                UPDATE sales.sales_order o SET status = 'REFUNDED', updated_at = now()
+                WHERE o.id = ? AND o.status = 'COMPLETED' AND o.quantity = (
+                    SELECT SUM(r.quantity) FROM sc.return_order r
+                    JOIN sc.outbound_delivery d ON d.id = r.original_delivery_id
+                    JOIN fin.credit_note c ON c.return_order_id = r.id AND c.status = 'ISSUED'
+                    WHERE d.sales_order_id = o.id AND r.status = 'CLOSED')
+                """, link.get("sales_order_id"));
+
         // 奖金追回台账：引用发票/订单销售代表，按 source_type+source_id 幂等（WRITTEN_OFF 不追回）
         int clawbackInserted = 0;
         LocalDate originPeriod = null;
@@ -159,7 +186,7 @@ public class FinanceReturnService {
                     ON CONFLICT (source_type, source_id) WHERE source_type IS NOT NULL DO NOTHING
                     """, repId, originPeriod, refund, clawbackReason, returnId);
         }
-        FinanceAudit.log(auditLogService, "RETURN_FINANCE_REVERSAL", "sc.return_order", returnId,
+        FinanceAudit.strict(auditLogService, "RETURN_FINANCE_REVERSAL", "sc.return_order", returnId,
                 FinanceAudit.stageDetail(actor,
                         "financeStatus=" + beforeFinance + ",refundAmount=" + ret.get("refund_amount"),
                         "financeStatus=" + financeStatus + ",refundAmount=" + refund
@@ -189,15 +216,20 @@ public class FinanceReturnService {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT d.id AS delivery_id, d.sales_order_id, d.invoice_id AS delivery_invoice_id,
                        i.id AS invoice_id, i.rep_id, i.customer_id, i.amount AS invoice_amount,
-                       i.issue_date AS invoice_issue_date,
-                       o.rep_id AS order_rep_id, o.quantity AS order_qty
+                       i.issue_date AS invoice_issue_date, i.invoice_type, i.status AS invoice_status,
+                       o.rep_id AS order_rep_id, o.quantity AS order_qty, o.status AS order_status,
+                       d.status AS delivery_status
                 FROM sc.outbound_delivery d
-                LEFT JOIN public.fin_invoice i ON i.id = d.invoice_id OR i.outbound_delivery_id = d.id
-                LEFT JOIN sales.sales_order o ON o.id = d.sales_order_id
-                WHERE d.id = ?
-                ORDER BY CASE WHEN i.id = d.invoice_id THEN 0 ELSE 1 END
-                LIMIT 1
-                """, deliveryId);
+                JOIN sales.sales_order o ON o.id = d.sales_order_id
+                JOIN public.fin_invoice i ON i.id = d.invoice_id AND i.customer_id = o.customer_id
+                   AND i.sales_order_id = o.id AND i.outbound_delivery_id = d.id
+                WHERE d.id = ? AND o.product_id = ?
+                  AND EXISTS (SELECT 1 FROM sc.outbound_delivery_batch b WHERE b.delivery_id = d.id
+                              AND b.batch_no = ? AND (b.id = ? OR ?::bigint IS NULL)
+                              AND b.quantity >= ?)
+                FOR UPDATE OF o, i
+                """, deliveryId, ret.get("product_id"), ret.get("batch_no"), ret.get("outbound_batch_id"),
+                ret.get("outbound_batch_id"), ret.get("quantity"));
         return rows.isEmpty() ? null : rows.get(0);
     }
 

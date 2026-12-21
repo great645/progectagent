@@ -108,9 +108,10 @@ public class PayrollWorkflowController {
     }
 
     @PostMapping("/batches")
-    public ApiResponse<Map<String, Object>> createBatch(@RequestParam(required = false) String month) {
+    public ApiResponse<Map<String, Object>> createBatch(@RequestParam String month,
+            @RequestBody(required = false) List<PayrollReview.Line> preview) {
         requireFinanceWrite();
-        return ApiResponse.ok(service.createBatch(month));
+        return ApiResponse.ok(service.createBatch(month, preview));
     }
 
     @GetMapping("/batches")
@@ -126,9 +127,10 @@ public class PayrollWorkflowController {
     }
 
     @PostMapping("/batches/{id}/submit")
-    public ApiResponse<Map<String, Object>> submit(@PathVariable long id) {
+    public ApiResponse<Map<String, Object>> submit(@PathVariable long id,
+            @RequestBody(required = false) List<PayrollReview.Line> preview) {
         requireFinanceWrite();
-        return ApiResponse.ok(service.submitBatch(id));
+        return ApiResponse.ok(service.submitBatch(id, preview));
     }
 
     @PostMapping("/batches/{id}/finance-approve")
@@ -158,9 +160,9 @@ public class PayrollWorkflowController {
     }
 
     @PostMapping("/batches/{id}/mark-paid")
-    public ApiResponse<Map<String, Object>> markPaid(@PathVariable long id) {
+    public ApiResponse<Map<String, Object>> markPaid(@PathVariable long id, @RequestBody Receipt receipt) {
         requireFinanceWrite();
-        return ApiResponse.ok(service.markBatchPaid(id));
+        return ApiResponse.ok(service.markBatchPaid(id, receipt.reference(), receipt.amount()));
     }
 
     @PostMapping("/batches/{id}/fail")
@@ -169,6 +171,8 @@ public class PayrollWorkflowController {
         requireFinanceWrite();
         return ApiResponse.ok(service.failBatch(id, reason(body)));
     }
+
+    public record Receipt(String reference, java.math.BigDecimal amount) {}
 
     private String reason(Map<String, Object> body) {
         if (body == null) return null;

@@ -116,6 +116,14 @@ public class MasterDataController {
         return ApiResponse.ok(service.resolveTerminal(CurrentActor.current(), terminal));
     }
 
+    @GetMapping("/product-aliases")
+    public ApiResponse<Map<String, Object>> productAliases(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String keyword) {
+        return ApiResponse.ok(service.listProductAliases(CurrentActor.current(), page, size, keyword));
+    }
+
     @PostMapping("/product-aliases")
     public ApiResponse<Map<String, Object>> upsertProductAlias(@RequestBody Map<String, Object> body) {
         return ApiResponse.ok(service.upsertProductAlias(CurrentActor.current(), body));

@@ -278,7 +278,7 @@ public class SupplyChainProcurementService {
                     line.get("drugId"), line.get("quantity"), line.get("unitCost"), line.get("unit"),
                     line.get("expectedDate") == null ? null : java.sql.Date.valueOf((LocalDate) line.get("expectedDate")));
         }
-        auditLogService.log("PO_CREATE", "sc.purchase_order", poId,
+        auditLogService.logStrict("PO_CREATE", "sc.purchase_order", poId,
                 "创建采购订单 " + poNo + "，供应商 " + supplier.get("name") + "，行数 " + lines.size()
                         + (special ? "，特批:" + specialReason : ""));
         return purchaseOrderDetail(poId);
@@ -317,7 +317,7 @@ public class SupplyChainProcurementService {
         if (updated != 1) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "采购订单状态已变化，请刷新后重试");
         }
-        auditLogService.log("PO_APPROVE", "sc.purchase_order", id,
+        auditLogService.logStrict("PO_APPROVE", "sc.purchase_order", id,
                 "审批采购订单 " + po.get("po_no") + "，资质快照 " + snapshot
                         + (special ? "，特批:" + reason : ""));
         return purchaseOrderDetail(id);
@@ -346,7 +346,7 @@ public class SupplyChainProcurementService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "采购订单状态已变化");
         }
         String note = reason == null || reason.isBlank() ? "关闭采购订单" : reason.trim();
-        auditLogService.log("PO_CLOSE", "sc.purchase_order", id,
+        auditLogService.logStrict("PO_CLOSE", "sc.purchase_order", id,
                 "关闭采购订单 " + po.get("po_no") + " -> " + newStatus + "，原因: " + note);
         return purchaseOrderDetail(id);
     }
@@ -528,7 +528,7 @@ public class SupplyChainProcurementService {
                 UPDATE public.sc_purchase_order SET grn_status = 'PENDING', updated_at = now()
                 WHERE id = ? AND grn_status = 'PENDING'
                 """, poId);
-        auditLogService.log("GRN_CREATE", "sc.inbound_receipt", receiptId,
+        auditLogService.logStrict("GRN_CREATE", "sc.inbound_receipt", receiptId,
                 "创建入库验收单 " + receiptNo + "，PO " + po.get("po_no") + "，供应商 "
                         + supplier.get("name") + "，行数 " + normalized.size());
         return inboundReceiptDetail(receiptId);
@@ -725,7 +725,7 @@ public class SupplyChainProcurementService {
                     """, sumReceived.setScale(0, RoundingMode.HALF_UP).intValue(), poStatus,
                     allReceived ? "RECEIVED" : (sumReceived.signum() > 0 ? "PARTIAL" : "PENDING"), poId);
         }
-        auditLogService.log("GRN_RELEASE", "sc.inbound_receipt", id,
+        auditLogService.logStrict("GRN_RELEASE", "sc.inbound_receipt", id,
                 "入库验收单 " + receipt.get("receipt_no") + " 放行，行数 " + released.size()
                         + "，明细 " + released);
         if (financeApService != null) {
@@ -769,7 +769,7 @@ public class SupplyChainProcurementService {
                     UPDATE sc.batch SET quality_status = 'REJECTED', updated_at = now() WHERE batch_no = ?
                     """, line.get("batch_no"));
         }
-        auditLogService.log("GRN_REJECT", "sc.inbound_receipt", id,
+        auditLogService.logStrict("GRN_REJECT", "sc.inbound_receipt", id,
                 "驳回入库验收单 " + receipt.get("receipt_no") + "，原因: " + why);
         return inboundReceiptDetail(id);
     }
@@ -883,7 +883,7 @@ public class SupplyChainProcurementService {
                         score = EXCLUDED.score, grade = EXCLUDED.grade
                     """, sid, p, otd, otif, qualityPass, priceVar, finalScore, grade);
         }
-        auditLogService.log("SUPPLIER_EVAL_REFRESH", "sc.supplier_eval", p,
+        auditLogService.logStrict("SUPPLIER_EVAL_REFRESH", "sc.supplier_eval", p,
                 "按实际 PO/GRN 刷新供应商评价，周期 " + p + "，窗口 " + start + " ~ " + end);
         return jdbcTemplate.queryForList("""
                 SELECT e.*, s.name AS supplier_name

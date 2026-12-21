@@ -41,10 +41,22 @@ public class SupplyChainService {
     private static final Set<String> FORBIDDEN_ORDER_STATUSES =
             Set.of("REFUNDED", "CANCELLED", "CANCELED", "RETURNED", "REVERSED", "CLOSED");
     private static final Set<String> ALLOWED_ORDER_STATUSES =
-            Set.of("PENDING", "PAID", "CONFIRMED", "APPROVED", "PROCESSING", "COMPLETED");
+            Set.of("PAID", "CONFIRMED", "APPROVED", "PROCESSING", "COMPLETED");
 
     private final JdbcTemplate jdbcTemplate;
     private final AuditLogService auditLogService;
+
+    public List<Map<String, Object>> dispatchableOrders() {
+        return jdbcTemplate.queryForList("""
+                SELECT o.id, o.order_no, o.customer_name, p.name AS product_name, o.quantity, o.order_date
+                FROM sales.sales_order o
+                JOIN sales.product p ON p.id = o.product_id
+                WHERE o.status IN ('CONFIRMED','APPROVED','PAID','PROCESSING')
+                  AND NOT EXISTS (SELECT 1 FROM sc.outbound_delivery d WHERE d.sales_order_id = o.id
+                                  AND d.status <> 'CANCELLED')
+                ORDER BY o.order_date, o.id
+                """);
+    }
 
     public Map<String, Object> overview() {
         List<Map<String, Object>> alerts = inventoryAlerts();
@@ -206,7 +218,7 @@ public class SupplyChainService {
     @Transactional
     public List<Map<String, Object>> refreshAlerts() {
         syncAlerts();
-        auditLogService.log("ALERT_REFRESH", "sc.inventory_alert", null, "按库存/质量/召回/资质规则刷新预警");
+        auditLogService.logStrict("ALERT_REFRESH", "sc.inventory_alert", null, "按库存/质量/召回/资质规则刷新预警");
         return queryAlerts();
     }
 
@@ -579,7 +591,7 @@ public class SupplyChainService {
         if (updated != 1) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "预警状态已变化，请刷新后重试");
         }
-        auditLogService.log("ALERT_ACK", "sc.inventory_alert", id,
+        auditLogService.logStrict("ALERT_ACK", "sc.inventory_alert", id,
                 "关闭预警 " + rows.get(0).get("alert_no") + "，原因: " + why);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", id);
@@ -804,7 +816,7 @@ public class SupplyChainService {
                 UPDATE public.sc_inventory SET quality_status = 'RECALLED' WHERE batch_no = ?
                 """, batchNo);
         syncAlerts();
-        auditLogService.log("RECALL_CREATE", "sc.recall_task", id,
+        auditLogService.logStrict("RECALL_CREATE", "sc.recall_task", id,
                 "创建质量召回 " + recallNo + "，批次 " + batchNo + "，冻结库存行 " + frozen
                         + "，受影响客户 " + affectedCustomers + "，原因: " + reason);
         return recallDetail(id);
@@ -845,7 +857,7 @@ public class SupplyChainService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "召回任务状态已变化，请刷新后重试");
         }
         syncAlerts();
-        auditLogService.log("RECALL_CLOSE", "sc.recall_task", id,
+        auditLogService.logStrict("RECALL_CLOSE", "sc.recall_task", id,
                 "关闭召回 " + rows.get(0).get("recall_no") + "，说明: " + closeNote);
         return recallDetail(id);
     }
@@ -876,7 +888,7 @@ public class SupplyChainService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "召回状态已变化，请刷新后重试");
         }
         syncAlerts();
-        auditLogService.log("RECALL_NOTIFY", "sc.recall_task", id,
+        auditLogService.logStrict("RECALL_NOTIFY", "sc.recall_task", id,
                 "通知召回 " + rows.get(0).get("recall_no") + "，批次 " + rows.get(0).get("batch_no")
                         + "，受影响客户需通知");
         return recallDetail(id);
@@ -908,7 +920,7 @@ public class SupplyChainService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "召回状态已变化，请刷新后重试");
         }
         syncAlerts();
-        auditLogService.log("RECALL_START", "sc.recall_task", id,
+        auditLogService.logStrict("RECALL_START", "sc.recall_task", id,
                 "启动召回回收 " + rows.get(0).get("recall_no") + "，批次 " + rows.get(0).get("batch_no"));
         return recallDetail(id);
     }
@@ -963,7 +975,7 @@ public class SupplyChainService {
                 SELECT id, delivery_no, sales_order_id, delivery_date, status, warehouse_id
                 FROM sc.outbound_delivery
                 WHERE sales_order_id = ? AND status <> 'CANCELLED'
-                ORDER BY id
+                ORDER BY id FOR UPDATE
                 """, orderId);
         if (!existing.isEmpty()) {
             return existingAllocationResult(order, existing);
@@ -1110,7 +1122,7 @@ public class SupplyChainService {
             batchSummaries.add(alloc.get("batch_no") + "×" + qty);
         }
 
-        auditLogService.log("FEFO_ALLOCATE", "sc.outbound_delivery", deliveryId,
+        auditLogService.logStrict("FEFO_ALLOCATE", "sc.outbound_delivery", deliveryId,
                 "销售订单 " + orderNo + " FEFO 出库 " + deliveryNo + "，批次 "
                         + String.join(",", batchSummaries) + "，合计 " + totalAllocated + "，客户 " + customerName);
 
@@ -1162,6 +1174,11 @@ public class SupplyChainService {
      */
     @Transactional
     public Map<String, Object> cancelDelivery(long deliveryId) {
+        // 与销售完单使用相同的锁顺序，避免开票和撤销同时成功。
+        jdbcTemplate.queryForList("""
+                SELECT o.id FROM sales.sales_order o JOIN sc.outbound_delivery d ON d.sales_order_id = o.id
+                WHERE d.id = ? FOR UPDATE OF o
+                """, deliveryId);
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT id, delivery_no, sales_order_id, status, warehouse_id
                 FROM sc.outbound_delivery WHERE id = ? FOR UPDATE
@@ -1176,6 +1193,16 @@ public class SupplyChainService {
         }
         if (!Set.of("DELIVERED", "SHIPPED", "PICKED").contains(status)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "当前状态不可取消: " + status);
+        }
+        if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM sc.outbound_delivery d
+                    LEFT JOIN sales.sales_order o ON o.id = d.sales_order_id
+                    WHERE d.id = ? AND (d.invoice_id IS NOT NULL OR o.status IN ('COMPLETED','REFUNDED')
+                       OR EXISTS (SELECT 1 FROM sc.return_order r WHERE r.original_delivery_id = d.id)
+                       OR EXISTS (SELECT 1 FROM public.fin_invoice i WHERE i.outbound_delivery_id = d.id)))
+                """, Boolean.class, deliveryId))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "出库已关联完单、发票或退货，不能撤销回补库存，请按原单核对");
         }
         List<Map<String, Object>> batches = jdbcTemplate.queryForList("""
                 SELECT id, inventory_id, batch_no, quantity FROM sc.outbound_delivery_batch
@@ -1205,7 +1232,7 @@ public class SupplyChainService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "出库单状态已变化，请刷新后重试");
         }
         jdbcTemplate.update("DELETE FROM sc.quality_trace WHERE outbound_delivery_id = ?", deliveryId);
-        auditLogService.log("FEFO_CANCEL", "sc.outbound_delivery", deliveryId,
+        auditLogService.logStrict("FEFO_CANCEL", "sc.outbound_delivery", deliveryId,
                 "取消出库单 " + delivery.get("delivery_no") + "，回补批次 " + restored.size() + " 行库存");
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", deliveryId);
@@ -1352,7 +1379,7 @@ public class SupplyChainService {
                 zoneType, supplierId);
 
         syncAlerts();
-        auditLogService.log("PRODUCTION_REPORT_CREATE", "sc.production_report", reportId,
+        auditLogService.logStrict("PRODUCTION_REPORT_CREATE", "sc.production_report", reportId,
                 "新增报工 " + batchNo + "（工单 " + orderNo + "，数量 " + reportQty
                         + "，原料 " + String.join(",", distinctMaterials) + "），成品库存待检");
         Map<String, Object> result = new LinkedHashMap<>();
@@ -1454,7 +1481,7 @@ public class SupplyChainService {
                     """, inventoryStatus, batchNo);
         }
         syncAlerts();
-        auditLogService.log("QUALITY_INSPECTION_CREATE", "sc.quality_inspection", id,
+        auditLogService.logStrict("QUALITY_INSPECTION_CREATE", "sc.quality_inspection", id,
                 "批次 " + batchNo + " 检验 " + inspectionNo + " 结果 " + result
                         + "，报工 " + reportStatus + "，库存 " + inventoryStatus);
         Map<String, Object> out = new LinkedHashMap<>();

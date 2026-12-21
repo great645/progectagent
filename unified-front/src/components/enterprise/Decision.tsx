@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 /** 每次打开确认框独立收集意见，避免不同单据共用一条批注。 */
 export function useDecision() {
-  const { modal } = App.useApp();
+  const { modal, message } = App.useApp();
   return (action: string, summary: ReactNode, submit: (note: string) => unknown, collectNote = false) => {
     let note = '';
     modal.confirm({
@@ -17,7 +17,13 @@ export function useDecision() {
       okButtonProps: { danger: /驳回|关闭|红冲|风险/.test(action) },
       cancelText: '返回核对',
       maskClosable: false,
-      onOk: async () => { await submit(note); },
+      onOk: async () => {
+        if (collectNote && action.includes('驳回') && !note.trim()) {
+          message.warning('请填写驳回原因，说明需要补充的内容');
+          throw new Error('缺少驳回原因');
+        }
+        await submit(note.trim());
+      },
     });
   };
 }

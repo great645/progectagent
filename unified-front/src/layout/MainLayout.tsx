@@ -8,6 +8,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { authApi } from '@/api';
 import ErrorBoundary from '@/components/ErrorBoundary';
 import { menuFor, destinations } from '@/utils/navigation';
+import WorkTray from './WorkTray';
 import { homeForRole } from '@/utils/roleHome';
 
 const biOverviews = new Set(['/finance', '/supply-chain', '/sales-performance', '/dashboard']);
@@ -31,7 +32,7 @@ export default function MainLayout() {
   const home = homeForRole(role);
   const current = destinations.find(item => matchPath(item.path, pathname));
   const active = current?.path.includes(':') ? '/kb' : current?.path;
-  const menu = menuFor(role, query);
+  const menu = menuFor(role, query, user?.permissions?.pages);
   const groups = [...new Set(menu.map(item => item.group))];
 
   useEffect(() => {
@@ -59,7 +60,7 @@ export default function MainLayout() {
   const roleLabel = (() => {
     const r = user?.role || '';
     if (r === 'ADMIN') return '平台管理员';
-    if (r === 'MEMBER') return `${user?.departmentId || ''} 知识库成员`;
+    if (r === 'MEMBER') return '成员';
     if (r === 'FINANCE') return '财务中心';
     if (r === 'SUPPLY_CHAIN') return '供应链中心';
     if (r === 'MANAGEMENT') return '管理层';
@@ -112,6 +113,7 @@ export default function MainLayout() {
           onClick={() => wide ? setCollapsed(previous => !previous) : setOpen(previous => !previous)} />
         <span className="hidden sm:inline">{current?.group || '工作台'}　/</span>
         <strong>{current?.title || '访问提示'}</strong>
+        <WorkTray />
         <Dropdown trigger={['click']} menu={{ items: [
           { key: 'account', disabled: true, label: user?.username + ' · ' + roleLabel },
           { key: 'logout', icon: <LogoutOutlined />, label: '退出登录', onClick: handleLogout },

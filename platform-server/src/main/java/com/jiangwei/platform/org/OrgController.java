@@ -35,9 +35,30 @@ public class OrgController {
         return ApiResponse.ok(canMaintain() ? employees : directory(employees));
     }
 
+    @GetMapping("/employees/{id}/accounts")
+    public ApiResponse<List<Map<String, Object>>> accounts(@PathVariable long id) {
+        requireAccountAdmin();
+        return ApiResponse.ok(service.availableAccounts(id));
+    }
+
+    @GetMapping("/employees/{id}/promotions")
+    public ApiResponse<List<Map<String, Object>>> promotions(@PathVariable long id) {
+        requireWrite();
+        return ApiResponse.ok(service.promotions(id));
+    }
+
+    private void requireAccountAdmin() {
+        StpUtil.checkLogin();
+        if (!"ADMIN".equals(StpUtil.getSession().get("role"))) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.FORBIDDEN, "系统账号绑定须由平台管理员核实");
+        }
+    }
+
     @PostMapping("/employees")
     public ApiResponse<Map<String, Object>> createEmployee(@RequestBody Map<String, Object> body) {
         requireWrite();
+        if (body.containsKey("userId")) requireAccountAdmin();
         return ApiResponse.ok(service.createEmployee(body));
     }
 
@@ -45,6 +66,7 @@ public class OrgController {
     public ApiResponse<Map<String, Object>> updateEmployee(
             @PathVariable long id, @RequestBody Map<String, Object> body) {
         requireWrite();
+        if (body.containsKey("userId")) requireAccountAdmin();
         return ApiResponse.ok(service.updateEmployee(id, body));
     }
 

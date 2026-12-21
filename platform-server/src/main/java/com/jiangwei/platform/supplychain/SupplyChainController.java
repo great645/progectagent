@@ -215,6 +215,12 @@ public class SupplyChainController {
         return ApiResponse.ok(service.refreshAlerts());
     }
 
+    @GetMapping("/fefo/orders")
+    public ApiResponse<List<Map<String, Object>>> dispatchableOrders() {
+        requireSupplyWrite();
+        return ApiResponse.ok(service.dispatchableOrders());
+    }
+
     @PostMapping("/fefo/allocate/{orderId}")
     public ApiResponse<Map<String, Object>> allocate(@PathVariable long orderId) {
         requireSupplyWrite();
@@ -315,7 +321,9 @@ public class SupplyChainController {
     @PostMapping("/returns/{id}/finance")
     public ApiResponse<Map<String, Object>> processReturnFinance(
             @PathVariable long id, @RequestBody(required = false) Map<String, Object> body) {
-        requireSupplyWrite();
+        if (!"FINANCE".equals(currentRole()) && !"ADMIN".equals(currentRole())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "请交由财务在退货红冲中复核");
+        }
         return ApiResponse.ok(planningService.processReturnFinance(id, body));
     }
 
