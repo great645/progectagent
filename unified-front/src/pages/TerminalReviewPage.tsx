@@ -58,6 +58,8 @@ export default function TerminalReviewPage() {
   const canReview = ['ADMIN', 'MANAGEMENT', 'SUPPLY_CHAIN', 'FINANCE', 'SALES_DIRECTOR'].includes(role);
   const [assigneeRole, setRole] = useState<string>();
   const [assigneeName, setName] = useState('');
+  const [history,setHistory] = useState<any[]>([]);
+  const [historyFailed,setHistoryFailed] = useState(false);
   const [tickets, setTickets] = useState<any[]>([]);
   const [ticketState, setTicketState] = useState('');
   const [revision, refresh] = useState(0);
@@ -115,6 +117,15 @@ export default function TerminalReviewPage() {
   }, [queue, selected, selectedId]);
 
   const reviewed = selected && selected.review_status !== 'UNREVIEWED';
+  useEffect(()=>{
+    let active=true;
+    setHistory([]);
+    setHistoryFailed(false);
+    if (selected && canReview) enterpriseApi.reviewHistory(selected.id)
+      .then(res=>{if(active)setHistory(res.data.data);})
+      .catch(()=>{if(active)setHistoryFailed(true);});
+    return ()=>{active=false;};
+  },[selected?.id,canReview,revision,reviewed]);
   const ready = !!assigneeRole && !!assigneeName.trim();
   const assignment = { assigneeName: assigneeName.trim(), assigneeRole: assigneeRole || '' };
   const canDecide = canReview && !reviewed && selected?.actionable && selected.verdict !== 'COMPLIANT';
@@ -310,6 +321,17 @@ export default function TerminalReviewPage() {
                 />
 
                 <Divider orientation="left" className="!my-3">人工复核</Divider>
+                {canReview && historyFailed && <Alert type="warning" message="处置历史未载入"
+                  action={<Button onClick={()=>refresh(v=>v+1)}>重试</Button>}/>}
+                {canReview && history.length>0 && <details key={selected.id} className="mb-3">
+                  <summary className="cursor-pointer">复核与处置历史（{history.length}）</summary>
+                  {history.map(h=><div key={h.id} className="py-2 border-b break-words">
+                    <strong>{({REVIEW:'人工复核',REOPEN:'重新打开',TICKET_TRANSFER:'登记转派',TICKET_CLOSE:'登记关闭'} as Record<string,string>)[h.action] || h.action}</strong>
+                    {h.ticket_id && ' · 工单 #'+h.ticket_id} · {h.actor || '操作人缺失'} · {String(h.created_at).slice(0,19).replace('T',' ')}
+                    <div>{h.note || '无原始说明'}</div>
+                  </div>)}
+                  <p>仅展示原始操作记录，转派记录不能证明已接收。</p>
+                </details>}
                 {!canReview && <Alert type="info" showIcon message="仅可查看证据和处置进度，请联系销售总监、财务或供应链复核。" />}
                 {reviewed && <>
                   <div>复核人 {selected.reviewed_by || '—'} · {selected.review_note || '未填写说明'}</div>
@@ -326,7 +348,7 @@ export default function TerminalReviewPage() {
                 </>}
                 {!reviewed && canReview && !canDecide && <span>该记录无须人工复核</span>}
                 {(canDecide || (canReview && reviewed && tickets.some(t => t.status === 'OPEN'))) && <>
-                <p className="my-2">{reviewed ? '处置须填写说明，转派另选岗位并填写接收人。' : '请填写核查说明。除误报外均需指定工单岗位和接收人。'}此处登记责任人，不自动通知。</p>
+                <p className="my-2">{reviewed ? '关闭请填写处置结果和依据，转派另选岗位并填写接收人。' : '请填写核查说明。除误报外均需指定工单岗位和接收人。'}此处仅登记责任人，不自动通知，也不代表已接单。</p>
                 <Space wrap className="mb-2">
                   <Select placeholder="处置岗位" aria-label="处置岗位" style={{ width: 136 }} options={Object.entries(seats).map(([value,label]) => ({ value, label }))}
                     value={assigneeRole} onChange={value => { setRole(value); setName(''); }} />

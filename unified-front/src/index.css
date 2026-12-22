@@ -340,3 +340,9 @@ body { font-family: "Microsoft YaHei UI","PingFang SC",sans-serif; color: var(--
   .report-page .ant-card .ant-card-head-wrapper { align-items: flex-start; }
   .ant-pagination .ant-pagination-options { margin-left: 0; }
 }
+
+.finance-work .task-actions { gap: 8px; }
+.finance-work .period-warning { border-left: 3px solid #dc9221; padding: 6px 10px; margin: -4px 0 12px; color: #864309; background: #fff7e6; font-size: 13px; }
+.dispatch-panel { margin-bottom: 10px; padding: 8px 12px; background: #f1f6fc; border-radius: 6px; }
+.dispatch-panel summary { color: #174d8a; cursor: pointer; font-weight: 500; }
+.review-desk .ant-descriptions-item-content { overflow-wrap: anywhere; }

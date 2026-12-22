@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { App, Button, Empty, Input, Select, Spin, Tag, Upload } from 'antd';
 import { PlusOutlined, SendOutlined, DatabaseOutlined, MessageOutlined, PaperClipOutlined } from '@ant-design/icons';
@@ -128,8 +129,11 @@ export default function UnifiedChatPage() {
         setResolvedMode(conversation.mode);
         setMessages(list);
       }
-    } catch {
-      antMsg.error('加载会话消息失败');
+    } catch (err: any) {
+      setMessages([]);
+      setActiveId(null);
+      setKbIds([]);
+      antMsg.error(err?.response?.data?.message || '加载会话消息失败，请重新选择会话重试');
     } finally {
       setLoadingMessages(false);
     }
@@ -313,7 +317,9 @@ export default function UnifiedChatPage() {
             {String(s.docName || s.sectionTitle || `来源${idx + 1}`)}
             {s.pageNum ? ` · p.${String(s.pageNum)}` : ''}
             </summary>
-            <div className="mt-1 whitespace-pre-wrap break-words">{String(s.sectionTitle || '')} {String(s.snippet || s.content || s.text || '未返回原文片段，请按标题和页码核对原文。')}</div>
+            <div className="mt-1 whitespace-pre-wrap break-words">{String(s.sectionTitle || '')} {String(s.excerpt || s.snippet || s.content || s.text || '未返回原文片段，请按标题和页码核对原文。')}</div>
+            {Number.isSafeInteger(s.kbId) && Number.isSafeInteger(s.docId) &&
+              <Link to={'/kb/' + s.kbId + '/documents?document=' + s.docId + (Number.isSafeInteger(s.documentVersion) ? '&version=' + s.documentVersion : '')}>核对来源文档</Link>}
           </details>
         ))}
       </div>

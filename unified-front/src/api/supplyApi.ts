@@ -17,6 +17,7 @@ export const supplyApi = {
     request.post<ApiResponse<any>>(`/sc/returns/${id}/${action}`, body),
   overview: () => request.get<ApiResponse<any>>('/sc/overview'),
   inventory: (expiringOnly = false) => request.get<ApiResponse<any[]>>('/sc/inventory', { params: { expiringOnly } }),
+  recall: (id: number) => request.get<ApiResponse<any>>('/sc/recalls/' + id),
   trace: (batchNo: string) => request.get<ApiResponse<any>>(`/sc/trace/${encodeURIComponent(batchNo)}`),
   acknowledgeAlert: (id: number) => request.post<ApiResponse<any>>(`/sc/inventory-alerts/${id}/ack`),
   allocateFefo: (orderId: number) => request.post<ApiResponse<any>>(`/sc/fefo/allocate/${orderId}`),

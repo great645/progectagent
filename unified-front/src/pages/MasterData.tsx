@@ -185,6 +185,7 @@ export default function MasterDataPage() {
     <Drawer forceRender width={460} open={!!editor} onClose={() => !saving && setEditor(null)}
       title={(editor?.id ? '编辑' : '新增') + title} extra={<Button type="primary" loading={saving} onClick={submit}>核对并保存</Button>}>
       <Form form={form} layout="vertical" preserve={false}>
+        {editor?.id && !alias && <Form.Item name="reason" label="变更原因" rules={[{required:true,whitespace:true}]}><Input maxLength={200} placeholder="请勿填写私人信息"/></Form.Item>}
         {saveError && <Alert type="error" showIcon message={saveError} className="mb-3" />}
         {alias ? <>
           <Form.Item name={key === 'product-aliases' ? 'aliasCode' : 'aliasName'} label={title} rules={required}><Input maxLength={60} /></Form.Item>

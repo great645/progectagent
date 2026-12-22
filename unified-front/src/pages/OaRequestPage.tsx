@@ -1,8 +1,9 @@
+import request from '@/api/request';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useApprovalFilter } from '@/utils/useApprovalFilter';
 import { useDecision } from '@/components/enterprise/Decision';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, App, AutoComplete, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Select, Table, Tag } from 'antd';
+import { Alert, App, AutoComplete, Button, Card, DatePicker, Form, Input, InputNumber, Modal, Segmented, Select, Table, Tag } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { oaApi } from '@/api/oaApi';
 import { orgApi } from '@/api/orgApi';
@@ -70,6 +71,7 @@ function newSubmissionKey(): string {
 export default function OaRequestPage() {
   const { message } = App.useApp();
   const confirm = useDecision();
+  const [correction, setCorrection] = useState('');
   const [receipt, setReceipt] = useState('');
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -108,7 +110,17 @@ export default function OaRequestPage() {
       }).finally(() => { if (current === version.current) setLoading(false); });
   }, [own]);
 
-  useEffect(() => { load(); }, [load]);
+  // Returning from the tray can change the request status without changing scope.
+  useEffect(() => { load(); }, [load, location.key]);
+  const [handover,setHandover]=useState<any[]>([]);
+  const [signing,setSigning]=useState<any>();
+  const [signNote,setSignNote]=useState('');
+  const [handoverFailed,setHandoverFailed]=useState(false);
+  const loadHandover=useCallback(async()=>{
+    try {setHandover((await request.get('/reviews/handover')).data.data);setHandoverFailed(false)}
+    catch {setHandover([]);setHandoverFailed(true)}
+  },[]);
+  useEffect(()=>{void loadHandover()},[loadHandover,location.key]);
   useEffect(() => {
     if (!open || requestType !== 'PROMOTION') return;
     orgApi.overview().then((res) => setPositions(res.data.data?.positions || [])).catch(() => undefined);
@@ -138,6 +150,12 @@ export default function OaRequestPage() {
       const snapshot = JSON.stringify(body);
       if (draft.current?.body !== snapshot) draft.current = { body: snapshot, key: newSubmissionKey() };
       const result = await oaApi.create({ ...body, submissionKey: draft.current.key });
+      if (correction) {
+        setOwn('my');
+        setQuery(result.data.data.requestNo || '');
+        setFilter('');
+        setCorrection('');
+      }
       setReceipt(result.data.data.requestNo || '');
       draft.current = null;
       message.success((result.data.data.replayed ? '已确认原申请 ' : '申请已提交 ') + (result.data.data.requestNo || ''));
@@ -176,6 +194,17 @@ export default function OaRequestPage() {
         subtitle="按单号或标题查找申请，展开行查看申请内容和业务回写结果。"
         extra={<Button type="primary" icon={<PlusOutlined />} onClick={() => setOpen(true)}>发起申请</Button>}
       />
+      {handoverFailed&&<Alert type="warning" message="交接清单暂不可用" action={<Button onClick={loadHandover}>重试</Button>}/>}
+      {handover.map(r=><Card key={r.id} size="small" title={'待签收 · '+r.source_key+' · '+r.reference}
+        extra={<Button onClick={()=>{setSigning(r);setSignNote('')}}>核对交接</Button>}>{r.handover_items}</Card>)}
+      <Modal open={!!signing} title="确认已接收交接事项" okText="本人签收" okButtonProps={{disabled:!signNote.trim()}}
+        onCancel={()=>setSigning(undefined)} onOk={async()=>{
+          try{await request.post('/reviews/handover/'+signing.id,{note:signNote});setSigning(undefined);await loadHandover()}
+          catch{message.error('签收失败，请刷新后核对接收人和任务状态')}
+        }}>
+        <p>{signing?.handover_items}</p>
+        <Input.TextArea placeholder="接收说明或凭证" maxLength={500} value={signNote} onChange={e=>setSignNote(e.target.value)}/>
+      </Modal>
       <div className="report-page-kpis">
         <MetricCard label="全部申请" value={rows.length} />
         <MetricCard label="审批中" value={pending} tone="amber" />
@@ -183,10 +212,8 @@ export default function OaRequestPage() {
         <MetricCard label="权限申请" value={rows.filter((r) => r.request_type === 'PERMISSION').length} tone="blue" />
       </div>
 
-      <Card className="!mt-4" title="申请记录" styles={{ body: { padding: 12 } }}>
-        <Button size="small" className="mb-2" type={own ? 'primary' : 'default'} onClick={() => setOwn(own ? '' : 'my')}>
-          {own ? '仅看我的申请 · 查看全部' : '只看我发起的'}
-        </Button>
+      <Card className="!mt-4" title="申请记录" styles={{ body: { padding: 12 } }}
+        extra={<Segmented value={own} onChange={v=>setOwn(String(v))} options={[{label:'全部',value:''},{label:'我发起的',value:'my'}]}/>}>
         {loadError && <Alert type="error" showIcon message={loadError} action={<Button onClick={load}>重试</Button>} />}
         {receipt && <div role="status" className="filter-row">
           已受理 {receipt}
@@ -198,7 +225,7 @@ export default function OaRequestPage() {
           <Select value={filter} onChange={setFilter} style={{ width: 128 }}
             options={[{ label: '全部状态', value: '' }, ...Object.entries(STATUS).map(([value, s]) => ({ value, label: s.label }))]} />
           <span role="status">匹配 {visible.length} 条</span>
-          <Button onClick={() => { setQuery(''); setFilter(''); }}>清除筛选</Button>
+          {(query||filter)&&<Button type="link" size="small" onClick={() => { setQuery(''); setFilter(''); }}>清除筛选</Button>}
         </div>
         <Table key={JSON.stringify([query, filter])} size="small" rowKey="id" loading={loading}
           dataSource={visible} scroll={{ x: 950 }} pagination={{ pageSize: 12, showSizeChanger: false }}
@@ -219,7 +246,15 @@ export default function OaRequestPage() {
                 {row.payroll.batch_status === 'PAID' && !row.payroll.receipt_recorded
                   ? ' · 历史批次标记已发放，未附回执，请联系财务核实'
                   : row.payroll.batch_status ? ' · 支付批次' + (downstream[row.payroll.batch_status] || '待核实') : ' · 尚未进入支付批次'}</div>}
-              {row.status === 'REJECTED' && <div>本次申请已结束，请按审批意见补充资料后重新发起。</div>}
+              {row.status === 'REJECTED' && <div>本次申请已结束，请按审批意见补充资料后重新发起。
+                {own === 'my' && row.history?.length > 0 && <Button size="small" onClick={() => {
+                  draft.current = null;
+                  setCorrection(row.request_no);
+                  setOpen(true);
+                  form.resetFields();
+                  form.setFieldsValue({ requestType: row.request_type, title: row.title, content: row.content });
+                }}>按意见重新申请</Button>}
+              </div>}
               <div>申请内容　{row.content || '—'}</div>
               {row.request_type === 'LEAVE' && <>
                 <div>请假日期　{row.start_date} 至 {row.end_date} · {Number(row.days)} 天</div>
@@ -261,8 +296,9 @@ export default function OaRequestPage() {
         />
       </Card>
 
-      <Modal okText="提交审批" title="提交 OA 申请" open={open} onCancel={() => { if (!submitting.current) { draft.current = null; form.resetFields(); setOpen(false); } }} onOk={create} confirmLoading={saving}>
+      <Modal okText="提交审批" title={correction ? '重新申请 · 原单 ' + correction : '提交 OA 申请'} forceRender open={open} onCancel={() => { if (!submitting.current) { draft.current = null; setCorrection(''); form.resetFields(); setOpen(false); } }} onOk={create} confirmLoading={saving}>
         <Form form={form} layout="vertical" preserve={false} className="pt-2">
+          {correction && <Alert type="info" showIcon message="仅带入类型、标题和说明。请重新核对日期、金额或权限，提交后生成新单，原单与审批意见保留。" />}
           <Form.Item name="requestType" label="申请类型" initialValue="PERMISSION">
             <Select options={[
               { label: '权限申请', value: 'PERMISSION' },

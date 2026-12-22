@@ -22,7 +22,7 @@ import type {
 
 export const authApi = {
   login: (data: LoginRequest) =>
-    request.post<ApiResponse<string>>('/auth/login', data),
+    request.post<ApiResponse<string | UserInfo>>('/auth/login', data),
   register: (data: RagRegisterRequest) =>
     request.post<ApiResponse<RagRegisterResponse>>('/auth/register', data),
   me: () =>

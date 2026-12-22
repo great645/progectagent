@@ -416,9 +416,23 @@ export default function BonusPage() {
                       { title: '评级', dataIndex: 'grade', width: 70, render: (v: string) => <Tag color="purple">{v}</Tag> },
                       { title: '回款系数', dataIndex: 'collectionFactor', width: 90, align: 'right' },
                       { title: '评级系数', dataIndex: 'gradeFactor', width: 90, align: 'right' },
+                      { title: '本期抵扣', dataIndex: 'clawbackAmount', width: 110, align: 'right', render: (v:any) => v == null ? '未记录' : money(v) },
                       { title: '月度奖金', dataIndex: 'bonusAmount', width: 110, align: 'right', render: money },
                     ]}
                   />
+                  <h3 className="mt-5 mb-2 font-semibold">追回台账 · 全部可见期间</h3>
+                  <Table size="small" rowKey="id" dataSource={data?.clawbackLedger || []} pagination={{pageSize:8}}
+                    columns={[
+                      {title:'代表',render:(_,r:any)=>repOptions.find(o=>o.value===r.rep_id)?.label || '待核对代表'},
+                      {title:'原期间',dataIndex:'origin_period',render:v=>v?.slice(0,7) || '缺失'},
+                      {title:'登记金额',dataIndex:'clawback_amount',render:money},
+                      {title:'抵扣期间',dataIndex:'applied_period',render:v=>v?.slice(0,7) || '未登记'},
+                      {title:'已抵扣',dataIndex:'applied_amount',render:money},
+                      {title:'核对结果',render:(_,r:any)=>r.status==='APPLIED'
+                        ? Number(r.applied_amount)===Number(r.clawback_amount) ? '全额抵扣' : <Tag color="orange">金额不一致，请财务核实余额</Tag>
+                        : r.status==='PENDING'?'待抵扣':r.status==='REVIEW'?'退款额待复核，未扣奖':r.status==='WAIVED'?'已核准不扣':r.status},
+                      {title:'原因',dataIndex:'reason',render:v=>v || '未记录'},
+                    ]}/>
                 </>
               ),
             },

@@ -1,3 +1,4 @@
+import ReviewDesk from './ReviewDesk';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Key } from 'react';
 import { App, Button, Card, Col, Descriptions, Drawer, Form, Input, Modal, Row, Select, Table, Tag, Tree } from 'antd';
@@ -21,6 +22,15 @@ export default function OrgPage() {
   const [selectedEmployee, setSelectedEmployee] = useState<any>(null);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
+  const [impact, setImpact] = useState<any>();
+  useEffect(() => {
+    setImpact(undefined);
+    if (!editing || !open) return;
+    let active = true;
+    orgApi.impact(editing.id).then(r => { if (active) setImpact(r.data.data); })
+      .catch(() => { if (active) message.error('无法核对异动影响，请关闭后重试'); });
+    return () => { active = false; };
+  }, [editing, open, message]);
   const [incomplete, setIncomplete] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm();
@@ -126,9 +136,15 @@ export default function OrgPage() {
       const values = await form.validateFields();
       setSaving(true);
       if (editing) {
-        await orgApi.updateEmployee(editing.id, {
+        const saved = await orgApi.updateEmployee(editing.id, {
           departmentId: values.departmentId, managerId: values.managerId ?? null,
+          version: impact.version, reason: values.reason,
+          ...(values.exit ? { status: 'RESIGNED', leaveDate: values.leaveDate } : {}),
         });
+        const updated = saved.data.data;
+        message.success([updated.employee_no, updated.department_name, updated.status === 'ACTIVE'
+          ? '直属上级 ' + (updated.manager_name || '未设置') + ' ' + (updated.manager_no || '')
+          : '已离职或停用'].join(' · '), 6);
       } else await orgApi.createEmployee({
         employeeNo: values.employeeNo,
         name: values.name,
@@ -142,7 +158,7 @@ export default function OrgPage() {
         hireDate: values.hireDate || undefined,
         status: 'ACTIVE',
       });
-      message.success(editing ? '组织关系已保存，请核对员工档案' : '员工已创建，请联系管理员核对账号绑定后再发起 OA');
+      if (!editing) message.success('员工已创建，请联系管理员核对账号绑定后再发起 OA');
       setEditing(null);
       setSelectedEmployee(null);
       setOpen(false);
@@ -160,7 +176,7 @@ export default function OrgPage() {
       <PageHeader
         title="组织与员工"
         subtitle="选择部门或搜索姓名、工号，点击姓名查看员工档案。"
-        extra={canManage ? <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); form.resetFields(); form.setFieldsValue({ departmentId: selectedDept ?? undefined }); setOpen(true); }}>新增员工</Button> : undefined}
+        extra={<>{['HR','ADMIN'].includes(role) && <ReviewDesk area="HR"/>}{canManage ? <Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); form.resetFields(); form.setFieldsValue({ departmentId: selectedDept ?? undefined }); setOpen(true); }}>新增员工</Button> : undefined}</>}
       />
 
       <div className="report-page-kpis">
@@ -205,7 +221,7 @@ export default function OrgPage() {
           >
             <div className="filter-row" role="status">{employees.length} 名员工
               {canManage && <Button size="small" type={incomplete ? 'primary' : 'default'} onClick={() => setIncomplete(!incomplete)}>待核对组织关系</Button>}
-              <Button size="small" disabled={!keyword && selectedDept == null && !incomplete} onClick={() => { setKeyword(''); setSelectedDept(null); setIncomplete(false); }}>清除筛选</Button></div>
+              {(keyword || selectedDept != null || incomplete) && <Button type="link" size="small" onClick={() => { setKeyword(''); setSelectedDept(null); setIncomplete(false); }}>清除筛选</Button>}</div>
             <Table key={JSON.stringify([selectedDept, keyword, incomplete])}
               size="small"
               rowKey="id"
@@ -285,9 +301,22 @@ export default function OrgPage() {
         )}
       </Drawer>
 
-      <Modal okText={editing ? '保存组织关系' : '创建员工'} title={editing ? '维护组织关系 · ' + editing.name + '（' + editing.employee_no + '）' : '新增员工'} open={open && canManage} onCancel={() => { if (!saving) setOpen(false); }} forceRender onOk={submit} confirmLoading={saving} width={760}>
+      <Modal okText={editing ? '保存组织关系' : '创建员工'} title={editing ? '维护组织关系 · ' + editing.name + '（' + editing.employee_no + '）' : '新增员工'} open={open && canManage} onCancel={() => { if (!saving) setOpen(false); }} forceRender okButtonProps={{disabled: !!editing && !impact}} onOk={submit} confirmLoading={saving} width={760}>
         <Form form={form} layout="vertical" className="pt-2">
-          <p>部门与直属上级用于审批路由。无直属上级的负责人可留空。变更前请核对汇报关系。</p>
+          {editing && (impact ? <>
+            <div role="status">
+              <p>变更前直属上级 {editing.manager_name || '未设置'} {editing.manager_no}。保存后请核对新申请的审批人，历史审批记录保留。</p>
+              <p>原审批人办结 OA {impact.approvals} 件，财务核对工资审批 {impact.payroll} 件。</p>
+              <p>HR 核对下属 {impact.reports} 人、负责部门 {impact.departments} 个、指定审批节点 {impact.routes} 个。</p>
+              <p>销售负责人交接当前及预约归属 {impact.customers} 条。{impact.linked ? '已绑账号，跨部门或离职须先由业务负责人确认账号规则，管理员核权。' : '未绑定账号。'}</p>
+            </div>
+            <Form.Item name="exit" label="异动类型" initialValue={false}>
+              <Select options={[{value:false,label:'调整组织关系'},{value:true,label:'离职'}]} />
+            </Form.Item>
+            <Form.Item noStyle shouldUpdate>{() => form.getFieldValue('exit') &&
+              <Form.Item name="leaveDate" label="离职日期" rules={[{required:true}]}><Input type="date" /></Form.Item>}</Form.Item>
+            <Form.Item name="reason" label="异动原因" rules={[{required:true,whitespace:true}]}><Input maxLength={200} placeholder="请勿填写私人信息"/></Form.Item>
+          </> : <p>正在核对异动影响…</p>)}
           <Row gutter={12}>
             {!editing && <>
             <Col span={12}><Form.Item name="employeeNo" label="工号" rules={[{ required: true }]}><Input placeholder="E-2026-001" /></Form.Item></Col>

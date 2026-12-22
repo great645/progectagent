@@ -78,9 +78,8 @@ export default function BudgetPage() {
 
   const proposals = data?.proposals || [];
   const current = proposals[0];
-  const splitRows = data?.proposalLines?.length
-    ? data.proposalLines.map((x: any) => ({ ...x, budget_amount: x.amount }))
-    : (data?.budgetLines || []);
+  const splitRows = data?.proposalLines || [];
+  const posted = data?.budgetLines || [];
 
   return (
     <div>
@@ -149,19 +148,28 @@ export default function BudgetPage() {
 
       <Row gutter={[14, 14]} className="mt-4">
         <Col span={12}>
-          <Card title="预算部门拆分" styles={{ body: { padding: 12 } }}>
+          <Card title={'最近建议拆分 · ' + (STATUS[current?.status]?.label || current?.status || '未生成')} styles={{ body: { padding: 12 } }}>
             <Table
               size="small"
-              rowKey="department_code"
+              rowKey={(r:any)=>[r.department_code,r.category].join('-')}
               dataSource={splitRows}
               pagination={false}
               columns={[
                 { title: '部门', dataIndex: 'department_code', width: 100 },
                 { title: '类别', dataIndex: 'category', width: 100 },
-                { title: '预算', dataIndex: 'budget_amount', align: 'right', render: money },
+                { title: '建议额', dataIndex: 'amount', align: 'right', render: money },
               ]}
-              locale={{ emptyText: '审批通过后展示年度预算下发数据' }}
+              locale={{ emptyText: '暂无建议明细，请财务核对建议单' }}
             />
+          </Card>
+          <Card title="已入账预算 · 按月核对" className="!mt-4">
+            <Table size="small" rowKey="id" dataSource={posted} pagination={{pageSize:8}}
+              locale={{emptyText:'该年度暂无入账明细，请财务核对审批状态与下发结果'}}
+              columns={[
+                {title:'月份',dataIndex:'period_month',render:v=>v?.slice(0,7)},
+                {title:'部门',dataIndex:'department_code'}, {title:'类别',dataIndex:'category'},
+                {title:'入账预算',dataIndex:'budget_amount',align:'right',render:money},
+              ]}/>
           </Card>
         </Col>
         <Col span={12}>

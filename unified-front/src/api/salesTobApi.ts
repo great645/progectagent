@@ -19,6 +19,8 @@ export interface OrderListParams {
  * 后端路径见 SalesTobController（/api/v1/sales）。
  */
 export const salesTobApi = {
+  handoffState: (id: number) => request.get<ApiResponse<any>>('/sales/customers/' + id + '/handoff'),
+  handoff: (id: number, data: object) => request.post<ApiResponse<any>>('/sales/customers/' + id + '/handoff', data),
   representatives: (customerId?: number) =>
     request.get<ApiResponse<Array<{ id: number; name: string; region_name: string; employee_no?: string }>>>(
       '/sales/representatives', { params: { customerId } }),

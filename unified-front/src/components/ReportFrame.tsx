@@ -38,7 +38,7 @@ export default function ReportFrame({ fileName, query = '', title }: { fileName:
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err?.response?.data?.message || '报告加载失败或无权访问');
+        setError(err?.response?.status===403 ? '当前报告包含全公司数据，暂不支持按个人或区域查看。' : err?.response?.data?.message || '报告加载失败或无权访问');
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => {

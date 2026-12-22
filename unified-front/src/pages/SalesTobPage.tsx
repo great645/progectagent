@@ -137,6 +137,35 @@ export default function SalesTobPage() {
   const [creditData, setCreditData] = useState<any>(null);
   const [creditLoading, setCreditLoading] = useState(false);
 
+  const [handoff, setHandoff] = useState<any>();
+  const [handoffForm] = Form.useForm();
+  const [transferring, setTransferring] = useState(false);
+  async function prepareHandoff(customer: any) {
+    setTransferring(true);
+    try {
+      const [state, options] = await Promise.all([salesTobApi.handoffState(customer.id), salesTobApi.representatives()]);
+      const { owner, today } = state.data.data;
+      const choices = options.data.data.filter(rep => rep.id !== owner.rep_id).map(rep => ({
+        value: rep.id, label: [rep.name, rep.employee_no, rep.region_name].filter(Boolean).join(' · '),
+      }));
+      setHandoff({ customer, owner, today, choices });
+      handoffForm.resetFields();
+    } catch (err) { message.error(apiError(err, '请销售负责人核对归属后再试')); }
+    finally { setTransferring(false); }
+  }
+  async function submitHandoff() {
+    const values = await handoffForm.validateFields().catch(() => null);
+    if (!values || transferring) return;
+    setTransferring(true);
+    try {
+      const { data } = await salesTobApi.handoff(handoff.customer.id, { ...values, assignmentId: handoff.owner.id });
+      message.success('交接回执 #' + data.data.receipt + '，生效日 ' + data.data.effectiveFrom);
+      setHandoff(undefined);
+      loadCustomers();
+    } catch (err) { message.error(apiError(err, '未确认保存结果，请刷新核对归属后再试')); }
+    finally { setTransferring(false); }
+  }
+
   const customerVersion = useRef(0);
   const loadCustomers = useCallback(() => {
     const version = ++customerVersion.current;
@@ -198,7 +227,7 @@ export default function SalesTobPage() {
         type: v.type,
         region: v.region || null,
         version: editingCustomer?.version,
-        ownerId: v.ownerId,
+        ownerId: v.ownerId, reason: v.reason,
         contact: v.contact || null,
         phone: v.phone || null,
         paymentTermsDays: v.paymentTermsDays,
@@ -504,7 +533,8 @@ export default function SalesTobPage() {
       width: 90,
       render: (v: string) => CUSTOMER_TYPES.find((t) => t.value === v)?.label || v || '—',
     },
-    { title: '负责代表', dataIndex: 'owner_name', width: 126, render: (v: string) => v || <Tag color="orange">待核对归属</Tag> },
+    { title: '负责代表', dataIndex: 'owner_name', width: 168, render: (v: string,r: any) => <>{v || <Tag color="orange">待核对归属</Tag>}
+      {r.scheduled_from && <div>预约生效 {r.scheduled_from}</div>}</> },
     { title: '大区', dataIndex: 'region', width: 100, render: (v: string) => v || '—' },
     { title: '信用额度', dataIndex: 'credit_limit', width: 120, align: 'right' as const, render: money },
     { title: '账期(天)', dataIndex: 'payment_terms_days', width: 90, align: 'right' as const },
@@ -533,6 +563,7 @@ export default function SalesTobPage() {
       fixed: 'right' as const,
       render: (_v: any, r: any) => (
         <Space size={4} wrap>
+          {canCreateCustomer && <Button size="small" disabled={transferring} onClick={() => prepareHandoff(r)}>客户交接</Button>}
           <Button size="small" onClick={() => checkCredit(r)}>信用检查</Button>
           {canCreateOrder && !r.credit_hold && r.status === 'ACTIVE' &&
             <Button type="link" size="small" onClick={() => openCreateOrder(r)}>为此客户下单</Button>}
@@ -557,6 +588,14 @@ export default function SalesTobPage() {
     },
   ];
 
+  const [ledger, setLedger] = useState<any>();
+  const [readingLedger, setReadingLedger] = useState(false);
+  async function showLedger(id: number) {
+    setReadingLedger(true);
+    try { setLedger((await salesTobApi.getOrder(id)).data.data); }
+    catch (err) { message.error(apiError(err, '回款记录读取失败，请核对订单权限后重试')); }
+    finally { setReadingLedger(false); }
+  }
   const orderColumns = [
     { title: '订单号', dataIndex: 'order_no', width: 180 },
     { title: '客户', dataIndex: 'customer_name', width: 140, ellipsis: true, render: (v: string) => v || '—' },
@@ -586,6 +625,7 @@ export default function SalesTobPage() {
       fixed: 'right' as const,
       render: (_v: any, r: any) => (
         <Space size={4} wrap>
+          <Button size="small" disabled={readingLedger} onClick={() => showLedger(r.id)}>回款核对</Button>
           {canRowTransition(r, 'CONFIRMED') && (
             <Button size="small" type="primary" onClick={() => { setTransitionNote(''); setTransitionTarget({ order: r, status: 'CONFIRMED' }); }}>
               确认
@@ -778,6 +818,44 @@ export default function SalesTobPage() {
         />
       </Card>
 
+      <Modal title={'客户交接 · ' + (handoff?.customer.name || '')} open={!!handoff} forceRender
+        confirmLoading={transferring} onCancel={() => !transferring && setHandoff(undefined)} onOk={submitHandoff} okText="确认交接">
+        <p>原代表 {handoff?.owner.name} {handoff?.owner.employee_no} · {handoff?.owner.region}，自 {handoff?.owner.since} 起负责。</p>
+        <Form layout="vertical" form={handoffForm}>
+          <Form.Item name="ownerId" label="接任代表" rules={[{required:true}]}>
+            <Select showSearch optionFilterProp="label" options={handoff?.choices} notFoundContent="无可选代表，请销售负责人核对账号与大区" />
+          </Form.Item>
+          <Form.Item name="effectiveFrom" label="生效日" rules={[{required:true}]} extra="原归属截至前一天，历史订单仍按原代表和大区查询。">
+            <Input type="date" min={handoff?.today}/>
+          </Form.Item>
+          <Form.Item name="reason" label="交接原因" rules={[{required:true,whitespace:true}]}>
+            <Input maxLength={200} placeholder="请勿填写联系方式等个人信息"/>
+          </Form.Item>
+        </Form>
+      </Modal>
+      <Modal title={'回款核对 · ' + (ledger?.order_no || '')} open={!!ledger} onCancel={() => setLedger(undefined)}
+        footer={null} width={780}>
+        <p>{ledger?.customer_name} · 仅显示原单关联发票的账面回款，银行到账由财务核实。红冲另列。</p>
+        <Table size="small" rowKey="id" dataSource={ledger?.invoices} pagination={false}
+          locale={{emptyText:'没有关联发票，请销售负责人核对开票进度'}}
+          columns={[
+            {title:'发票号',dataIndex:'invoice_no'}, {title:'票面金额',dataIndex:'amount',render:money},
+            {title:'账面已回款',dataIndex:'paid_amount',render:money}, {title:'到期日',dataIndex:'due_date'},
+          ]}/>
+        <Table size="small" rowKey="id" dataSource={ledger?.returns} pagination={false}
+          locale={{emptyText:'暂无原单关联退货'}}
+          columns={[
+            {title:'退货单',dataIndex:'return_no'}, {title:'退货数量',dataIndex:'quantity'},
+            {title:'财务状态',dataIndex:'finance_status',render:v=>v || '待核实'},
+            {title:'登记红冲金额',dataIndex:'refund_amount',render:v=>v==null?'未登记':money(v)},
+            {title:'原单核对',render:(_,r:any)=><div>
+              <div>{r.delivery_no} · {r.invoice_no || '发票关联未核实'}</div>
+              {r.credit_note_no ? <>{r.credit_note_no} · {money(r.credit_amount)} · {r.credit_date}
+                {r.credit_check==='MISMATCH' && <div role="alert">金额不符，请财务核对贷项</div>}</>
+                : '未核实已开贷项，请财务核对'}
+            </div>},
+          ]}/>
+      </Modal>
       {/* 新增/编辑客户 */}
       <Modal
         title={editingCustomer ? '编辑客户' : '新增客户'}
@@ -797,6 +875,7 @@ export default function SalesTobPage() {
           <Form.Item name="type" label="客户类型" initialValue="TERMINAL">
             <Select options={CUSTOMER_TYPES} />
           </Form.Item>
+          {editingCustomer && <Form.Item name="reason" label="变更原因" rules={[{required:true,whitespace:true}]}><Input maxLength={200} placeholder="请勿填写私人信息"/></Form.Item>}
           {canCreateCustomer && !editingCustomer?.owner_name && (
             <Form.Item name="ownerId" label="负责销售代表" extra={repHint || '首次分配当天生效，大区随代表带入。既有分配不在此覆盖。'}
               rules={[{ required: !editingCustomer, message: '请选择负责代表' }]}>

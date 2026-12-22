@@ -7,7 +7,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { homeForRole } from '@/utils/roleHome';
 
 const DEMO_ACCOUNTS = [
-  { username: 'admin', password: 'demo123', role: '系统管理员', desc: '全部模块' },
+  { username: 'admin', password: '', role: '系统管理员', desc: '需输入管理员密码' },
   { username: 'liujianguo', password: 'liujianguodemo123', role: '管理层', desc: '经营总览/审批' },
   { username: 'chenjing', password: 'chenjingdemo123', role: '财务', desc: '财务与审批' },
   { username: 'wangqiang', password: 'wangqiangdemo123', role: '供应链', desc: '供应链/预警' },
@@ -26,10 +26,6 @@ export default function LoginPage() {
   const [form] = Form.useForm();
 
   useEffect(() => {
-    if (sessionStorage.getItem('loginFailed')) {
-      sessionStorage.removeItem('loginFailed');
-      message.error('登录失败，请核对账号和密码后重试');
-    }
     document.title = '员工登录 · 经营管控平台';
   }, [message]);
 
@@ -50,10 +46,19 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const res = await authApi.login({ username, password });
-      const payload: any = res?.data?.data;
+      const body = res.data;
+      if (typeof body?.code !== 'number') {
+        message.error('登录接口返回异常，请检查后端服务与代理配置');
+        return;
+      }
+      if (body.code !== 200) {
+        message.error(body.message || '登录未通过，请核对账号和密码');
+        return;
+      }
+      const payload = body.data;
       const token = typeof payload === 'string' ? payload : payload?.token;
-      if (!token) {
-        message.error('登录响应缺少 token，请联系管理员');
+      if (typeof token !== 'string' || !token.trim()) {
+        message.error('登录接口未返回有效会话，请联系管理员');
         return;
       }
       const user = {
@@ -68,7 +73,7 @@ export default function LoginPage() {
       navigate(homeForRole(user.role), { replace: true });
     } catch (err: any) {
       const status = err?.response?.status;
-      if (status === 401) sessionStorage.setItem('loginFailed', '1');
+      if (status === 401) message.error('用户名或密码错误');
       else message.error(extractError(err, '登录失败'));
     } finally {
       setLoading(false);
@@ -100,7 +105,7 @@ export default function LoginPage() {
                 key={a.username}
                 type="button"
                 onClick={() => {
-                  message.info(a.role + "账号已填入，请点击登录");
+                  message.info(a.password ? a.role + "账号已填入，请点击登录" : "请输入已设置的管理员密码");
                   form.setFieldsValue({ username: a.username, password: a.password });
                 }}
                 className="flex items-center justify-between rounded border border-slate-200 px-3 py-2 text-left text-xs hover:bg-emerald-50 hover:border-emerald-200"

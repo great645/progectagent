@@ -10,7 +10,7 @@ const instance = axios.create({
 
 instance.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   const token = localStorage.getItem('token');
-  if (token) {
+  if (token && config.url !== '/auth/login') {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
@@ -25,6 +25,7 @@ instance.interceptors.response.use(
     const status = error.response?.status;
     const msg = error.response?.data?.message;
 
+    if (error.config?.url === '/auth/login') return Promise.reject(error);
     if (status === 401) {
       if (!isRedirecting) {
         isRedirecting = true;

@@ -1,6 +1,6 @@
 import { useApprovalFilter } from '@/utils/useApprovalFilter';
 import { useDecision } from '@/components/enterprise/Decision';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Button, Card, Input, Segmented, Table, Tag, Tooltip } from 'antd';
 import { ApartmentOutlined, CheckOutlined, CloseOutlined } from '@ant-design/icons';
 import { approvalApi } from '@/api/approvalApi';
@@ -159,18 +159,30 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
   }, [location.key]);
   const [chainRow, setChainRow] = useState<any>(null);
 
+  const version = useRef(0);
+  const [failed, setFailed] = useState(false);
   const load = useCallback(() => {
+    const request = ++version.current;
     setLoading(true);
+    setFailed(false);
     approvalApi
       .center()
-      .then((res) => setRows(res.data.data || []))
-      .catch(() => { setRows([]); message.error('审批中心加载失败，请刷新后核对待办'); })
-      .finally(() => setLoading(false));
+      .then(res => { if (request === version.current) setRows(res.data.data || []); })
+      .catch(() => {
+        if (request !== version.current) return;
+        setFailed(true);
+        setRows([]);
+        message.error('审批中心加载失败，请刷新后核对待办');
+      })
+      .finally(() => { if (request === version.current) setLoading(false); });
   }, [message]);
 
   useEffect(() => {
+    if (new URLSearchParams(location.search).get('view') === 'mine') return;
+    setChainRow(null);
     load();
-  }, [load]);
+    return () => { version.current++; };
+  }, [load, location.key, location.search]);
 
   const canAct = useCallback(
     (r: any): boolean => {
@@ -373,14 +385,14 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
       <PageHeader
         title={mode === 'finance' ? '财务审批' : '审批中心'}
         subtitle="按单据查找申请，先查看审批链，再确认本节点意见。"
-        extra={<Tag color="blue">待我审批 {myPendingCount}</Tag>}
+        extra={<Tag color="blue">待我审批 {failed || loading ? '—' : myPendingCount}</Tag>}
       />
-      <div className="report-page-kpis">
+      {!failed && !loading && <div className="report-page-kpis">
         <MetricCard label="本组单据" value={tabRows.length} />
         <MetricCard label="审批中" value={pendingCount} tone="amber" />
         <MetricCard label="已通过" value={approvedCount} tone="green" />
         <MetricCard label="已驳回" value={rejectedCount} tone="red" />
-      </div>
+      </div>}
 
       <Card className="!mt-4" style={{ marginTop: 16 }} styles={{ body: { padding: 12 } }}>
         <div className="flex flex-wrap items-center gap-2">
@@ -409,11 +421,12 @@ export default function ApprovalCenterPage({ mode = 'all' }: { mode?: 'all' | 'f
             placeholder="搜索审批单/标题/申请人/当前审批人"
             style={{ width: 300 }}
           />
-          <span className="text-sm text-slate-600" role="status">匹配 {filtered.length} / {tabRows.length} 条
-          </span>
+          <span className="text-sm text-slate-600" role="status">{failed ? '待办数量暂不可用' :
+            loading ? '正在核对待办…' : '匹配 ' + filtered.length + ' / ' + tabRows.length + ' 条'}</span>
+          {failed && <Button onClick={load}>重试加载待办</Button>}
           <Button size="small" onClick={() => { setKeyword(''); setStatus('ALL'); setTab(mode === 'finance' ? 'finance' : 'all'); }}>重置筛选</Button>
         </div>
-        <Table key={JSON.stringify([keyword, status, tab])}
+        <Table locale={{emptyText:failed ? '待办未载入，请重试' : '没有匹配单据'}} key={JSON.stringify([keyword, status, tab])}
           className="mt-3"
           size="small"
           rowKey={rowKey}

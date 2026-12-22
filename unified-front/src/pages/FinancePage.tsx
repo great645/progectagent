@@ -1,3 +1,4 @@
+import ReviewDesk, { DocumentDrill } from './ReviewDesk';
 import TaskTabs from '@/components/enterprise/TaskTabs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRef } from 'react';
@@ -15,9 +16,9 @@ import {
   Space,
   Table,
   Tag,
-  Tooltip,
+  Dropdown,
 } from 'antd';
-import { ReloadOutlined, RightOutlined } from '@ant-design/icons';
+import { DownOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { financeApi, salesPerfApi } from '@/api/financeApi';
 import { payrollApi } from '@/api/financeWorkflowApi';
@@ -196,7 +197,7 @@ export default function FinancePage() {
     const set = new Set<string>(recentMonths(currentMonth, 18));
     if (data?.month) set.add(data.month);
     return [
-      { label: '自动（当前月 / 回退）', value: '' },
+      { label: `自动 · ${currentMonth}`, value: '' },
       ...Array.from(set)
         .sort()
         .reverse()
@@ -545,6 +546,22 @@ export default function FinancePage() {
 
   const arApTab = (
     <div className="space-y-4">
+      <Card title={resolvedMonth + ' 月结前核对'} size="small">
+        <p>按开票月查出库关联和批次成本，按开票月或回款月查累计回款，按贷项月查退货，按付款月查累计核销。只列异常，不改账、不关账。</p>
+        {Array.isArray(data?.monthReview) ? <Table size="small" rowKey={(r:any)=>r.kind+r.document_no}
+          dataSource={data.monthReview} loading={loading} pagination={{pageSize:6}}
+          locale={{emptyText:'以上五项未检出差异，其他关账条件仍须财务确认'}}
+          columns={[
+            {title:'单号',dataIndex:'document_no'}, {title:'关联单号',dataIndex:'related_no',render:v=>v||'缺失'},
+            {title:'账面金额',dataIndex:'amount',render:v=>v==null?'缺失':fmtMoney(v)},
+            {title:'对照金额',dataIndex:'compared',render:v=>v==null?'—':fmtMoney(v)},
+            {title:'下一步',dataIndex:'kind',render:(v:string)=>({
+              LINK:'仓库与财务核对出库和发票双向关联',COST:'成本会计核对发票成本与出库批次成本',
+              RECEIPT:'应收会计核对已收与回款流水',CREDIT:'财务核对贷项、原退货与发票',
+              PAYABLE:'应付会计核对累计已付与回执合计',
+            } as Record<string,string>)[v] || '请财务核对'},
+          ]}/> : <p role="status">尚未取得核对结果</p>}
+      </Card>
       <Card
         size="small"
         title="应收与回款（AR）"
@@ -992,50 +1009,25 @@ export default function FinancePage() {
   );
 
   return (
-    <div>
-      <PageHeader
-        title="财务总览"
-        subtitle="选择期间核对收支与利润，再按应收应付、预算或工资查看明细。"
-        extra={
-          <Space wrap>
-            {data?.demoFallback && (
-              <Tag color="orange">演示数据回退：{data.month}</Tag>
-            )}
-            <Tag color="blue">数据期间 {resolvedMonth}</Tag>
-            <Select
-              size="middle"
-              style={{ width: 180 }}
-              aria-label="财务期间" value={month ?? ''}
-              options={monthOptions}
-              onChange={(v) => setMonth(v || undefined)}
-            />
-            <Button icon={<ReloadOutlined />} loading={loading} onClick={() => setReloadKey((k) => k + 1)}>
-              刷新
-            </Button>
-          </Space>
-        }
-      />
-
-      {data && <div role="status" className="mb-3">
-        查询期间 {month || currentMonth}　实际期间 {resolvedMonth}　来源 {data.demoFallback ? '演示回退' : '财务汇总'}
-        {(data.demoFallback || resolvedMonth !== (month || currentMonth)) && <strong className="text-amber-700">　仅供核对历史数据，请勿据此办理本期支付。</strong>}
-        <div className="text-xs text-slate-500">应付清单按单据状态查询，工资支付页独立选择期间。</div>
-      </div>}
+    <div className="finance-work">
+      <PageHeader title="财务总览" extra={<>
+        <Select style={{width:150}} aria-label="财务期间" value={month ?? ''} options={monthOptions}
+          onChange={v=>setMonth(v||undefined)}/>
+        <Button aria-label="刷新财务数据" title="刷新" icon={<ReloadOutlined />} loading={loading} onClick={()=>setReloadKey(k=>k+1)}/>
+        {data&&<DocumentDrill key={resolvedMonth} period={resolvedMonth}/>}
+        {['FINANCE','ADMIN'].includes(role)&&<ReviewDesk area="FINANCE" month={resolvedMonth} onChange={()=>setReloadKey(k=>k+1)}/>}
+        <Dropdown trigger={['click']} menu={{onClick:({key})=>go(key),items:[
+          {key:'/finance/budget',label:'费用与预算'},
+          {key:'/finance/ap-reconciliation',label:'应付与对账'},
+          {key:'/finance/payroll-adjustments',label:'工资调整'},
+          {key:'/finance/payroll-payments',label:'工资支付'},
+          {key:'/finance/bonus',label:'绩效奖金'},
+          ...(canViewSalesPerf?[{key:'/sales-performance',label:'ToB 销售绩效'}]:[])
+        ]}}><Button>业务办理 <DownOutlined/></Button></Dropdown>
+      </>}/>
+      {data&&(data.demoFallback || resolvedMonth!==(month||currentMonth))&&
+        <div role="status" className="period-warning">查询 {month||currentMonth}，{data.demoFallback?'演示回退':'实际显示'} {resolvedMonth}。仅供核对历史数据，请勿据此办理本期支付。</div>}
       {failed && <div role="alert" className="mb-3 text-red-700">财务数据加载失败，请刷新重试。{data && "下方保留上次加载结果。"}</div>}
-      <div className="mb-3 flex flex-wrap gap-3 text-xs">
-        <span className="self-center">业务办理</span>
-        <Button size="small" onClick={() => go('/finance/budget')}>费用与预算 <RightOutlined /></Button>
-        <Button size="small" onClick={() => go('/finance/ap-reconciliation')}>应付与对账 <RightOutlined /></Button>
-        <Button size="small" onClick={() => go('/finance/payroll-adjustments')}>工资调整 <RightOutlined /></Button>
-        <Button size="small" onClick={() => go('/finance/payroll-payments')}>工资支付 <RightOutlined /></Button>
-        <Button size="small" onClick={() => go('/finance/bonus')}>绩效奖金 <RightOutlined /></Button>
-        {canViewSalesPerf && (
-          <Button size="small" onClick={() => go('/sales-performance')}>ToB 销售绩效 <RightOutlined /></Button>
-        )}
-        <Tooltip title="费用仅在批准后入账。销售绩效以财务开票与回款为准。">
-          <span className="self-center text-slate-400">口径说明</span>
-        </Tooltip>
-      </div>
       <div className="report-page-kpis">
         <MetricCard
           label="营业收入"
@@ -1086,6 +1078,9 @@ export default function FinancePage() {
           hint={`已发 ${fmtMoney(payroll.paidAmount)} · 在途 ${fmtMoney(payroll.inTransitAmount)} · 待审 ${payroll.pendingAdjustmentCount} 笔`}
         />
       </div>
+      <details className="my-2 text-xs text-slate-500"><summary className="cursor-pointer">统计口径与期间说明</summary>
+        费用批准后入账，销售绩效按开票与回款统计。应付按单据状态查询，工资支付页独立选择期间。
+      </details>
 
       <Card className="!mt-4 !rounded-2xl !border-slate-200" styles={{ body: { padding: 14 } }}>
         <TaskTabs

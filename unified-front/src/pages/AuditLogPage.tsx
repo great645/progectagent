@@ -5,6 +5,8 @@ import { auditApi } from '@/api/auditApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
 
 const OP_LABEL: Record<string, string> = {
+  ACCEPTANCE_RECHECK: '全局验收复查',
+  TOB_CUSTOMER_HANDOFF: '客户交接',
   LOGIN: '登录',
   PO_CREATE: '采购单创建',
   PO_APPROVE: '采购单审批',
@@ -76,16 +78,17 @@ export default function AuditLogPage() {
   const { message } = App.useApp();
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [businessKey, setBusinessKey] = useApprovalFilter<string>('businessKey', '');
   const [keyword, setKeyword] = useApprovalFilter<string>('keyword', '');
   const [role, setRole] = useApprovalFilter<string>('role', '全部');
 
   const load = useCallback(() => {
     setLoading(true);
-    auditApi.logs(300)
+    auditApi.logs(300, businessKey)
       .then((res) => setRows(res.data.data || []))
       .catch(() => message.error('操作日志加载失败'))
       .finally(() => setLoading(false));
-  }, [message]);
+  }, [message, businessKey]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -102,7 +105,7 @@ export default function AuditLogPage() {
     <div>
       <PageHeader
         title="全员操作日志"
-        subtitle="在最近 300 条记录中搜索操作人、业务或资源，核对操作时间和结果。"
+        subtitle="按工号或业务编号检索全部日志，再筛选最近 300 条匹配记录。"
         extra={<Tag color="blue">审计留痕</Tag>}
       />
       <div className="report-page-kpis">
@@ -114,6 +117,7 @@ export default function AuditLogPage() {
 
       <Card className="!mt-4" title="操作明细" styles={{ body: { padding: 12 } }}>
         <div className="flex flex-wrap items-center gap-2 mb-3">
+          <Input.Search defaultValue={businessKey} allowClear placeholder="全库查工号或业务编号" onSearch={v => setBusinessKey(v.trim())} style={{width:260}} />
           <Input
             allowClear
             placeholder="搜索用户 / 操作 / 资源 / 内容"

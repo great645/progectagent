@@ -1,3 +1,4 @@
+import ReviewDesk from './ReviewDesk';
 import ReturnWorkflow from './ReturnWorkflow';
 import ProcurementDrawer, { type ProcurementTask } from './ProcurementDrawer';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -5,7 +6,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useDecision } from '@/components/enterprise/Decision';
 import TaskTabs from '@/components/enterprise/TaskTabs';
 import { useCallback, useEffect, useState } from 'react';
-import { App, Alert, Button, Card, Col, Descriptions, Input, Progress, Select, Row, Space, Table, Tag } from 'antd';
+import { App, Alert, Button, Drawer, Card, Col, Descriptions, Input, Progress, Select, Row, Space, Table, Tag } from 'antd';
 import { SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { supplyApi } from '@/api/supplyApi';
 import { MetricCard, PageHeader } from '@/components/enterprise/EnterpriseUI';
@@ -68,6 +69,18 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
   const [params, setParams] = useSearchParams();
   const po = params.get('po') || '';
   const batch = mode === 'production' && params.get('tab') === 'trace' ? params.get('batch')?.trim() || '' : '';
+  const recallId = mode==='planning' ? Number(params.get('recall')) : 0;
+  const [recall, setRecall] = useState<any>();
+  const [recallError,setRecallError] = useState(false);
+  const [retryRecall,setRetryRecall] = useState(0);
+  useEffect(()=>{
+    let active=true;
+    setRecall(undefined);
+    setRecallError(false);
+    if (recallId>0) supplyApi.recall(recallId).then(r=>{if(active)setRecall(r.data.data);})
+      .catch(()=>{if(active)setRecallError(true);});
+    return ()=>{active=false;};
+  },[recallId,retryRecall]);
   const [batchNo, setBatchNo] = useState(batch);
   const [attempt, retry] = useState(0);
   const [traceFailed, setTraceFailed] = useState(false);
@@ -130,8 +143,10 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
       <PageHeader
         title={meta.title}
         subtitle={meta.subtitle}
-        extra={mode === 'procurement' && canOperate ?
-          <Button type="primary" onClick={() => setTask({kind:'new'})}>新建采购单</Button> : <Tag color="blue">GMP / GSP 约束</Tag>}
+        extra={canOperate&&<>
+          <ReviewDesk area="SUPPLY_CHAIN" onChange={load}/>
+          {mode==='procurement'&&<Button type="primary" onClick={()=>setTask({kind:'new'})}>新建采购单</Button>}
+        </>}
       />
 
       {mode === 'procurement' && task && <ProcurementDrawer
@@ -150,8 +165,9 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
 
       <Card className="!mt-4" styles={{ body: { padding: 14 } }}>
         {mode === 'inventory' && !canOperate && <p>当前岗位仅可查阅库存与预警，请联系供应链办理出库或关闭预警。</p>}
-        {mode === 'inventory' && params.get('tab') !== 'returns' && canOperate && <div className="flex flex-wrap items-center gap-2 mb-3">
-          <span className="text-sm text-slate-600">待出库订单</span>
+        {mode === 'inventory' && params.get('tab') !== 'returns' && canOperate && <details className="dispatch-panel">
+          <summary>办理出库 · 待出库订单 {dispatchFailed?'读取失败':dispatch.length+' 笔'}</summary>
+          <div className="flex flex-wrap items-center gap-2 mt-2">
           <Select showSearch allowClear optionFilterProp="label" value={orderId} onChange={setOrderId}
             style={{width:400,maxWidth:'100%'}} aria-label="待出库订单" placeholder="输入订单号、客户或产品查找"
             notFoundContent={dispatchFailed ? '订单加载失败，请刷新' : '暂无符合条件的待出库订单'}
@@ -160,7 +176,8 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
           <Button type="primary" icon={<ThunderboltOutlined />} loading={allocating} disabled={!chosen}
             onClick={() => confirm('确认出库', [chosen.order_no,chosen.customer_name,chosen.product_name,chosen.quantity+' 件'].join(' · ') + '。确认后将按最早效期扣减合格库存并生成出库单。', allocate)}>按最早效期出库</Button>
           {dispatchFailed && <Alert type="error" message="待出库清单读取失败，请刷新订单"/>}
-        </div>}
+          </div>
+        </details>}
 
         <TaskTabs
           items={[
@@ -179,7 +196,7 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
                     columns={[
                       { title: '产品', dataIndex: 'product_name', ellipsis: true },
                       { title: '仓库', dataIndex: 'warehouse_name', width: 110 },
-                      { title: '批号', dataIndex: 'batch_no', width: 120 },
+                      { title: '库存编号 / 批号', render: (_,r:any)=>r.id+' / '+r.batch_no, width: 170 },
                       { title: '数量', dataIndex: 'quantity', width: 80, align: 'right' },
                       { title: '成本', dataIndex: 'unit_cost', width: 80, align: 'right', render: money },
                       { title: '效期', dataIndex: 'expiry_date', width: 110 },
@@ -297,11 +314,27 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
                       <Descriptions size="small" column={3} bordered>
                         <Descriptions.Item label="批号">{trace.batchNo}</Descriptions.Item>
                         <Descriptions.Item label="生产工单">{trace.productionReports?.[0]?.order_no || '—'}</Descriptions.Item>
-                        <Descriptions.Item label="物料批">{trace.productionReports?.[0]?.material_batch_no || '—'}</Descriptions.Item>
+                        <Descriptions.Item label="物料批">{trace.productionMaterials?.length ? '见下方用料记录' : trace.productionReports?.[0]?.material_batch_no || '未记录'}</Descriptions.Item>
                         <Descriptions.Item label="质量检验" span={3}>
                           {(trace.inspections || []).map((x: any) => <Tag key={x.id} color={x.result === 'PASS' ? 'green' : 'orange'}>{x.inspection_no} · {x.result === 'PASS' ? '合格' : x.result === 'HOLD' ? '待定' : x.result}</Tag>)}
                         </Descriptions.Item>
                       </Descriptions>
+                      <h3 className="mt-3 font-semibold">报工用料明细</h3>
+                      <Table size="small" rowKey={(r:any)=>r.report_id + '-' + r.material_batch_no} dataSource={trace.productionMaterials || []}
+                        locale={{emptyText:'无报工用料明细，请生产负责人核对原始报工单。'}} pagination={false}
+                        columns={[
+                          {title:'原料批号',dataIndex:'material_batch_no'},
+                          {title:'实际扣料数量',dataIndex:'quantity'},
+                        ]}/>
+                      <h3 className="mt-3 font-semibold">同批号入库记录</h3>
+                      <Table size="small" rowKey={(r:any)=>[r.receipt_no,r.material_batch_no,r.material_id].join('-')}
+                        dataSource={trace.materialChain || []} pagination={false}
+                        locale={{emptyText:'没有匹配的原料入库记录，请采购负责人核对批号和入库单。'}}
+                        columns={[
+                          {title:'入库单',dataIndex:'receipt_no'}, {title:'原料批号',dataIndex:'material_batch_no'},
+                          {title:'原料',dataIndex:'material_name'}, {title:'供应商',dataIndex:'supplier_name'},
+                          {title:'入库数量',dataIndex:'quantity'},
+                        ]}/>
                       <Row gutter={[14, 14]} className="mt-3">
                         <Col xs={24} xl={12}>
                           <div className="report-section-title">成品去向</div>
@@ -396,7 +429,8 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
                     <div className="report-section-title">召回任务</div>
                     <Table className="mt-2" size="small" rowKey="id" dataSource={data?.recalls || []} pagination={false}
                       columns={[
-                        { title: '召回单', dataIndex: 'recall_no', width: 140 },
+                        { title: '召回单', dataIndex: 'recall_no', width: 160, render:(v:string,r:any)=>
+                          <Button type="link" size="small" onClick={()=>setParams({tab:'planning',recall:String(r.id)})}>{v}</Button> },
                         { title: '产品', dataIndex: 'product_name' },
                         { title: '批号', dataIndex: 'batch_no', width: 120 },
                         { title: '状态', dataIndex: 'status', width: 80, render: (v: string) => <Tag color="orange">{v}</Tag> },
@@ -408,6 +442,26 @@ export default function SupplyChainPage({ mode = 'inventory' }: { mode?: SupplyM
             },
           ].filter((t) => meta.tabs.includes(t.key))}
         />
+        <Drawer open={recallId>0} title="召回影响核对" width={760} onClose={()=>setParams({tab:'planning'})}>
+          {recallError ? <Alert type="error" message="召回明细未载入，不能据此判断影响范围"
+            action={<Button onClick={()=>setRetryRecall(n=>n+1)}>重新核对</Button>}/> :
+            recall?.task?.id!==recallId ? '正在核对…' : <>
+              <h3>{recall.task.recall_no} · {recall.task.product_name || '产品缺失'} · {recall.task.batch_no}</h3>
+              <p>{recall.task.reason} · {recall.task.close_note || '未记录关闭依据'}</p>
+              {(!recall.task.product_id || !recall.task.batch_no) ? <Alert type="warning" message="缺少产品或批号，请质量负责人核对原始单据"/> : <>
+                <p>已识别客户 {recall.affectedCustomerCount} 家，另有 {recall.unidentifiedDeliveries} 张出库单缺客户编号。出库记录不代表已通知或已回收。</p>
+                <Table size="small" rowKey="id" dataSource={recall.batches} columns={[
+                  {title:'仓库',dataIndex:'warehouse_name'},{title:'库存数量',dataIndex:'quantity'},
+                  {title:'锁定数量',dataIndex:'locked_qty'},{title:'质量状态',dataIndex:'quality_status',render:v=>v==='RECALLED'?'召回冻结':QUALITY_LABEL[v]||v},
+                ]} locale={{emptyText:'未匹配库存，请仓库核对批号'}}/>
+                <Table size="small" rowKey="delivery_id" dataSource={recall.customers} columns={[
+                  {title:'出库单',dataIndex:'delivery_no'},{title:'销售单',dataIndex:'order_no'},
+                  {title:'原单客户',dataIndex:'customer_name',render:v=>v?.trim()||'原单名称缺失'},
+                  {title:'出库数量',dataIndex:'shipped_qty'},
+                ]} locale={{emptyText:'没有匹配的有效出库单，请核对原始出库记录'}}/>
+              </>}
+            </>}
+        </Drawer>
       </Card>
     </div>
   );

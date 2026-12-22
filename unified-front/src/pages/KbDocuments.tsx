@@ -1,6 +1,6 @@
 import { Input } from 'antd';
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Button, Upload, Table, Tag, Space, Progress, App, Popconfirm, Tooltip,
 } from 'antd';
@@ -38,7 +38,12 @@ export default function KbDocumentsPage() {
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [query, setQuery] = useState('');
-  const matches = documents.filter(item => item.fileName?.toLowerCase().includes(query.trim().toLowerCase()));
+  const [params,setParams] = useSearchParams();
+  const citation = params.get("document");
+  const sourceVersion = params.get('version');
+  const citedDocument = documents.find(d=>String(d.id)===citation);
+  const [loadFailed,setLoadFailed] = useState(false);
+  const matches = documents.filter(item => (!citation || String(item.id) === citation) && item.fileName?.toLowerCase().includes(query.trim().toLowerCase()));
   const { message } = App.useApp();
   const pollingRef = useRef<ReturnType<typeof setInterval>>();
 
@@ -54,14 +59,24 @@ export default function KbDocumentsPage() {
     return () => { active = false; };
   }, [message, numKbId]);
 
+  const requestVersion = useRef(0);
+  useEffect(() => { setDocuments([]); return () => {requestVersion.current++;}; },[numKbId]);
   const fetchDocuments = useCallback(async () => {
     if (!kbId) return;
+    const version = ++requestVersion.current;
     setLoading(true);
+    setLoadFailed(false);
     try {
       const res = await kbApi.getDocuments(numKbId);
-      if (res.data.code === 200) setDocuments(res.data.data);
+      if (version !== requestVersion.current) return;
+      if (res.data.code !== 200) throw new Error('读取失败');
+      setDocuments(res.data.data);
     } catch (err: any) {
+      if (version !== requestVersion.current) return;
+      setDocuments([]);
+      setLoadFailed(true);
       if (err.response?.status === 403) {
+        message.error('没有该知识库的阅读权限，请联系知识库管理员');
         navigate('/kb');
         return;
       }
@@ -288,6 +303,15 @@ export default function KbDocumentsPage() {
 
       <div className="glass-card p-3">
         <div className="filter-row">
+          {citation && !loading && !loadFailed && citedDocument && <span role="status">
+            {!sourceVersion ? '旧引用缺少版本记录，当前文件可能已更新。' :
+              String(citedDocument.version)===sourceVersion ? '引用记录与当前文档版本一致 · v'+sourceVersion :
+              '引用记录为 v'+sourceVersion+'，当前文件为 v'+citedDocument.version+'。请向知识库管理员核对旧版。'}
+          </span>}
+          {citation && <Button onClick={()=>{setParams({});setQuery('');}}>返回全部文档</Button>}
+          {loadFailed && <span role="alert">文档读取失败，请刷新重试。</span>}
+          {citation && !loading && !loadFailed && !matches.length && !query &&
+            <span role="status">未找到引用文档，请联系知识库管理员核对来源是否已移除。</span>}
           <Input allowClear value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索文件名" />
           <span role="status">匹配 {matches.length} 条</span>
           <Button loading={loading} onClick={fetchDocuments}>刷新</Button>

@@ -252,6 +252,11 @@ export default function SalesPerformancePage() {
     },
     { title: '目标', dataIndex: 'targetAmount', align: 'right' as const, width: 115, render: (v: any) => fmtMoney(v) },
     { title: '销售额', dataIndex: 'salesAmount', align: 'right' as const, width: 115, render: (v: any) => fmtMoney(v) },
+    { title:'本期贷项 / 净额对照',width:192,render:(_:any,r:any)=><details>
+      <summary>{fmtMoney(r.raw?.creditTotal)} / {fmtMoney(r.raw?.netSalesComparison)}</summary>
+      <small>按贷项月对照，不重算评级</small>
+      {r.raw?.creditDetails?.map((x:any)=><div key={x.credit_note_no}>{x.invoice_no} · {x.return_no} · {x.credit_note_no} · {fmtMoney(x.amount)}</div>)}
+    </details>},
     { title: '达成率', dataIndex: 'achievementRate', align: 'right' as const, width: 86, render: (v: any) => fmtPct(v) },
     { title: '毛利率', dataIndex: 'grossMargin', align: 'right' as const, width: 86, render: (v: any) => fmtPct(v) },
     {
