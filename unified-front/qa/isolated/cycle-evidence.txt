@@ -1,0 +1,115 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 57
+SPRING 18086 Flyway 58
+PASS V57 -> V58 unchanged historical row digests (8 tables) [
+  '41:1939e24cb91e0990997c0684cbe0f3cc',
+  '24:3d1e2a41437fb19139bb85c8e6107421',
+  '18:3243acee50c0a60a5eec88d85767eb53',
+  '20:8362f0b3672454c01149b8fb1832472a',
+  '0:d41d8cd98f00b204e9800998ecf8427e',
+  '1:b49ad102364cf2f8a65acbf00d2d1d34',
+  '0:d41d8cd98f00b204e9800998ecf8427e',
+  '1925:11c8992f0098e9ebe1680801de788e7d'
+]
+AUTH 13 synthetic logins, 10 distinct roles verified
+PASS live return reversal CN-202612-010001 held for review
+NON-2XX rep /reviews/preview HTTP 403 code 403 无权访问该领域的原单和历史
+NON-2XX finance /reviews/1 HTTP 409 code 409 状态或经办身份不匹配，接单人不得复核本人处理结果
+NON-2XX admin /reviews/1 HTTP 409 code 409 状态或经办身份不匹配，接单人不得复核本人处理结果
+PASS AR 50 - credit 20 - receipt 30 = 0; 6 events, self review and replay blocked
+PASS KNN [
+  { distance: 0, label: 'AMOUNT', id: 2 },
+  { distance: 0, label: 'AMOUNT', id: 3 },
+  { distance: 0, label: 'AMOUNT', id: 4 }
+] 复算数量和金额。核对付款凭证、客户、未收余额与贷项
+NON-2XX admin /reviews/8 HTTP 409 code 409 库存已变化或调整后低于锁定量
+PASS raw -> production -> QC -> shipment -> recall; count 15 -> 14 loss 2 -> 12, floor protected
+PASS refund 20 reviewed clawback 3; sales 50 -> comparison 30, outside region excluded
+NON-2XX rep /reports/current/summary HTTP 403 code 403 该报告包含全公司数据，尚未按个人或区域裁剪，暂不可查看
+NON-2XX region /reports/current/summary HTTP 403 code 403 该报告包含全公司数据，尚未按个人或区域裁剪，暂不可查看
+NON-2XX admin /reviews/10 HTTP 409 code 409 重新查验仍有差异，请退回处理
+PASS discrepancy held until synthetic missing receipt supplied
+NON-2XX admin /reviews/11 HTTP 409 code 409 请由在职接收人在 OA 签收交接清单
+NON-2XX peer /reviews/handover/11 HTTP 409 code 409 请核对待签收任务和接收人
+NON-2XX staff /reviews/handover/11 HTTP 409 code 409 请核对待签收任务和接收人
+NON-2XX admin /reviews/12 HTTP 409 code 409 交接事项尚未清零，请先处理并签收
+NON-2XX finance /reviews?area=HR HTTP 403 code 403 无权访问该领域的原单和历史
+PASS HR clearance vs direct reports pending, history scoped
+PASS locked invoice + receipt 100, AP + payment 20, payroll 30; insert and deletion blocked
+PASS closed period prevents move; correction reviewed, original unchanged
+NON-2XX staff /reviews/documents?period=2026-12 HTTP 403 code 403 无权查看财务报表
+PASS drill [
+  {
+    kind: '开票',
+    document: 'DX-AI1',
+    amount: 100,
+    status: 'PARTIAL',
+    related: null,
+    delivery: null
+  },
+  {
+    kind: '开票',
+    document: 'DX-AI2',
+    amount: 100,
+    status: 'PARTIAL',
+    related: null,
+    delivery: null
+  },
+  {
+    kind: '开票',
+    document: 'DX-AI3',
+    amount: 100,
+    status: 'PARTIAL',
+    related: null,
+    delivery: null
+  },
+  {
+    kind: '开票',
+    document: 'DX-AI4',
+    amount: 100,
+    status: 'ISSUED',
+    related: null,
+    delivery: null
+  },
+  {
+    kind: '开票',
+    document: 'DX-AI5',
+    amount: 100,
+    status: 'ISSUED',
+    related: null,
+    delivery: null
+  },
+  {
+    kind: '开票',
+    document: 'DX-INV',
+    amount: 50,
+    status: 'PARTIAL',
+    related: 'DX-SO',
+    delivery: 'DX-OUT'
+  },
+  {
+    kind: '收款',
+    document: 'DX-LATE',
+    amount: 1,
+    status: null,
+    related: 'DX-AI4',
+    delivery: null
+  },
+  {
+    kind: '收款',
+    document: 'DX-RECEIPT',
+    amount: 30,
+    status: null,
+    related: 'DX-INV',
+    delivery: null
+  }
+]
+NON-2XX finance /reviews?area=FINANCE HTTP 403 code 403 账号或权限已变化，请重新登录并核对授权
+PASS stale session denied
+Browserslist: browsers data (caniuse-lite) is 7 months old. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+PASS Edge sales invoice -> credit -> return
+PASS Edge finance history
+SQL diagnostics []
+STOPPED isolated services

@@ -1,0 +1,27 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 57
+AUTH 13 synthetic logins, 10 distinct roles verified
+NON-2XX sales /sales/customers/991001/handoff HTTP 409 code 409 暂无归属，请由销售负责人在编辑客户中首次分配
+NON-2XX outside /sales/customers/991001/handoff HTTP 403 code 403 客户不在当前有效归属范围，请联系销售负责人核对
+NON-2XX rep /sales/customers/991001/handoff HTTP 403 code 403 请由销售负责人办理交接
+NON-2XX staff /sales/customers/991001/handoff HTTP 403 code 403 请由销售负责人办理交接
+NON-2XX region /sales/customers/991001/handoff HTTP 409 code 409 请刷新归属，选择不同代表，生效日须晚于原起日且不得追溯
+NON-2XX region /sales/customers/991001/handoff HTTP 409 code 409 请刷新归属，选择不同代表，生效日须晚于原起日且不得追溯
+PASS M1 handoff -1/0/+1 = 920009/920014/920014, replay blocked, audit=1
+NON-2XX staff /org/employees/930002/impact HTTP 403 code 403 仅管理员、管理层或 HR 可维护组织
+NON-2XX hr /org/employees/930002 HTTP 409 code 409 请 HR 先核对并交接下属、部门负责人和固定审批节点
+NON-2XX hr /org/employees/930005 HTTP 409 code 409 请业务负责人确认异动账号规则，由平台管理员核对权限后办理
+NON-2XX hr /org/employees/930005 HTTP 409 code 409 请业务负责人确认异动账号规则，由平台管理员核对权限后办理
+NON-2XX hr /org/employees/930002 HTTP 409 code 409 请原审批人及财务先办结在途审批，历史审批人保持不变
+PASS M1 HR same name, transfer, duplicate, pending OA, linked account, reports and role denial
+PASS M1 history old/new order names, invoice snapshot and complete order/invoice rows unchanged 1539 1540
+NON-2XX staff /audit/logs?businessKey=QA-HAND HTTP 403 code 403 仅管理员/管理层可查看操作日志
+PASS M1 audit search, before/after, operator, masked phone, role denial
+Browserslist: browsers data (caniuse-lite) is 7 months old. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+PASS Edge sales /sales/tob?tab=customers&customer=QA-HAND
+PASS Edge hr /org
+PASS Edge admin /audit
+[]
+STOPPED isolated services

@@ -1,0 +1,251 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 55
+AUTH 12 synthetic logins, 10 distinct roles verified
+READ SUPPLY_CHAIN /terminal-warning/two-invoice 200 200 120
+READ SALES_DIRECTOR /sales-perf/overview 200 200 2
+READ FINANCE /finance/overview 200 200 2026-11
+READ SUPPLY_CHAIN /sc/overview 200 200 20
+READ HR /org/overview 200 200 1937
+READ MEMBER /kb 200 200 1
+READ MEMBER /eval/940001/dataset 200 200 3
+READ HR /audit/logs?limit=300 200 200 12
+NON-2XX staff /approvals/center HTTP 403 code 403 无权查看审批中心
+READ MEMBER /approvals/center 403 403 -
+NON-2XX staff /oa/requests HTTP 400 code 400 结束日期不能早于开始日期
+INVALID date 400 400
+RETRY 200 200 200 200 created 1 same id true
+ROUTE MANAGER > DEPT_HEAD > HR
+NON-2XX peer /oa/requests/5/approve HTTP 403 code 403 当前审批节点指定审批人不是您
+WRONG APPROVER 403 403
+NON-2XX head /oa/requests/5/approve HTTP 403 code 403 当前审批节点指定审批人不是您
+NON-2XX staff /oa/requests/5/approve HTTP 403 code 403 当前审批节点指定审批人不是您
+DENIAL peer, later manager and applicant; no state change
+INBOX lead 200 200 actionable true dates true
+STEP lead 200 200 PENDING
+INBOX head 200 200 actionable true dates true
+STEP head 200 200 PENDING
+INBOX hr 200 200 actionable true dates true
+STEP hr 200 200 APPROVED
+APPLICANT APPROVED RECORDED history 3
+DB APPROVED|RECORDED|3
+AUDIT OA_APPROVE|3
+OA_LEAVE_RECORD|1
+OA_SUBMIT|1
+NON-2XX staff /oa/requests HTTP 409 code 409 提交标识已用于其他申请，请重新发起
+RETRY after completion OK; new key + identical form allowed
+NON-2XX head /oa/requests/9/approve HTTP 409 code 409 该申请已处理，当前状态：REJECTED
+REJECT persisted, no recorded writeback, later decision blocked
+SCOPE finance finance/overview 200 200 creditNotes=0,budgetExecutions=4,trend=8,aging=4,byRegion=4,byProduct=9,invoices=11,expenseList=4,pendingExpenseList=0,budgets=4,payrollAdjustments=2,paymentPlans=1,apPayables=13,byResponsibilityCenter=5,responsibilityCenterNotes=4 true
+SCOPE finance finance/ap/payables 200 200 13 -
+SCOPE finance finance/batch-links/coverage 200 200  -
+SCOPE finance finance/payroll/batches 200 200 0 -
+SCOPE finance finance/payroll/payment-schedule 200 200  -
+SCOPE finance finance/income-statement 200 200 lines=10,byCategory=5 -
+SCOPE finance finance/budget/overview 200 200 proposals=0,proposalLines=0,budgetLines=0 -
+SCOPE hr org/overview 200 200 company=1,regions=7,departments=21,positions=10,titles=4,employees=1937 -
+SCOPE staff org/overview 200 200 company=1,regions=7,departments=21,positions=10,titles=4,employees=1937 -
+NON-2XX staff /master-data/raw-tables HTTP 403 code 403 仅管理员/管理层可访问原始表，财务角色仅可只读财务表
+SCOPE staff master-data/raw-tables 403 403  -
+SCOPE supply sc/overview 200 200 inventory=20,purchaseOrders=10,qualifications=16,replenishment=10,recalls=1,supplierEvals=8,materials=8,inboundReceipts=4,productionOrders=7,productionReports=6,qualityInspections=18,inventoryAlerts=32 -
+SCOPE supply terminal-warning/two-invoice 200 200 120 -
+SCOPE sales sales-perf/overview 200 200 rows=2,clawbacks=0 -
+SCOPE sales sales/customers 200 200 items=20 -
+SCOPE sales sales/orders 200 200 items=20 -
+SCOPE region sales-perf/overview 200 200 rows=2,clawbacks=0 -
+SCOPE region sales/orders 200 200 items=20 -
+SCOPE region finance/bonus/overview 200 200 monthly=2,annual=3,ratings=0,annualRows=0,departmentBonus=0,clawbackLedger=0 true
+SCOPE rep sales-perf/overview 200 200 rows=0,clawbacks=0 -
+SCOPE rep sales/customers 200 200 items=0 -
+SCOPE rep sales/orders 200 200 items=0 -
+SCOPE lead approvals/center 200 200 6 -
+SCOPE boss approvals/center 200 200 63 -
+SCOPE admin audit/logs?limit=300 200 200 19 -
+LOGIN staff MEMBER /oa
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/oa/requests
+MENU staff /oa /master-data /org /chat /kb /eval /dashboard
+VISIT staff /oa 0 {"tabs":"","buttons":"发起申请,清除筛选","rows":2,"iframes":0}
+REQ staff 200 /api/v1/kb
+REQ staff 200 /api/v1/kb
+VISIT staff /kb 1 {"tabs":"","buttons":"新建知识库,刷 新,管理文档","rows":1,"iframes":0}
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/kb
+REQ staff 200 /api/v1/kb
+VISIT staff /eval 1 {"tabs":" 运行评估,评估数据集","buttons":"开始评估","rows":0,"iframes":0}
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/stats/tokens
+REQ staff 200 /api/v1/stats/tokens
+VISIT staff /dashboard 1 {"tabs":"","buttons":"刷新,完整数值\n简写数值","rows":3,"iframes":0}
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/kb
+REQ staff 200 /api/v1/chat/conversations
+REQ staff 200 /api/v1/chat/conversations
+REQ staff 200 /api/v1/kb
+VISIT staff /chat 1 {"tabs":"","buttons":"新建对话,查询2026年5月全公司六项指标：销售额、订单量、客单价、毛利率、退货率和目标达成率,2026年5月目标达成率低于90%的大区有哪些？,2026年5月各大区销售额排名，并生成柱状图,2026年5月销售额Top5产品及毛利率,2026年5月各大区客单价和退货率对比,分析2025年12月至2026年5月的月度销售趋势，并生成折线图,对比2026年5月和4月的销售额、客单价变化,诊断2026年3月至5月的销售异常，分析华北区3月销售额下滑原因,华南区2026年4月家用电器断供对销售有什么影响？,销售手册中关于退货和售后政策的条款是什么？,退货率超过10%时应该怎么处理？请给出制度依据,结合销售手册和2026年5月数据，判断华东区退货率是否异常，并给出依据,根据销售目标和当前达成率，给华东区一点经营建议,附件,发送","rows":0,"iframes":0}
+PASS staff
+LOGIN lead DEPT_MANAGER /approval-center
+MENU lead /oa /approval-center /master-data /org /chat /kb /eval /dashboard
+REQ lead 200 /api/v1/approvals/center
+REQ lead 200 /api/v1/approvals/center
+VISIT lead /approval-center 0 {"tabs":"","buttons":"重置筛选,审批链","rows":6,"iframes":0}
+PASS lead
+LOGIN hr HR /org
+REQ hr 200 /api/v1/org/overview
+REQ hr 200 /api/v1/org/overview
+MENU hr /oa /approval-center /master-data /org /chat /kb /eval /dashboard /audit
+VISIT hr /org 0 {"tabs":"","buttons":"新增员工,清除筛选,陈静,王强,李明,赵敏,周涛,孙悦,张磊,刘建国,王敏,张明","rows":10,"iframes":0}
+REQ hr 200 /api/v1/audit/logs
+REQ hr 200 /api/v1/audit/logs
+VISIT hr /audit 1 {"tabs":"","buttons":"清除筛选,刷 新","rows":15,"iframes":0}
+PASS hr
+LOGIN boss MANAGEMENT /approval-center
+REQ boss 200 /api/v1/approvals/center
+REQ boss 200 /api/v1/approvals/center
+MENU boss /oa /approval-center /finance-approvals /terminal-warning /terminal-ranking /terminal-sku /terminal-review /terminal-email /sales-performance /sales/tob /finance /finance/ap-reconciliation /finance/budget /finance/payroll-adjustments /finance/payroll-payments /finance/bonus /supply-chain /supply-chain/inventory /supply-chain/procurement /supply-chain/production /supply-chain/planning /master-data /org /chat /audit /acceptance
+VISIT boss /approval-center 0 {"tabs":"","buttons":"重置筛选,审批链","rows":12,"iframes":0}
+REQ boss 200 /api/v1/acceptance/overview
+REQ boss 200 /api/v1/acceptance/overview
+VISIT boss /acceptance 1 {"tabs":"","buttons":"重新检查","rows":9,"iframes":0}
+PASS boss
+LOGIN admin ADMIN /terminal-warning
+MENU admin /oa /approval-center /finance-approvals /terminal-warning /terminal-ranking /terminal-sku /terminal-review /terminal-email /sales-performance /sales/tob /finance /finance/ap-reconciliation /finance/budget /finance/payroll-adjustments /finance/payroll-payments /finance/bonus /supply-chain /supply-chain/inventory /supply-chain/procurement /supply-chain/production /supply-chain/planning /master-data /org /chat /kb /eval /dashboard /audit /acceptance
+REQ admin 200 /api/v1/reports/terminal-warning.html
+REQ admin 200 /api/v1/reports/terminal-warning.html
+VISIT admin /terminal-warning 0 {"tabs":"","buttons":"","rows":0,"iframes":1}
+REQ admin 200 /api/v1/master-data/raw-tables
+REQ admin 200 /api/v1/master-data/raw-tables
+REQ admin 200 /api/v1/master-data/raw/drugs
+VISIT admin /master-data 1 {"tabs":"","buttons":"刷 新","rows":20,"iframes":0}
+PASS admin
+LOGIN rep SALES_REP /terminal-warning
+MENU rep /oa /terminal-warning /terminal-ranking /terminal-sku /terminal-review /terminal-email /sales-performance /sales/tob /master-data /org /chat
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/reports/terminal-warning.html
+VISIT rep /terminal-warning 0 {"tabs":"","buttons":"","rows":0,"iframes":1}
+REQ rep 200 /api/v1/reports/terminal-ranking.html
+REQ rep 200 /api/v1/reports/terminal-ranking.html
+VISIT rep /terminal-ranking 1 {"tabs":"","buttons":"","rows":0,"iframes":1}
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/reports/terminal-ranking.html
+REQ rep 200 /api/v1/reports/terminal-ranking.html
+VISIT rep /terminal-sku 1 {"tabs":"","buttons":"","rows":0,"iframes":1}
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/reports/terminal-email.html
+REQ rep 200 /api/v1/reports/terminal-email.html
+VISIT rep /terminal-email 1 {"tabs":"","buttons":"","rows":0,"iframes":1}
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/sales/customers
+REQ rep 200 /api/v1/sales/orders
+REQ rep 200 /api/v1/sales/orders
+REQ rep 200 /api/v1/sales/customers
+REQ rep 200 /api/v1/sales/returns
+REQ rep 200 /api/v1/sales/returns
+VISIT rep /sales/tob 1 {"tabs":"客户与信用,销售订单,退货记录","buttons":"查 询,重 置,刷新","rows":0,"iframes":0}
+PASS rep
+LOGIN region SALES_MANAGER /sales-performance
+REQ region 200 /api/v1/sales-perf/overview
+REQ region 200 /api/v1/sales-perf/overview
+MENU region /oa /approval-center /terminal-warning /terminal-ranking /terminal-sku /terminal-review /terminal-email /sales-performance /sales/tob /finance/bonus /master-data /org /chat
+VISIT region /sales-performance 0 {"tabs":"销售员明细,大区汇总,产品明细,跨期追回台账","buttons":"重置到当前月,刷新,公式说明","rows":2,"iframes":0}
+REQ region 200 /api/v1/finance/bonus/department
+REQ region 200 /api/v1/finance/bonus/department
+REQ region 200 /api/v1/finance/bonus/overview
+REQ region 200 /api/v1/finance/bonus/overview
+VISIT region /finance/bonus 1 {"tabs":"月度奖金,部门绩效奖金,年终奖,绩效评级调整","buttons":"奖金计算公式","rows":2,"iframes":0}
+PASS region
+LOGIN sales SALES_DIRECTOR /sales-performance
+REQ sales 200 /api/v1/sales-perf/overview
+REQ sales 200 /api/v1/sales-perf/overview
+MENU sales /oa /terminal-warning /terminal-ranking /terminal-sku /terminal-review /terminal-email /sales-performance /sales/tob /master-data /org /chat
+VISIT sales /sales-performance 0 {"tabs":"销售员明细,大区汇总,产品明细,跨期追回台账","buttons":"重置到当前月,刷新,公式说明","rows":2,"iframes":0}
+PASS sales
+LOGIN finance FINANCE /finance
+MENU finance /oa /approval-center /finance-approvals /sales/tob /finance /finance/ap-reconciliation /finance/budget /finance/payroll-adjustments /finance/payroll-payments /finance/bonus /master-data /org /chat
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/payroll/overview
+VISIT finance /finance 0 {"tabs":"经营总览,成本与利润中心,应收与应付,预算执行,工资与支付计划,ToB 销售绩效摘要","buttons":"刷新,费用与预算,应付与对账,工资调整,工资支付,绩效奖金","rows":21,"iframes":0}
+REQ finance 200 /api/v1/finance/ap/payables
+REQ finance 200 /api/v1/finance/batch-links/coverage
+REQ finance 200 /api/v1/sales/returns
+REQ finance 200 /api/v1/finance/ap/payables
+REQ finance 200 /api/v1/finance/returns/credits
+REQ finance 200 /api/v1/finance/batch-links/coverage
+REQ finance 200 /api/v1/sales/returns
+REQ finance 200 /api/v1/finance/returns/credits
+VISIT finance /finance/ap-reconciliation 1 {"tabs":"应付与三单匹配,批次发票关联,退货红冲","buttons":"清除筛选,刷新,同步 GRN 生成应付,三单匹配","rows":10,"iframes":0}
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/payroll/overview
+REQ finance 200 /api/v1/finance/budget/overview
+REQ finance 200 /api/v1/finance/budget/overview
+VISIT finance /finance/budget 1 {"tabs":"","buttons":"生成 2027 预算建议","rows":0,"iframes":0}
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/payroll/overview
+REQ finance 200 /api/v1/finance/payroll/overview
+REQ finance 200 /api/v1/org/employees
+REQ finance 200 /api/v1/org/employees
+REQ finance 200 /api/v1/finance/payroll/overview
+VISIT finance /finance/payroll-adjustments 1 {"tabs":"","buttons":"新建调整单,审批链","rows":10,"iframes":0}
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/payroll/overview
+REQ finance 200 /api/v1/finance/payroll/overview
+REQ finance 200 /api/v1/finance/payroll/overview
+VISIT finance /finance/payroll-payments 1 {"tabs":"","buttons":"演示确认 · 生成并提交","rows":17,"iframes":0}
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/bonus/department
+REQ finance 200 /api/v1/finance/bonus/department
+REQ finance 200 /api/v1/finance/payroll/overview
+REQ finance 200 /api/v1/finance/bonus/overview
+REQ finance 200 /api/v1/finance/bonus/overview
+VISIT finance /finance/bonus 1 {"tabs":"月度奖金,部门绩效奖金,年终奖,绩效评级调整","buttons":"奖金计算公式,生成本月奖金","rows":8,"iframes":0}
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/payroll/overview
+REQ finance 200 /api/v1/approvals/center
+REQ finance 200 /api/v1/approvals/center
+VISIT finance /finance-approvals 1 {"tabs":"","buttons":"重置筛选,审批链","rows":12,"iframes":0}
+PASS finance
+LOGIN supply SUPPLY_CHAIN /supply-chain
+MENU supply /oa /terminal-warning /terminal-ranking /terminal-sku /terminal-review /terminal-email /supply-chain /supply-chain/inventory /supply-chain/procurement /supply-chain/production /supply-chain/planning /master-data /org /chat
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+VISIT supply /supply-chain 0 {"tabs":"","buttons":"库存与效期 →,采购与验收 →,生产与质量 →,计划与召回 →","rows":0,"iframes":0}
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+VISIT supply /supply-chain/inventory 1 {"tabs":"库存与预警","buttons":"按最早效期分配,只看待处理,关 闭","rows":40,"iframes":0}
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+VISIT supply /supply-chain/procurement 1 {"tabs":"原料与入库,采购与供应商","buttons":"","rows":12,"iframes":0}
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/trace/B20260101
+REQ supply 200 /api/v1/sc/trace/B20260101
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+VISIT supply /supply-chain/production 1 {"tabs":"生产与报工,质量追溯","buttons":"","rows":13,"iframes":0}
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+VISIT supply /supply-chain/planning 1 {"tabs":"补货与召回","buttons":"","rows":11,"iframes":0}
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+VISIT supply /terminal-review 1 {"tabs":"","buttons":"两票制说明,重置到待复核","rows":0,"iframes":0}
+PASS supply
+REVIEW [] []
+SQL diagnostics []
+STOPPED isolated services

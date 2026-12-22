@@ -1,0 +1,29 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 54
+AUTH 8 synthetic logins verified, no ADMIN
+READ SUPPLY_CHAIN /terminal-warning/two-invoice 200 200 120
+READ SALES_DIRECTOR /sales-perf/overview 200 200 2
+READ FINANCE /finance/overview 200 200 2026-11
+READ SUPPLY_CHAIN /sc/overview 200 200 20
+READ HR /org/overview 200 200 1933
+READ MEMBER /kb 200 200 1
+READ MEMBER /eval/940001/dataset 200 200 1
+READ HR /audit/logs?limit=300 200 200 8
+ERROR staff /approvals/center HTTP 403 code 403 无权查看审批中心
+READ MEMBER /approvals/center 403 403 -
+ERROR staff /oa/requests HTTP 400 code 400 结束日期不能早于开始日期
+INVALID date 400 400
+RETRY 200 200 200 200 created 2 same id false
+ROUTE MANAGER > DEPT_HEAD > HR
+ERROR peer /oa/requests/5/approve HTTP 403 code 403 当前审批节点指定审批人不是您
+WRONG APPROVER 403 403
+INBOX lead 200 200 actionable true dates false
+STEP lead 200 200 PENDING
+INBOX head 200 200 actionable true dates false
+STEP head 200 200 PENDING
+INBOX hr 200 200 actionable true dates false
+STEP hr 200 200 APPROVED
+APPLICANT APPROVED RECORDED history absent
+DB APPROVED|RECORDED|3
+SQL diagnostics []
+STOPPED isolated services

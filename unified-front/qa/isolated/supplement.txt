@@ -1,0 +1,105 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 55
+AUTH 12 synthetic logins, 10 distinct roles verified
+NON-2XX staff /eval/datasets HTTP 500 code 500 系统内部错误，请稍后重试
+EVAL staff /eval/datasets 500 500 -
+EVAL staff /eval/940001/dataset 200 200 3
+NON-2XX admin /eval/datasets HTTP 500 code 500 系统内部错误，请稍后重试
+EVAL admin /eval/datasets 500 500 -
+EVAL admin /eval/940001/dataset 200 200 3
+LIST server diagnostics [
+  '21:36:01 [http-nio-127.0.0.1-18086-exec-3] [79c00f43] ERROR c.j.r.config.GlobalExceptionHandler - [系统异常] No static resource api/v1/eval/datasets.\r',
+  'org.springframework.web.servlet.resource.NoResourceFoundException: No static resource api/v1/eval/datasets.\r',
+  '21:36:01 [http-nio-127.0.0.1-18086-exec-4] [8e061a42] ERROR c.j.r.config.GlobalExceptionHandler - [系统异常] No static resource api/v1/eval/datasets.\r',
+  'org.springframework.web.servlet.resource.NoResourceFoundException: No static resource api/v1/eval/datasets.\r'
+]
+SNAPSHOT terminal-warning.html representative and director HTML equal true
+SNAPSHOT terminal-ranking.html representative and director HTML equal true
+engine verdict DATA_GAP 0
+LOGIN rep SALES_REP /terminal-warning
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/terminal-warning/two-invoice
+REQ rep 200 /api/v1/terminal-warning/two-invoice
+REP review button visible true
+LOGIN supply SUPPLY_CHAIN /supply-chain
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+REVIEW visible accessible label - button "warning 待补证":
+  - img "warning"
+  - text: 待补证
+REQ supply 200 /api/v1/terminal-warning/two-invoice/3/review
+SUBMIT /two-invoice/3/review 200 200 
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+TICKET status, role, source, reviewer assigned OPEN|SALES|REVIEWER_FALLBACK|t
+TICKET API 1 OPEN transfer/close buttons 0
+HISTORY 1
+LOGIN hr HR /org
+REQ hr 200 /api/v1/org/overview
+REQ hr 200 /api/v1/org/overview
+REQ hr 200 /api/v1/audit/logs
+REQ hr 200 /api/v1/audit/logs
+AUDIT review matched HR log
+PASS INVOICE_DISPOSITION
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+PO/receipt/AP 10 4 13 same receipt + PO 0 AP with receipt 3
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+receipts actions []
+NO_LINKED_SAMPLE
+PASS PROCUREMENT_TO_AP
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/sales/customers
+REQ rep 200 /api/v1/sales/returns
+REQ rep 200 /api/v1/sales/returns
+REQ rep 200 /api/v1/sales/customers
+REQ rep 200 /api/v1/sales/orders
+REQ rep 200 /api/v1/sales/orders
+REQ rep 200 /api/v1/sales/customers
+REQ rep 200 /api/v1/sales/returns
+REQ rep 200 /api/v1/sales/customers/1/credit
+FAIL SALES_CREDIT_VIEW locator.waitFor: Error: strict mode violation: locator('.ant-modal:visible').last().getByText(/^(不可下单|可下单)$/) resolved to 2 elements:     1) <span>可下单</span> aka locator('th').filter({ hasText: '可下单' }).locator     at D:\AAAA-ProjectAgent-frontend-astra\unified-front\qa\isolated\role-supplement.mjs:207:41
+UI /sales/tob []
+LOGIN staff MEMBER /oa
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/kb
+REQ staff 200 /api/v1/kb
+REQ staff 200 /api/v1/eval/940001/dataset
+REQ staff 200 /api/v1/eval/940001/chunks
+REQ staff 200 /api/v1/eval/940001/history
+EVAL_UI /api/v1/eval/940001/history,/api/v1/eval/940001/dataset,/api/v1/eval/940001/chunks rows 3
+REQ staff 200 /api/v1/chat/conversations
+REQ staff 200 /api/v1/chat/conversations
+REQ staff 200 /api/v1/kb
+REQ staff 200 /api/v1/kb
+BLOCK POST /api/v1/chat/stream
+REQ staff 200 /api/v1/chat/conversations
+SIMULATED network failure; input retained false retry buttons 0
+PASS DATASET_AND_CHAT
+LOGIN boss MANAGEMENT /approval-center
+REQ boss 200 /api/v1/approvals/center
+REQ boss 200 /api/v1/approvals/center
+REQ boss 200 /api/v1/sc/overview
+REQ boss 200 /api/v1/sc/overview
+management inventory write buttons visible 33
+PASS MANAGEMENT_INVENTORY
+REVIEW END [ 'SALES_CREDIT_VIEW' ] []
+FAIL Expected values to be strictly deep-equal:
++ actual - expected
+
++ [
++   'SALES_CREDIT_VIEW'
++ ]
+- []
+ [
+  '    at browse (file:///D:/AAAA-ProjectAgent-frontend-astra/unified-front/qa/isolated/role-supplement.mjs:235:12)',
+  '    at async run (file:///D:/AAAA-ProjectAgent-frontend-astra/unified-front/qa/isolated/role-supplement.mjs:70:3)',
+  '    at async file:///D:/AAAA-ProjectAgent-frontend-astra/unified-front/qa/isolated/role-supplement-run.mjs:82:3'
+]
+STOPPED isolated services

@@ -1,0 +1,32 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 57
+AUTH 13 synthetic logins, 10 distinct roles verified
+NON-2XX staff /terminal-warning/two-invoice/tickets/950001/close HTTP 403 code 403 仅管理员/管理层/财务/销售总监/供应链可复核或处置两票制预警
+NON-2XX finance /terminal-warning/two-invoice/tickets/950001/close HTTP 422 code 422 请填写处置结果和关闭依据，缺证请联系接收人补充
+PASS M7 insufficient evidence cannot close ticket
+NON-2XX staff /eval/940011/dataset HTTP 403 code 403 无权访问该知识库
+NON-2XX peer /chat/conversations/f33fd098-890f-4b41-b7e2-70bd111383bf/messages HTTP 404 code 404 会话不存在
+Browserslist: browsers data (caniuse-lite) is 7 months old. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+NON-2XX staff /chat/conversations/f33fd098-890f-4b41-b7e2-70bd111383bf/messages HTTP 403 code 403 无权访问该知识库
+NON-2XX staff /kb/940001/documents HTTP 403 code 403 无权访问该知识库
+PASS M8 citation, dataset, revocation and restoration
+NON-2XX staff /acceptance/recheck HTTP 403 code 403 仅管理员/管理层可查看验收报告
+M9 CHECK-bf01cdfc-f50f-4a25-a87d-dd7cd388d5a1 summary { pass: 8, fail: 0, warn: 1, total: 9 } non-pass [ [ 'SC_QUALIFICATION', 'WARN', '1' ] ]
+PASS M9 authorized review receipt and reload
+M10 staff /oa/requests?scope=my 200
+M10 lead /approvals/center 200
+M10 hr /org/overview 200
+M10 supply /sc/production-orders 200
+M10 finance /finance/budget/overview?year=2027 200
+M10 rep /sales/orders 200
+M10 region /sales/customers 200
+M10 sales /sales-perf/overview 200
+M10 boss /acceptance/overview 200
+M10 admin /audit/logs?limit=10 200
+NON-2XX rep /acceptance/overview HTTP 403 code 403 仅管理员/管理层可查看验收报告
+NON-2XX staff /org/employees/930002/impact HTTP 403 code 403 仅管理员、管理层或 HR 可维护组织
+PASS M10 same instance role checks
+[]
+STOPPED isolated services

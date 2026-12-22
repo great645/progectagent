@@ -1,0 +1,12 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 57
+AUTH 13 synthetic logins, 10 distinct roles verified
+Browserslist: browsers data (caniuse-lite) is 7 months old. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+READY isolated seat finance
+READY isolated seat hr
+READY isolated seat sales
+PASS M11 fixtures and logins only. No human trial.
+SQL diagnostics []
+STOPPED isolated services

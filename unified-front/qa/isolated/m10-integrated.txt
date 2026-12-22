@@ -1,0 +1,71 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 57
+AUTH 13 synthetic logins, 10 distinct roles verified
+NON-2XX sales /sales/customers/991001/handoff HTTP 409 code 409 暂无归属，请由销售负责人在编辑客户中首次分配
+NON-2XX outside /sales/customers/991001/handoff HTTP 403 code 403 客户不在当前有效归属范围，请联系销售负责人核对
+NON-2XX rep /sales/customers/991001/handoff HTTP 403 code 403 请由销售负责人办理交接
+NON-2XX staff /sales/customers/991001/handoff HTTP 403 code 403 请由销售负责人办理交接
+NON-2XX region /sales/customers/991001/handoff HTTP 409 code 409 请刷新归属，选择不同代表，生效日须晚于原起日且不得追溯
+NON-2XX region /sales/customers/991001/handoff HTTP 409 code 409 请刷新归属，选择不同代表，生效日须晚于原起日且不得追溯
+PASS M1 handoff -1/0/+1 = 920009/920014/920014, replay blocked, audit=1
+NON-2XX staff /org/employees/930002/impact HTTP 403 code 403 仅管理员、管理层或 HR 可维护组织
+NON-2XX hr /org/employees/930002 HTTP 409 code 409 请 HR 先核对并交接下属、部门负责人和固定审批节点
+NON-2XX hr /org/employees/930005 HTTP 409 code 409 请业务负责人确认异动账号规则，由平台管理员核对权限后办理
+NON-2XX hr /org/employees/930005 HTTP 409 code 409 请业务负责人确认异动账号规则，由平台管理员核对权限后办理
+NON-2XX hr /org/employees/930002 HTTP 409 code 409 请原审批人及财务先办结在途审批，历史审批人保持不变
+PASS M1 HR same name, transfer, duplicate, pending OA, linked account, reports and role denial
+PASS M1 history old/new order names, invoice snapshot and order/invoice/delivery/return/batch/inventory rows unchanged 1539 1540
+NON-2XX staff /audit/logs?businessKey=QA-HAND HTTP 403 code 403 仅管理员/管理层可查看操作日志
+PASS M1 audit search, before/after, operator, masked phone, role denial
+PASS sales/finance agree on invoice QA-HIST, amount 28 return QA-BACK
+Browserslist: browsers data (caniuse-lite) is 7 months old. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+PASS Edge sales /sales/tob?tab=customers&customer=QA-HAND
+PASS Edge hr /org
+PASS Edge admin /audit
+NON-2XX sales /sales/customers/991001/handoff HTTP 409 code 409 存在共同、限期或预约归属，请销售负责人核对期间与分配规则
+PASS M1 missing evidence, scheduled transfer and conflict
+PASS M2 role inbox, own request, next approver, refresh keeps selection OA-20261221-000001
+PASS M3 rejection, original retained, corrected submission and refreshed receipt OA-20261221-000002
+NON-2XX outside /sales/orders/1539 HTTP 403 code 403 销售经理只能访问本大区订单
+PASS M4 clawback 80 / applied 30 flagged, cross-region denied
+PASS M4 authorized order, invoice, posted collection amount, linked return and cross-region denial SO-20261221-CB97223D
+NON-2XX staff /sc/production-reports/bom HTTP 403 code 403 仅供应链/管理员可执行该写操作（管理层只读）
+NON-2XX supply /sc/production-reports/bom HTTP 409 code 409 生产工单状态 COMPLETED 不允许新增报工
+M5 batch QA-FG-01 consumed [ { report_id: 7, material_batch_no: 'QA-MAT-01', quantity: 0.51 } ]
+NON-2XX supply /sc/recalls/2/close HTTP 409 code 409 召回须先通知并启动回收后才能关闭，当前状态: OPEN
+PASS M5 BOM, trace, duplicate, recall lock, replenishment
+NON-2XX staff /finance/expenses/21/approve HTTP 403 code 403 仅财务/ADMIN 可操作
+NON-2XX admin /finance/expenses/21/approve HTTP 409 code 409 费用当前状态不可审批：APPROVED
+M6 proposal lines 5 posted 0 EXP-2026-010001
+PASS M6 budget separation, expense review and duplicate guard
+NON-2XX staff /terminal-warning/two-invoice/tickets/950001/close HTTP 403 code 403 仅管理员/管理层/财务/销售总监/供应链可复核或处置两票制预警
+NON-2XX finance /terminal-warning/two-invoice/tickets/950001/close HTTP 422 code 422 请填写处置结果和关闭依据，缺证请联系接收人补充
+PASS M7 insufficient evidence cannot close ticket
+NON-2XX staff /eval/940011/dataset HTTP 403 code 403 无权访问该知识库
+NON-2XX peer /chat/conversations/0092ab44-5037-4ce2-b999-485c588c6159/messages HTTP 404 code 404 会话不存在
+NON-2XX staff /chat/conversations/0092ab44-5037-4ce2-b999-485c588c6159/messages HTTP 403 code 403 无权访问该知识库
+NON-2XX staff /kb/940001/documents HTTP 403 code 403 无权访问该知识库
+PASS M8 citation, dataset, revocation and restoration
+NON-2XX staff /acceptance/recheck HTTP 403 code 403 仅管理员/管理层可查看验收报告
+M9 CHECK-5195b2f6-3049-4db9-ad33-359e0ed3e44d summary { pass: 7, fail: 0, warn: 2, total: 9 } non-pass [
+  [ 'FIN_BATCH_COVERAGE', 'WARN', '出库单 1/2，批次发票 1/2（总发票 42）' ],
+  [ 'SC_QUALIFICATION', 'WARN', '1' ]
+]
+PASS M9 authorized review receipt and reload
+M10 staff /oa/requests?scope=my 200
+M10 lead /approvals/center 200
+M10 hr /org/overview 200
+M10 supply /sc/production-orders 200
+M10 finance /finance/budget/overview?year=2027 200
+M10 rep /sales/orders 200
+M10 region /sales/customers 200
+M10 sales /sales-perf/overview 200
+M10 boss /acceptance/overview 200
+M10 admin /audit/logs?limit=10 200
+NON-2XX rep /acceptance/overview HTTP 403 code 403 仅管理员/管理层可查看验收报告
+NON-2XX staff /org/employees/930002/impact HTTP 403 code 403 仅管理员、管理层或 HR 可维护组织
+PASS M10 same instance role checks
+SQL diagnostics []
+STOPPED isolated services

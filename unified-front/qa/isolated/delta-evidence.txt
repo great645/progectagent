@@ -1,0 +1,78 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 57
+AUTH 13 synthetic logins, 10 distinct roles verified
+Browserslist: browsers data (caniuse-lite) is 7 months old. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+PASS M2 same-page tray refresh and interrupted inbox recovery
+NON-2XX lead /oa/requests/6/approve HTTP 403 code 403 当前审批节点指定审批人不是您
+M3 OA-20261221-000001 930002 -> OA-20261221-000002 930003
+PASS M3 employee manager change routes only new requests
+NON-2XX outside /sales/orders/991010 HTTP 403 code 403 销售经理只能访问本大区订单
+PASS M4 linked credit and discrepancy
+NON-2XX supply /sc/recalls HTTP 409 code 409 批号对应的产品不唯一或不匹配，请质量负责人核对库存和生产记录
+PASS M5 ambiguous batch blocked, product-specific recall drill
+M6 [
+  {
+    kind: 'COST',
+    document_no: 'DX-INV',
+    related_no: 'DX-OUT',
+    amount: 29,
+    compared: 30
+  },
+  {
+    kind: 'CREDIT',
+    document_no: 'DX-CN',
+    related_no: 'DX-RET',
+    amount: 19,
+    compared: 20
+  },
+  {
+    kind: 'LINK',
+    document_no: 'DX-GAP',
+    related_no: null,
+    amount: 23,
+    compared: null
+  },
+  {
+    kind: 'PAYABLE',
+    document_no: 'DX-AP',
+    related_no: null,
+    amount: 45,
+    compared: 40
+  },
+  {
+    kind: 'RECEIPT',
+    document_no: 'DX-INV',
+    related_no: null,
+    amount: 7,
+    compared: 6
+  }
+]
+PASS M6 five monthly exceptions without corrections
+NON-2XX rep /terminal-warning/two-invoice/950010/history HTTP 403 code 403 仅管理员/管理层/财务/销售总监/供应链可复核或处置两票制预警
+PASS M7 review history authorized, transfer distinct from receipt
+PASS M8 source version changed and legacy unknown
+NON-2XX boss /acceptance/overview?month=2027-13 HTTP 422 code 422 月份格式必须为 YYYY-MM
+M9 period 2026-12 other period 2026-11 cross-month receipts 0
+NON-2XX staff /acceptance/overview?receipt=CHECK-00cfa53c-d250-4559-9c35-9d5b617ba619 HTTP 403 code 403 仅管理员/管理层可查看验收报告
+M9 receipts CHECK-00cfa53c-d250-4559-9c35-9d5b617ba619 CHECK-9039d0e6-6ed5-48da-8403-8fb5177c9a83 summary { total: 9, pass: 4, fail: 3, warn: 2 } [
+  [ 'FIN_BATCH_COVERAGE', 'WARN', '出库单 2/2，批次发票 2/3（总发票 43）' ],
+  [ 'FIN_BATCH_COST_MATCH', 'FAIL', '1' ],
+  [
+    'FIN_RECONCILE',
+    'FAIL',
+    '收入 73.00 - 成本 29.00 = 毛利 44.00；回款账实不一致 1 条；状态金额矛盾 0 条'
+  ],
+  [
+    'PERF_FINANCE_ALIGN',
+    'FAIL',
+    '财务收入 73.00 / 目标 0 / 目标行数 0 / 未被目标覆盖的发票 2 / 目标覆盖收入 0'
+  ],
+  [ 'SC_QUALIFICATION', 'WARN', '1' ]
+]
+PASS M9 exact receipt compare, no silent fallback
+M10 DX-SO DX-OUT DX-CN 19 20 rows unchanged
+PASS M10 cross-role immutable evidence
+SQL diagnostics []
+STOPPED isolated services

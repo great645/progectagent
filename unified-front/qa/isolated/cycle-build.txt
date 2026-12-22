@@ -1,0 +1,21 @@
+Baseline master b567a3f / local work in place / synthetic only
+JDK 21 offline Maven package
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 5.700 s -- in 审批中心与 OA 关联：排除重复 OA 通用行、展示回写结果与虚拟股东会步骤
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.284 s -- in com.jiangwei.platform.finance.FinanceReturnServiceTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.095 s -- in FinanceService.overview v2：保留既有字段并挂载责任中心/AR/AP/工资/ToB汇总
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.208 s -- in 终端报告 Controller 权限与当前数据接口
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.063 s -- in 两票制 Controller 权限与请求兼容
+[INFO] Tests run: 22, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.194 s -- in OaRequestService P0：建单校验/审批状态机/权限/自批
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.046 s -- in OrgService P0：员工唯一/引用校验/环检测/清空字段/审计
+[INFO] Tests run: 20, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.123 s -- in ToB 销售订单/信用/退货最小闭环
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.035 s -- in com.jiangwei.platform.salesperformance.SalesPerformanceServiceTest
+[INFO] Tests run: 16, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.134 s -- in SupplyChain P1 测试
+[INFO] Tests run: 13, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.054 s -- in SupplyChainService P0 测试
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.535 s -- in com.jiangwei.ragkb.service.SourceBuilderTest
+[INFO] Tests run: 98, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Finished at: 2026-12-22T00:14:38+08:00
+> tsc -b && vite build --outDir ../platform-server/target/cycle-ui
+Browserslist: browsers data (caniuse-lite) is 7 months old. Please run:
+(!) Some chunks are larger than 500 kB after minification. Consider:
+✓ built in 24.75s

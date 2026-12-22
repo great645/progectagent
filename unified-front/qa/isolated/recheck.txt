@@ -1,0 +1,115 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 55
+AUTH 12 synthetic logins, 10 distinct roles verified
+NON-2XX staff /eval/datasets HTTP 500 code 500 系统内部错误，请稍后重试
+EVAL staff /eval/datasets 500 500 -
+EVAL staff /eval/940001/dataset 200 200 3
+NON-2XX admin /eval/datasets HTTP 500 code 500 系统内部错误，请稍后重试
+EVAL admin /eval/datasets 500 500 -
+EVAL admin /eval/940001/dataset 200 200 3
+LIST server diagnostics [
+  '21:37:59 [http-nio-127.0.0.1-18086-exec-3] [0ae6e291] ERROR c.j.r.config.GlobalExceptionHandler - [系统异常] No static resource api/v1/eval/datasets.\r',
+  'org.springframework.web.servlet.resource.NoResourceFoundException: No static resource api/v1/eval/datasets.\r',
+  '21:37:59 [http-nio-127.0.0.1-18086-exec-5] [e4599446] ERROR c.j.r.config.GlobalExceptionHandler - [系统异常] No static resource api/v1/eval/datasets.\r',
+  'org.springframework.web.servlet.resource.NoResourceFoundException: No static resource api/v1/eval/datasets.\r'
+]
+SNAPSHOT terminal-warning.html representative and director HTML equal true
+SNAPSHOT terminal-ranking.html representative and director HTML equal true
+engine verdict DATA_GAP 0
+LOGIN rep SALES_REP /terminal-warning
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/terminal-warning/two-invoice
+REQ rep 200 /api/v1/terminal-warning/two-invoice
+REP review button visible true
+REQ rep 403 /api/v1/terminal-warning/two-invoice/3/review
+HTTP rep 403 /api/v1/terminal-warning/two-invoice/3/review
+REP decision via UI 403 UNREVIEWED
+LOGIN supply SUPPLY_CHAIN /supply-chain
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+REVIEW visible accessible label - button "warning 待补证":
+  - img "warning"
+  - text: 待补证
+REQ supply 200 /api/v1/terminal-warning/two-invoice/3/review
+SUBMIT /two-invoice/3/review 200 200 
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+TICKET status, role, source, reviewer assigned OPEN|SALES|REVIEWER_FALLBACK|t
+TICKET API 1 OPEN transfer/close buttons 0
+HISTORY 1
+LOGIN hr HR /org
+REQ hr 200 /api/v1/org/overview
+REQ hr 200 /api/v1/org/overview
+REQ hr 200 /api/v1/audit/logs
+REQ hr 200 /api/v1/audit/logs
+AUDIT review matched HR log
+PASS INVOICE_DISPOSITION
+BASE AP grouped (has PO, has receipt, count) f|t|3
+t|f|10
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+PO/receipt/AP 11 5 14 same receipt + PO 1 AP with receipt 4
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+receipts actions []
+LINK true true true RELEASED PENDING_INVOICE OPEN 0
+units ordered, received, billed quantity, AP, paid 10 6 6 120 0
+GRN visible, PO number shown on receipt false
+PO shown; row buttons 0
+LOGIN finance FINANCE /finance
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/payroll/overview
+REQ finance 200 /api/v1/finance/ap/payables
+REQ finance 200 /api/v1/finance/ap/payables
+REQ finance 200 /api/v1/sales/returns
+REQ finance 200 /api/v1/finance/returns/credits
+REQ finance 200 /api/v1/finance/batch-links/coverage
+REQ finance 200 /api/v1/finance/batch-links/coverage
+REQ finance 200 /api/v1/sales/returns
+REQ finance 200 /api/v1/finance/returns/credits
+prepopulated match qty and amount 6.0000 120.00
+UI same order, receipt and payable reconciled by manual comparison
+PASS PROCUREMENT_TO_AP
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/sales/returns
+REQ rep 200 /api/v1/sales/customers
+REQ rep 200 /api/v1/sales/customers
+REQ rep 200 /api/v1/sales/orders
+REQ rep 200 /api/v1/sales/returns
+REQ rep 200 /api/v1/sales/orders
+REQ rep 200 /api/v1/sales/returns
+REQ rep 200 /api/v1/sales/customers/1/credit
+CREDIT decision after load true UI 可下单
+PASS SALES_CREDIT_VIEW
+LOGIN staff MEMBER /oa
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/kb
+REQ staff 200 /api/v1/kb
+REQ staff 200 /api/v1/eval/940001/dataset
+REQ staff 200 /api/v1/eval/940001/chunks
+REQ staff 200 /api/v1/eval/940001/history
+EVAL_UI /api/v1/eval/940001/history,/api/v1/eval/940001/dataset,/api/v1/eval/940001/chunks rows 3
+REQ staff 200 /api/v1/chat/conversations
+REQ staff 200 /api/v1/chat/conversations
+REQ staff 200 /api/v1/kb
+REQ staff 200 /api/v1/kb
+BLOCK POST /api/v1/chat/stream
+REQ staff 200 /api/v1/chat/conversations
+SIMULATED network failure; input retained false retry buttons 0
+PASS DATASET_AND_CHAT
+LOGIN boss MANAGEMENT /approval-center
+REQ boss 200 /api/v1/approvals/center
+REQ boss 200 /api/v1/approvals/center
+REQ boss 200 /api/v1/sc/overview
+REQ boss 200 /api/v1/sc/overview
+manager inventory actions [ '按最早效期分配', '', '只看待处理', '关 闭' ]
+management inventory write buttons visible 33
+PASS MANAGEMENT_INVENTORY
+REVIEW END [] []
+STOPPED isolated services

@@ -1,0 +1,19 @@
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.678 s -- in com.jiangwei.platform.audit.AuditLogServiceTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.751 s -- in com.jiangwei.platform.conversation.service.ConversationServiceTest
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.027 s -- in com.jiangwei.platform.finance.BonusCalculatorTest
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.682 s -- in com.jiangwei.platform.finance.BonusScopeTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.078 s -- in FinanceService.overview v2：保留既有字段并挂载责任中心/AR/AP/工资/ToB汇总
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.064 s -- in 主数据去重/批量导入/分页缓存/权限
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.054 s -- in 两票制 Controller 权限与请求兼容
+[INFO] Tests run: 25, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.141 s -- in 两票制核验规则与复核状态机
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.072 s -- in OrgService P0：员工唯一/引用校验/环检测/清空字段/审计
+[INFO] Tests run: 20, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.304 s -- in ToB 销售订单/信用/退货最小闭环
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.017 s -- in com.jiangwei.platform.salesperformance.SalesPerformanceServiceTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.129 s -- in com.jiangwei.ragkb.service.SourceBuilderTest
+[INFO] Tests run: 95, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Total time:  40.472 s
+> tsc -b && vite build --outDir ../platform-server/target/m1-ui
+✓ 3998 modules transformed.
+✓ built in 27.40s
+3D1F54B84CF19D95BCB381E006047FE48094A680D332CD18B68C27594D9B90C6

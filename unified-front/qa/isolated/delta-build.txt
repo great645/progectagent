@@ -1,0 +1,17 @@
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 6.111 s -- in 审批中心与 OA 关联：排除重复 OA 通用行、展示回写结果与虚拟股东会步骤
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.366 s -- in FinanceService.overview v2：保留既有字段并挂载责任中心/AR/AP/工资/ToB汇总
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.167 s -- in 两票制 Controller 权限与请求兼容
+[INFO] Tests run: 22, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.490 s -- in OaRequestService P0：建单校验/审批状态机/权限/自批
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.060 s -- in OrgService P0：员工唯一/引用校验/环检测/清空字段/审计
+[INFO] Tests run: 20, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.231 s -- in ToB 销售订单/信用/退货最小闭环
+[INFO] Tests run: 16, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.239 s -- in SupplyChain P1 测试
+[INFO] Tests run: 13, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.072 s -- in SupplyChainService P0 测试
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.792 s -- in com.jiangwei.ragkb.service.SourceBuilderTest
+[INFO] Tests run: 89, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+[INFO] Total time:  41.903 s
+[INFO] Finished at: 2026-12-21T20:01:10+08:00
+> tsc -b && vite build --outDir ../platform-server/target/delta-ui
+✓ 3998 modules transformed.
+✓ built in 27.48s
+JAR SHA256 8071ED4A98EA0D29FE1113D05B445D0058DF0D89A73B70869C8C88B95C1572DF

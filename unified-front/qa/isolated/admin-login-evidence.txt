@@ -1,0 +1,12 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 58
+SPRING 18086 Flyway 58
+PASS repeated initialization single admin, verifying original password
+AUTH 13 synthetic logins, 10 distinct roles verified
+seed admin count 1 other non-QA admin roles 1
+Browserslist: browsers data (caniuse-lite) is 7 months old. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+PASS business 401, retry, ADMIN session, protected API
+SQL diagnostics []
+STOPPED isolated services

@@ -1,0 +1,63 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 55
+AUTH 8 synthetic logins verified, no ADMIN
+READ SUPPLY_CHAIN /terminal-warning/two-invoice 200 200 120
+READ SALES_DIRECTOR /sales-perf/overview 200 200 2
+READ FINANCE /finance/overview 200 200 2026-11
+READ SUPPLY_CHAIN /sc/overview 200 200 20
+READ HR /org/overview 200 200 1933
+READ MEMBER /kb 200 200 1
+READ MEMBER /eval/940001/dataset 200 200 3
+READ HR /audit/logs?limit=300 200 200 8
+NON-2XX staff /approvals/center HTTP 403 code 403 无权查看审批中心
+READ MEMBER /approvals/center 403 403 -
+NON-2XX staff /oa/requests HTTP 400 code 400 结束日期不能早于开始日期
+INVALID date 400 400
+RETRY 200 200 200 200 created 1 same id true
+ROUTE MANAGER > DEPT_HEAD > HR
+NON-2XX peer /oa/requests/5/approve HTTP 403 code 403 当前审批节点指定审批人不是您
+WRONG APPROVER 403 403
+NON-2XX head /oa/requests/5/approve HTTP 403 code 403 当前审批节点指定审批人不是您
+NON-2XX staff /oa/requests/5/approve HTTP 403 code 403 当前审批节点指定审批人不是您
+DENIAL peer, later manager and applicant; no state change
+INBOX lead 200 200 actionable true dates true
+STEP lead 200 200 PENDING
+INBOX head 200 200 actionable true dates true
+STEP head 200 200 PENDING
+INBOX hr 200 200 actionable true dates true
+STEP hr 200 200 APPROVED
+APPLICANT APPROVED RECORDED history 3
+DB APPROVED|RECORDED|3
+AUDIT OA_APPROVE|3
+OA_LEAVE_RECORD|1
+OA_SUBMIT|1
+NON-2XX staff /oa/requests HTTP 409 code 409 提交标识已用于其他申请，请重新发起
+RETRY after completion OK; new key + identical form allowed
+NON-2XX head /oa/requests/9/approve HTTP 409 code 409 该申请已处理，当前状态：REJECTED
+REJECT persisted, no recorded writeback, later decision blocked
+LOGIN staff MEMBER /oa
+FORM validation and double click: sends 1 rows 1
+LOGIN lead DEPT_MANAGER /approval-center
+HTTP lead 400 /api/v1/oa/requests/10/approve
+FAILED decision HTTP 400, no success toast, step 1 unchanged
+INBOX UI lead filters restored, drawer and approval OK
+LOGIN head DEPT_MANAGER /approval-center
+INBOX UI head filters restored, drawer and approval OK
+LOGIN hr HR /org
+INBOX UI hr filters restored, drawer and approval OK
+APPLICANT UI status filter, search, record-only notice, 3 comments and database verified
+PASS OA submit + 3 approvals + refresh
+LOGIN supply SUPPLY_CHAIN /supply-chain
+PASS two invoice search and evidence
+LOGIN sales SALES_DIRECTOR /sales-performance
+SALES 匹配 1 / 2 条
+PASS sales rep filter and formula
+LOGIN finance FINANCE /finance
+PASS finance budget execution
+PASS inventory batch filter
+PASS HR employee drawer
+PASS eval dataset read
+PASS audit OA approvals
+UI errors []
+SQL diagnostics []
+STOPPED isolated services

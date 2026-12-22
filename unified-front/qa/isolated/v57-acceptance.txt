@@ -1,0 +1,59 @@
+2026-12-21 wei / frontend/astra / 68e1650 + working tree / only synthetic actors
+QA_CASES=roles,hr,payroll
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 57
+AUTH 13 synthetic logins, 10 distinct roles verified
+PASS roles
+NON-2XX staff /org/employees HTTP 403 code 403 仅管理员、管理层或 HR 可维护组织
+NON-2XX hr /org/employees/2032/accounts HTTP 403 code 403 系统账号绑定须由平台管理员核实
+NON-2XX hr /org/employees/2032 HTTP 403 code 403 系统账号绑定须由平台管理员核实
+HR profile created, ADMIN matching unbound account only, HR write denied on binding
+NON-2XX staff /oa/requests HTTP 409 code 409 提交标识已用于其他申请，请重新发起
+NON-2XX peer /oa/requests/5/approve HTTP 403 code 403 当前审批节点指定审批人不是您
+OA PROMOTION lead>head APPLIED
+NON-2XX staff /oa/requests HTTP 409 code 409 提交标识已用于其他申请，请重新发起
+NON-2XX peer /oa/requests/8/approve HTTP 403 code 403 当前审批节点指定审批人不是您
+OA PERMISSION lead>head>admin RECORDED
+NON-2XX staff /oa/requests HTTP 409 code 409 提交标识已用于其他申请，请重新发起
+NON-2XX peer /oa/requests/11/approve HTTP 403 code 403 当前审批节点指定审批人不是您
+OA OTHER lead RECORDED
+PASS hr
+EDGE bound member login and OA submission OK
+NON-2XX bind /oa/requests HTTP 409 code 409 提交标识已用于其他申请，请重新发起
+NON-2XX peer /oa/requests/14/approve HTTP 403 code 403 当前审批节点指定审批人不是您
+OA SALARY_ADJUST lead>head>hr>finance>boss PENDING_DIRECT_MANAGER
+PAY adjustment PENDING_DIRECT_MANAGER
+NON-2XX peer /finance/payroll/adjustments/31/direct-approve HTTP 403 code 403 当前审批节点指定审批人不是您
+NON-2XX boss /finance/payroll/adjustments/31/finance-approve HTTP 403 code 403 仅财务/ADMIN 可执行工资财务节点操作
+NON-2XX finance /finance/payroll/batches?month=2025-04 HTTP 409 code 409 工资调整来源、人员、期间或金额已变化，请刷新并核对明细
+NON-2XX finance /finance/payroll/batches/1/submit HTTP 409 code 409 工资调整来源、人员、期间或金额已变化，请刷新并核对明细
+NON-2XX finance /finance/payroll/batches/2/mark-paid HTTP 422 code 422 请填写不超过 120 字的有效回执编号
+NON-2XX finance /finance/payroll/batches/2/mark-paid HTTP 422 code 422 回执金额与工资批次不符，请核对后再登记
+EDGE pending receipt: empty or wrong amount refused
+EDGE finance payment page: pending, empty form blocked, simulated receipt once, detail persisted
+NON-2XX finance /finance/payroll/batches/2/mark-paid HTTP 409 code 409 工资支付批次当前状态 PAID 不允许回执登记（请刷新后重试）
+EDGE one employee, one OA source, one adjustment, one active line, PAID visible on reload
+PAY approved once, cancellation archived, same-total change denied, simulated receipt replay, applicant sees status
+PASS payroll
+SQL diagnostics []
+STOPPED isolated services
+
+Upgrade and restore
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 55
+V55 fixtures and pg_dump OK, payroll 345.67 AP 98.76 return 12.34 plus unlinked return
+SPRING 18086 Flyway 57
+PASS V55 -> V57 10 tables unchanged, no invented evidence, 7 new columns
+PASS restored V55 into independent qa_restore, original test DB remains V57. Counts and ordered row digests match.
+STOPPED isolated services
+
+Post-run checks
+Test listeners = 0
+Check directories = 0
+Matching test processes = 0
+
+Frontend
+ Test Files  5 passed (5)
+      Tests  39 passed (39)
+✓ 3998 modules transformed.
+✓ built in 14.38s

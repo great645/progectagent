@@ -1,0 +1,17 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 57
+AUTH 13 synthetic logins, 10 distinct roles verified
+NON-2XX staff /sc/production-reports/bom HTTP 403 code 403 仅供应链/管理员可执行该写操作（管理层只读）
+NON-2XX supply /sc/production-reports/bom HTTP 409 code 409 生产工单状态 COMPLETED 不允许新增报工
+M5 batch QA-FG-01 consumed [ { report_id: 7, material_batch_no: 'QA-MAT-01', quantity: 0.51 } ]
+NON-2XX supply /sc/recalls/2/close HTTP 409 code 409 召回须先通知并启动回收后才能关闭，当前状态: OPEN
+Browserslist: browsers data (caniuse-lite) is 7 months old. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+PASS M5 BOM, trace, duplicate, recall lock, replenishment
+NON-2XX staff /finance/expenses/21/approve HTTP 403 code 403 仅财务/ADMIN 可操作
+NON-2XX admin /finance/expenses/21/approve HTTP 409 code 409 费用当前状态不可审批：APPROVED
+M6 proposal lines 5 posted 0 EXP-2026-010001
+PASS M6 budget separation, expense review and duplicate guard
+[]
+STOPPED isolated services

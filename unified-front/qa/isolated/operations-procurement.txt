@@ -1,0 +1,167 @@
+ISOLATED fresh PostgreSQL 55483 qa_leave
+SPRING 18086 Flyway 55
+AUTH 12 synthetic logins, 10 distinct roles verified
+EVAL staff /eval/datasets 200 200 2
+EVAL staff /eval/940001/dataset 200 200 3
+EVAL admin /eval/datasets 200 200 3
+EVAL admin /eval/940001/dataset 200 200 3
+NON-2XX staff /eval/940011/dataset HTTP 403 code 403 无权访问该知识库
+NON-2XX staff /eval/qa-no-resource HTTP 404 code 404 未找到请求的资源，请核对地址或服务版本
+EVAL private excluded, empty dataset and missing route OK
+LIST server diagnostics []
+SNAPSHOT terminal-warning.html representative and director HTML equal true
+SNAPSHOT terminal-ranking.html representative and director HTML equal true
+engine verdict DATA_GAP 0
+Browserslist: browsers data (caniuse-lite) is 7 months old. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+LOGIN rep SALES_REP /terminal-warning
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/terminal-warning/two-invoice
+REQ rep 200 /api/v1/terminal-warning/two-invoice
+REP review button visible false
+LOGIN supply SUPPLY_CHAIN /supply-chain
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+REVIEW visible accessible label - button "warning 待补证":
+  - img "warning"
+  - text: 待补证
+REQ supply 200 /api/v1/terminal-warning/two-invoice/3/review
+SUBMIT /two-invoice/3/review 200 200 
+REQ supply 200 /api/v1/terminal-warning/two-invoice/tickets
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+REQ supply 200 /api/v1/terminal-warning/two-invoice
+REQ supply 200 /api/v1/terminal-warning/two-invoice/tickets
+TICKET status, role, source, reviewer assigned OPEN|SALES|ASSIGNED|f
+TICKET API 1 OPEN transfer/close buttons 2
+HISTORY 1
+LOGIN hr HR /org
+REQ hr 200 /api/v1/org/overview
+REQ hr 200 /api/v1/org/overview
+REQ hr 200 /api/v1/audit/logs
+REQ hr 200 /api/v1/audit/logs
+AUDIT review matched HR log
+PASS INVOICE_DISPOSITION
+BASE AP grouped (has PO, has receipt, count) f|t|3
+t|f|10
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+PO/receipt/AP 11 5 14 same receipt + PO 1 AP with receipt 4
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+receipts actions [
+  'QA-GRN-001',
+  'GRN-2026-004',
+  'GRN-2026-003',
+  'GRN-2026-002',
+  'GRN-2026-001',
+  '',
+  ''
+]
+LINK true true true RELEASED PENDING_INVOICE OPEN 0
+units ordered, received, billed quantity, AP, paid 10 6 6 120 0
+GRN visible, PO number shown on receipt true
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+LOGIN finance FINANCE /finance
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/overview
+REQ finance 200 /api/v1/finance/payroll/overview
+REQ finance 200 /api/v1/finance/batch-links/coverage
+REQ finance 200 /api/v1/finance/ap/payables
+REQ finance 200 /api/v1/finance/batch-links/coverage
+REQ finance 200 /api/v1/sales/returns
+REQ finance 200 /api/v1/finance/returns/credits
+REQ finance 200 /api/v1/finance/ap/payables
+REQ finance 200 /api/v1/finance/returns/credits
+REQ finance 200 /api/v1/sales/returns
+REQ finance 200 /api/v1/sales/returns
+REQ finance 200 /api/v1/finance/ap/payables
+REQ finance 200 /api/v1/finance/ap/payables
+REQ finance 200 /api/v1/finance/batch-links/coverage
+REQ finance 200 /api/v1/finance/batch-links/coverage
+REQ finance 200 /api/v1/finance/returns/credits
+REQ finance 200 /api/v1/sales/returns
+REQ finance 200 /api/v1/finance/returns/credits
+prepopulated match qty and amount 6.0000 120.00
+UI navigated PO → receipts and filtered payable by receipt, refreshed
+PASS PROCUREMENT_TO_AP
+NON-2XX boss /sc/procurement-options HTTP 403 code 403 仅供应链/管理员可执行该写操作（管理层只读）
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/procurement-options
+REQ supply 200 /api/v1/sc/procurement-options
+REQ supply 200 /api/v1/sc/purchase-orders
+SUBMIT /sc/purchase-orders 200 200 
+REQ supply 200 /api/v1/sc/purchase-orders/11
+REQ supply 200 /api/v1/sc/purchase-orders/11
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/purchase-orders/11/approve
+SUBMIT /sc/purchase-orders/11/approve 200 200 
+REQ supply 200 /api/v1/sc/purchase-orders/11
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/inbound-receipts
+SUBMIT /sc/inbound-receipts 200 200 
+REQ supply 200 /api/v1/sc/inbound-receipts/5
+REQ supply 200 /api/v1/sc/inbound-receipts/5
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/inbound-receipts/5/release
+SUBMIT /sc/inbound-receipts/5/release 200 200 
+REQ supply 200 /api/v1/sc/inbound-receipts/5
+REQ supply 200 /api/v1/sc/overview
+REQ supply 200 /api/v1/sc/purchase-orders/11
+REQ supply 200 /api/v1/sc/purchase-orders/11
+REQ finance 200 /api/v1/sales/returns
+REQ finance 200 /api/v1/finance/ap/payables
+REQ finance 200 /api/v1/finance/returns/credits
+REQ finance 200 /api/v1/finance/ap/payables
+REQ finance 200 /api/v1/finance/batch-links/coverage
+REQ finance 200 /api/v1/finance/batch-links/coverage
+REQ finance 200 /api/v1/sales/returns
+REQ finance 200 /api/v1/finance/returns/credits
+FRESH linked PO-2026-011 GRN-2026-005 AP-GRN-5 ordered 10, received 6, remaining 4, AP 120, paid 0
+PASS NEW_PO_TO_AP
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/reports/terminal-warning.html
+REQ rep 200 /api/v1/sales/customers
+REQ rep 200 /api/v1/sales/returns
+REQ rep 200 /api/v1/sales/orders
+REQ rep 200 /api/v1/sales/returns
+REQ rep 200 /api/v1/sales/customers
+REQ rep 200 /api/v1/sales/orders
+REQ rep 200 /api/v1/sales/customers
+REQ rep 200 /api/v1/sales/returns
+REQ rep 200 /api/v1/sales/orders
+REQ rep 200 /api/v1/sales/customers/1/credit
+CREDIT decision after load true UI 可下单
+PASS SALES_CREDIT_VIEW
+LOGIN staff MEMBER /oa
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/oa/requests
+REQ staff 200 /api/v1/kb
+REQ staff 200 /api/v1/kb
+REQ staff 200 /api/v1/eval/940001/dataset
+REQ staff 200 /api/v1/eval/940001/chunks
+REQ staff 200 /api/v1/eval/940001/history
+EVAL_UI /api/v1/eval/940001/history,/api/v1/eval/940001/dataset,/api/v1/eval/940001/chunks rows 3
+REQ staff 200 /api/v1/chat/conversations
+REQ staff 200 /api/v1/chat/conversations
+REQ staff 200 /api/v1/kb
+REQ staff 200 /api/v1/kb
+BLOCK POST /api/v1/chat/stream
+REQ staff 200 /api/v1/chat/conversations
+SIMULATED network failure; input retained true retry buttons 0
+PASS DATASET_AND_CHAT
+LOGIN boss MANAGEMENT /approval-center
+REQ boss 200 /api/v1/approvals/center
+REQ boss 200 /api/v1/approvals/center
+REQ boss 200 /api/v1/sc/overview
+REQ boss 200 /api/v1/sc/overview
+manager inventory actions [ '', '只看待处理' ]
+management inventory write buttons visible 0
+PASS MANAGEMENT_INVENTORY
+REVIEW END [] []
+STOPPED isolated services
