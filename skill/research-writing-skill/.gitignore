@@ -1,0 +1,18 @@
+# macOS / Windows
+.DS_Store
+Thumbs.db
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local temporary files
+*.tmp
+*.temp
+
+# Local project state & scratch directories (keep templates/project-init/)
+.paper/
+.workflow/
+plan/
+assets/source-images/
