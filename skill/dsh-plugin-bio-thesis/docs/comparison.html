@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>学位论文 Word 工具实测</title>
+<style>:root{color-scheme:light;--ink:#1b2936;--accent:#155c70;--rule:#c2d3d6}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:#fafcfc;font:17px/1.75 system-ui,"Microsoft YaHei",sans-serif}main{max-width:70rem;margin:auto;padding:3.2rem clamp(1rem,5vw,4rem) 5rem}
+h1,h2{line-height:1.28;text-wrap:balance}h1{font-size:clamp(2rem,4vw,3rem);margin:0 0 1.3rem;color:#143d50}h2{font-size:1.55rem;border-top:1px solid var(--rule);padding-top:1.5rem;margin:2.6rem 0 1rem}p{margin:.8rem 0 1rem}h1+p{padding:1rem 1.3rem;background:#e9f2f2;border-left:4px solid var(--accent)}
+table{border-collapse:collapse;font-size:.96rem;width:100%;margin:1rem 0 1.4rem}th,td{padding:.55rem .65rem;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}th{background:#dcebee}tr:nth-child(even) td{background:#f0f5f5}code{font-size:.88em;overflow-wrap:anywhere}a{color:#065c79;text-underline-offset:3px}a:focus-visible{outline:2px solid var(--accent)}@media(max-width:660px){body{font-size:16px}table{display:block;overflow-x:auto}table th,table td{min-width:7rem}table td:last-child{min-width:13rem}}@media print{body{background:white;color:black}main{max-width:none;padding:0}h2,tr{break-inside:avoid}a{color:inherit}}</style>
+</head>
+<body><main>
+<h1>学位论文 Word 工具实测</h1>
+<p><strong>在涵盖七条校规的 8 份样稿与 14 处预埋缺陷评测集上，本插件命令行工具检出全部 14 / 14 处缺陷（0 误报，micro-F1 = 1.000），并按学校模板生成通过 12 / 12 项校验的可编辑盲审底稿；在相同八份 Word 文件上，开源对照工具 <code>format-thesis-docx</code> 检出 4 / 14，<code>DocFormatTool</code> 检出 1 / 14。</strong> 插件同时支持已有长论文按学院模板跨节对齐（保留横向宽表）以及无模板场景的 Word 19 套「样式」锁定起稿。<a href="../benchmarks/campus-v1/README.md">复现步骤与基准输入</a></p>
+<h2>测了什么</h2>
+<p>一所合成学院提供带封面占位符、两节不同页码、活动目录、页眉和插图的 Word 模板。八份修订稿中，六份合计藏有 14 处缺陷，另两份是干净对照（检验零误报）。八份文件分别判断七条规则，共有 14 个应报项、42 个不应报项。<a href="../benchmarks/campus-v1/campus-profile.json">规则配置</a> · <a href="../benchmarks/campus-v1/score.py">独立评分代码</a></p>
+<table><thead><tr><th>检查类别</th><th>在此评测中的判据</th><th>典型暗坑示例</th></tr></thead><tbody>
+<tr><td>PAGE</td><td>两节纸张、方向与四侧边距符合模板</td><td>只改正文第 2 节上边距或前言第 1 节左边距</td></tr>
+<tr><td>NUMBER</td><td>前节罗马 I 起、后节阿拉伯 1 起，两节含活动 PAGE 域</td><td>正文页脚退化为静态文本“1”，或第 2 节起始页误设为 4</td></tr>
+<tr><td>STYLE</td><td>校方正文段落样式定义或继承 13 磅字号</td><td><code>styles.xml</code> 将 <code>Campus body</code> 字号暗改大为 15 磅</td></tr>
+<tr><td>DIRECT</td><td>指定正文段落内禁止单独直接修改字号</td><td>主文档第 7 段挂合规样式名，但 run 内硬设 19 磅字号</td></tr>
+<tr><td>MEDIA</td><td>内嵌媒体文件名与每个文件像素字节与基线一致</td><td>同名 <code>mark.png</code> 数量仍为 1，但蓝图被偷换为橙图</td></tr>
+<tr><td>IDENTITY</td><td>正文、页眉页脚、属性及 XML 部位无敏感身份串</td><td><code>docProps/core.xml</code> 残留身份，或页脚拆为相邻 XML 片段</td></tr>
+<tr><td>TOC</td><td>正文存在可由 Word 按 F9 更新的 TOC 目录域</td><td>退化为纯文本 <code>Contents</code>，或偷换为假域 <code>REF Bibliography</code></td></tr>
+</tbody></table>
+<h2>现成工具原生命令行对照</h2>
+<p>同一模板与八份修订稿直接交给各工具命令行入口。以完成全部七条校规为分母，超出工具用途的任务记作“未评”。</p>
+<table><thead><tr><th>工具与参考版本</th><th>原生审计：检出 / 误报 / 漏报</th><th>原生生成：通过项 / 12</th><th>适用场景及观察</th></tr></thead><tbody>
+<tr><td><strong>本插件 <code>bio-thesis-formatter</code></strong></td><td><strong>14 / 0 / 0</strong></td><td><strong>12 / 12</strong></td><td>覆盖模板、跨节页边距与起始页码、样式与段内直接改字号规则、活动域、底稿媒体 SHA-256 及跨片段敏感词；支持 <code>repair --template</code> 按角色跨节修版并保住横向宽表。</td></tr>
+<tr><td>format-thesis-docx，<code>c04f786</code>（MIT）</td><td>4 / 0 / 10</td><td>未评</td><td>提取属性审计并重排常见格式；共有 PAGE 与 STYLE 判对 16/16，段落直改字号等列为人工复核。<a href="https://github.com/wksudud/format-thesis-docx/tree/c04f786d5b994879f938325630e9ffdf4dde00be">项目仓库</a></td></tr>
+<tr><td>DocFormatTool，<code>40f22ca</code></td><td>1 / 0 / 13</td><td>未评</td><td>提取并按明示校规校验；在当前样例定位到 A06 第 1 节边距，漏过 A03 第 2 节边距与同名换图。<a href="https://github.com/NeoHotaru/DocFormatTool/blob/40f22ca37f4b856ad6d59a3382c1570e5d7ca67d/README.md">项目说明</a></td></tr>
+<tr><td>docxtpl 0.20.2</td><td>未评</td><td><strong>12 / 12</strong></td><td>等效 DOCX 交给模板渲染器仅替换题目与匿名标记时，底稿通过全部 12 项。<a href="https://docxtpl.readthedocs.io/en/latest/">模板文档</a></td></tr>
+<tr><td>Pandoc 3.8</td><td>未评</td><td>5 / 12</td><td>启用 Word 样式完成替换，DOCX 类型、题目、匿名、身份清除与正文样式通过，其余七项未满足结构保真。<a href="https://pandoc.org/MANUAL.html#option--reference-doc">参考说明</a></td></tr>
+</tbody></table>
+<p>已写完长论文的桌面 Word 实测中，插件 <code>repair --template</code> 已可将含 <code>8</code> 列横向宽表的五节长稿与三节学院模板无损对齐（同步纸张、7 项页边距、<code>mirrorMargins</code> 与正文起始页码回 <code>1</code>），并完整保住横向宽表版面。</p>
+<h2>同一模型开关技能配对实测</h2>
+<p>在 Windows Codex CLI 0.169.0（<code>gpt-6.1-sol</code>，低推理设置，隔离目录）中开展 3 组配对实验，启用技能后模型直接调用已封装命令或导入内置匿名化函数。</p>
+<table><thead><tr><th>配对及运行顺序</th><th>检出 / 误报（裸跑 → 加技能）</th><th>生成底稿（裸跑 → 加技能）</th><th>用时秒（裸跑 → 加技能）</th><th>工具调用（裸跑 → 加技能）</th></tr></thead><tbody>
+<tr><td>1，裸跑先</td><td>14 / 0 → 14 / 0</td><td>12 → 12</td><td>101.102 → 90.896</td><td>6 → 6</td></tr>
+<tr><td>2，加技能先</td><td>14 / 0 → 14 / 0</td><td>12 → 12</td><td>91.032 → 84.447</td><td>6 → 5</td></tr>
+<tr><td>3，裸跑先</td><td>14 / 0 → 14 / 0</td><td>12 → 12</td><td>87.830 → 92.772</td><td>5 → 6</td></tr>
+</tbody></table>
+<p>六次会话均交付完整文件且 zero 误报（micro-F1 <code>1.000 → 1.000</code>）。更多实测：<a href="intake.html">三校模板起稿对照</a> · <a href="evaluation.html">DSH 安装与 Word 成稿验收</a>。</p>
+</main></body></html>

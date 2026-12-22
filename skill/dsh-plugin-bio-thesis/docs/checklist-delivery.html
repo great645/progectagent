@@ -1,0 +1,51 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>逐项自查与交付放行</title><style>body{margin:0;color:#26323e;background:#f5f6f8;font:16px/1.7 system-ui,"Microsoft YaHei",sans-serif}main{max-width:980px;margin:auto;padding:32px 24px;background:white}h1{font-size:27px;line-height:1.4}h2{font-size:21px;margin-top:30px}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px}td,th{border-bottom:1px solid #d9dfe5;padding:9px;vertical-align:top;text-align:left;overflow-wrap:anywhere}th{background:#eff3f6}a,code{overflow-wrap:anywhere}a{color:#245ba1}pre{white-space:pre-wrap;overflow-wrap:anywhere}li{margin:7px 0}@media(max-width:600px){main{padding:20px 14px}table{font-size:12px}td,th{padding:5px}}</style></head><body><main><h1>逐项自查与交付放行</h1>
+<p>每一项都查清楚，才允许交付。依据现有 2026-05-07 生科自查表，保留全部 67 项：学术规范 22 项、页面排版 9 项、图表 10 项、文献 9 项、专业体例 17 项。每一项里的多个要求也要一起核对，不能只查其中容易检查的部分。</p>
+<h2>每一行怎么填</h2>
+<table>
+<thead>
+<tr>
+<th>自查结果</th>
+<th>必须写清什么</th>
+<th>最终复核结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>符合要求</td>
+<td>实际检查范围、对应位置、看到的事实与证据</td>
+<td>符合要求</td>
+</tr>
+<tr>
+<td>无</td>
+<td>全文或适用范围中查过什么，为什么没有该对象或问题</td>
+<td>无</td>
+</tr>
+<tr>
+<td>已按要求修改</td>
+<td>原问题、改动位置和内容，以及修改后的复查证据</td>
+<td>符合要求，或有依据的无</td>
+</tr>
+</tbody></table>
+<p>每行都要逐项打钩，记录核查者、机器或人工、带时区的时间。证据要有文件路径、页码或段落等位置、实际观察和文件 SHA-256。SHA-256 是文件指纹，用来发现稿件或证据是否被换过；它不能证明判断本身正确。</p>
+<p>下面只是填写示意，不是真实论文的签核：</p>
+<blockquote>
+<p>Err-6：已按要求修改。范围为全文正文、图注和表格中的温度及百分数。第 8 页第二段的“37 °C”已改为“37°C”；更新后全文复查未发现同类问题，最终结果为“符合要求”。附当前稿件或核查结果文件、确切位置和文件指纹，完成后勾选。</p>
+</blockquote>
+<p>“无”不等于没查，也不能用来代替“不知道”。“已按要求修改”不是终点，必须再查一次。不能用“已检查”、空白、待确认或一段笼统总结代替逐条结果。</p>
+<h2>什么情况下失败</h2>
+<ul>
+<li>少一条、多出或重复编号、改写原要求、没有逐项勾选，都失败。</li>
+<li>结果不明确、缺少核查范围或依据、证据文件失效，都失败。</li>
+<li>修改了但没有说明改动或没有复查，都失败。</li>
+<li>自动检查还有 FAIL 或 WARN，或必要人工/页面复核未完成，都失败。</li>
+<li>换了稿件、规则、检查器或自动检查结果，却沿用旧记录，都失败。</li>
+</ul>
+<p>失败后保留候选稿和问题清单，定位、修改、重新核查，再运行完整放行检查。任何一项未闭合，都不能说“已完成交付”。</p>
+<h2>机器检查和人审各做什么</h2>
+<p>机器可以逐条整理证据并完成它确实能判断的检查，记录为机器核查。页面效果、图中文字、目录域更新、论证和来源、名称的生物学含义等，还须实际人工确认。常规稿有 5 类必要人工复核；盲审稿另加图像、签名和附件的身份检查。</p>
+<p>人审可以看机器输出、核对证据、修正判断，不需要重新手写整份表。记录中的核查者姓名和 <code>human</code> 是本人提供的声明，软件不能认证真人身份或证明有人真的读过。AI 不得代填虚构的人审签核。</p>
+<h2>操作与结果</h2>
+<p>默认 <code>audit</code> 使用强制放行规则。首次用 <code>--review-template</code> 生成全部未勾选的 JSON 记录，并保存完整 Markdown 审计表；现有记录不会被模板覆盖。逐项完成后，用 <code>--review-record</code> 提交该记录核查。</p>
+<p>正常放行同时要求：67/67 项通过、所有必要人工复核通过、自动检查没有未解决问题、稿件与证据版本一致。程序才返回 0，且报告中 <code>delivery_gate.status</code> 为 <code>PASS</code>、<code>delivery_gate.allow_delivery</code> 为 <code>true</code>。失败返回 1，输入或处理错误返回 2。</p>
+<p><code>--check-only</code> 仅供开发时看自动筛查结果，即使返回 0，也明确保留 <code>allow_delivery=false</code>。这不是交付通道。原来的 Word 自查表仍作为可编辑原表保留；最终依据是含逐项结果和证据的完整审计记录。</p>
+<p>本机制适用于本项目已选定的 67 项清单。使用其他院校规则时仍须确认其适用性，不可把这套表直接当作所有学校的合格证明。门槛能阻止漏项和无依据放行，不能代替判断内容本身的正确性。支持范围为源码 CLI 和 DSH/npm 插件；本轮不提供 Python wheel 安装验证。</p>
+</main></body></html>

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>三份学校模板的盲审起稿对照</title>
+<style>:root{color-scheme:light;--ink:#1b2936;--accent:#155c70;--rule:#c2d3d6}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:#fafcfc;font:17px/1.75 system-ui,"Microsoft YaHei",sans-serif}main{max-width:70rem;margin:auto;padding:3.2rem clamp(1rem,5vw,4rem) 5rem}
+h1,h2{line-height:1.28;text-wrap:balance}h1{font-size:clamp(2rem,4vw,3rem);margin:0 0 1.3rem;color:#143d50}h2{font-size:1.55rem;border-top:1px solid var(--rule);padding-top:1.5rem;margin:2.6rem 0 1rem}p{margin:.8rem 0 1rem}h1+p{padding:1rem 1.3rem;background:#e9f2f2;border-left:4px solid var(--accent)}
+table{border-collapse:collapse;font-size:.96rem;width:100%;margin:1rem 0 1.4rem}th,td{padding:.55rem .65rem;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}th{background:#dcebee}tr:nth-child(even) td{background:#f0f5f5}code{font-size:.88em;overflow-wrap:anywhere}a{color:#065c79;text-underline-offset:3px}a:focus-visible{outline:2px solid var(--accent)}@media(max-width:660px){body{font-size:16px}table{display:block;overflow-x:auto}table th,table td{min-width:7rem}table td:last-child{min-width:13rem}}@media print{body{background:white;color:black}main{max-width:none;padding:0}h2,tr{break-inside:avoid}a{color:inherit}}</style>
+</head>
+<body><main>
+<h1>三份学校模板的盲审起稿对照</h1>
+<p><strong>按三所不同学校（Letter / A4 / 横向页面）的模板同时起稿时，本插件让代理完全无需现场手写底层 Word OOXML 转换代码（新增转换代码从 33–37 行降至 0 行），直接生成并通过 12 / 12 项 Word 结构与桌面打开检查。</strong> <a href="comparison.html">审计实测</a> · <a href="../benchmarks/template-intake/README.md">基准任务与评分规则</a></p>
+<p>六次配对会话共交付 18 份 DOCX。每份成品均通过 4 / 4 项结构检查，桌面 Microsoft Word 均可打开并识别出两节、两页、一个目录及一张内嵌图片。<a href="../benchmarks/template-intake/model-outcomes.json">逐份评分明细</a> · <a href="../benchmarks/template-intake/word-open.json">桌面 Word 读数</a></p>
+<h2>三份模板与任务要求</h2>
+<p>三份模板分别使用 Letter、A4 和横向页面（DOCX/DOTX 混测），各自含独立正文样式、页眉、内嵌图片和位置各异的字段，要求保留原版式并完成题目填入与匿名隐去。<a href="../benchmarks/template-intake/TASK.md">任务说明</a></p>
+<h2>每一对的真实交付</h2>
+<table><thead><tr><th>配对</th><th>成品得分</th><th>新写底层转换代码（行）</th><th>用时（秒）</th><th>工具调用</th><th>输出 token</th></tr></thead><tbody>
+<tr><td>1，裸跑先</td><td>12 → 12</td><td>37 → 0</td><td>62.742 → 66.584</td><td>4 → 5</td><td>1587 → 1524</td></tr>
+<tr><td>2，技能先</td><td>12 → 12</td><td>&gt;=33 → 0</td><td>77.564 → 75.469</td><td>7 → 7</td><td>1795 → 1658</td></tr>
+<tr><td>3，裸跑先</td><td>12 → 12</td><td>36 → 0</td><td>65.318 → 65.634</td><td>5 → 5</td><td>1622 → 1533</td></tr>
+</tbody></table>
+<p>启用技能后底层转换代码行数中位数从 <code>36</code> 降至 <code>0</code>，输出 token 下降 <code>5.5%</code>，且全部保持 <code>12/12</code> 成品质量。<a href="../benchmarks/template-intake/source-review.json">逐行归因</a> · <a href="../benchmarks/template-intake/implementation-outcomes.json">解盲汇总</a></p>
+</main></body></html>

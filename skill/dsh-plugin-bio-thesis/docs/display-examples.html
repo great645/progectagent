@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>生科论文格式示例：展示本身也要准确</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f5;color:#172c36;font:18px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}main{max-width:1440px;margin:auto;background:white}#showcase{padding:50px 64px 38px}.eyebrow{font-size:16px;font-weight:700;letter-spacing:.1em;color:#136d67}h1{font-size:40px;line-height:1.3;margin:12px 0 16px}h2{font-size:25px}p{margin:10px 0 20px}.lead{color:#415965;font-size:21px}.tag{display:inline-block;padding:5px 13px;background:#e5f2ef;color:#175e58;border-radius:5px;font-size:16px}.examples{margin-top:26px;border-top:2px solid #1b5c63}.row{display:grid;grid-template-columns:230px 380px 1fr;gap:24px;padding:24px 0;border-bottom:1px solid #d5e1e5;align-items:center}.label{font-size:20px;font-weight:700}.sample{font:normal 30px/1.5 "Times New Roman",serif;color:#122f3b;white-space:nowrap}.sample i{font-style:italic}.sample .zh{font:18px "Microsoft YaHei",sans-serif}.explain{font-size:18px;color:#3d5662}.note{font-size:16px;color:#50636d;margin:22px 0 0}.scope{margin:0 64px;padding:28px 0 44px;border-top:3px solid #1b5c63}.scope p,.scope li{max-width:1100px}a{color:#176b7b}code{background:#edf2f5;padding:1px 4px;border-radius:3px}li{margin:12px 0}@media(max-width:800px){#showcase{padding:28px 22px}h1{font-size:30px}.row{grid-template-columns:1fr;gap:8px;padding:20px 0}.sample{font-size:28px;white-space:normal}.scope{margin:0 22px}.lead{font-size:19px}}
+</style>
+</head>
+<body><main>
+<section id="showcase" aria-label="格式示例">
+<div class="eyebrow">BIO THESIS · 生科论文格式自查</div>
+<h1>示例本身，就要把格式写对</h1>
+<p class="lead">相对离心力的 <i>g</i> 斜体；质量 g 与微升 μL 正体。看得到，也能照着写。</p>
+<span class="tag">格式示意 · 非 Word 截图 · 非真实实验结果或推荐条件</span>
+<div class="examples">
+<div class="row"><div class="label">温度 / 百分号</div><div class="sample" id="temperature">37°C　/　95%</div><div class="explain">qualify 自查表 V-6 的明确例外。<br>数字与 °C、% 之间不加空格。</div></div>
+<div class="row"><div class="label">相对离心力 / 质量</div><div class="sample"><span id="rcf">12,000 × <i>g</i></span>　/　<span id="mass">5 g</span></div><div class="explain">左：重力加速度的 12,000 倍，仅 g 斜体。<br>右：5 克，g 正体；离心力不等于转速 rpm。</div></div>
+<div class="row"><div class="label">体积 / 微量单位</div><div class="sample" id="units">10 μL　/　50 mL　/　5 μg</div><div class="explain">单位全部正体，数值与单位间留空格。<br>μL 与 µL 均可接受；不要用字母 u 替代。</div></div>
+<div class="row"><div class="label">人 / 鼠基因与蛋白</div><div class="sample"><i>TP53</i>　/　<i>Tp53</i>　/　TP53</div><div class="explain">前两项是基因名，斜体。<br>第三项是蛋白名，正体。</div></div>
+<div class="row"><div class="label">化学式 / 离子电荷</div><div class="sample">H₂O　/　Ca²⁺　/　(NH₄)₂SO₄</div><div class="explain">原子数写下标，电荷写上标。<br>化学式中的括号使用半角。</div></div>
+<div class="row"><div class="label">核酸方向 / 肽链端基</div><div class="sample">5′-ATGC-3′　/　N-<span class="zh">端</span> / C-<span class="zh">端</span></div><div class="explain">核酸方向用撇号 ′，不以弯引号 ’ 代替。<br>序列仅作排版示意。</div></div>
+<div class="row"><div class="label">酶名：原表 I-16</div><div class="sample" id="enzymes"><span style="white-space:nowrap"><i>EcoR</i> I</span>　/　<span style="white-space:nowrap"><i>BamH</i> I</span>　/　<span style="white-space:nowrap"><i>Taq</i> I</span></div><div class="explain">名称主体斜体，罗马数字正体且前置空格。<br>依据原表 I-16 的文字与实际字形。</div></div>
+</div>
+<p class="note">规则依据：qualify 自查表 2026-05-07 版。37°C、95% 无空格；普通单位写 10 μL。</p>
+<p class="note">67 项清单包含自动检查与人工复核。展示图只解释格式，不代表全部条目均可自动判断。</p>
+</section>
+<section class="scope"><h2>规则来源与检查范围</h2><p>依据 qualify 自查表 2026-05-07 版，共 67 项（22 + 9 + 10 + 9 + 17）。37°C、95% 不加空格；10 μL 的数值和单位间保留一个半角空格，单位正体。</p><p>自动检查包含温度与百分号空格、微量单位字形、上下文明确的 g 字形，以及已识别或指定名称的斜体；语义不明的 g 报告待复核。自动 PASS 不等于 67 项全部通过。来源、统计方法与 P 值、相关与因果、命名含义、图中标尺和最终页面仍需人工核验。</p><p>参考文献原表示例 285–298 (2017).：页码和年份之间不加标点，年份后的句点允许。</p><p>μ 与 µ 两种微升字符均接受。上方数值仅作排版示意，非实验结果或推荐条件。此页是格式示例 PNG 的文字排版源，非 Word 实测截图。</p><p>源文件 SHA-256：<span style="overflow-wrap:anywhere">1251a995c083e468542be680882bb77fa40cffa15ea78adc8d283cb50224e04c</span></p><p><a href="../skills/bio-thesis-formatter/references/self-check-67-matrix.md">67 项对应与实际覆盖</a> · <a href="display-examples.md">完整说明</a> · <a href="../README.md">使用说明与 Word 样稿</a></p></section>
+</main></body></html>
