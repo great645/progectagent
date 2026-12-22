@@ -1,0 +1,24 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>桌面端交互调整对照</title>
+<style>
+body{margin:0;font:15px/1.6 "Microsoft YaHei",sans-serif;background:#eff4fa;color:#163752}
+header{display:flex;align-items:center;gap:24px;flex-wrap:wrap;padding:14px 3%;background:white;border-bottom:1px solid #dfe7ef}
+b{font-size:18px}button{font:inherit;border:none;border-radius:6px;padding:6px 15px;background:transparent;color:inherit;cursor:pointer}
+button[aria-pressed=true]{color:white;background:#1755a2}button:hover{box-shadow:0 0 0 1px #1755a2}
+#sizes{margin-left:auto}main{margin:12px 3%}img{width:100%;box-shadow:0 2px 12px #173f651a;border-radius:8px}
+</style><header><b>桌面端交互对照</b><nav id="pages"></nav><nav id="sizes"></nav></header><main><p></p><img alt="隔离验收页面截图"></main>
+<script>
+const views={finance:['财务总览','期间提示合并，业务办理收进菜单。首排指标上移 115 像素。'],org:['组织与员工','异动交接与新增员工并排，应用筛选后才显示清除操作。'],stock:['库存与效期','待出库数量保持可见，需要出库时再展开订单选择。'],oa:['OA 申请','用分段选项切换全部或我发起的申请，搜索区只保留有效操作。']};
+let page='finance',size='1366';
+function render(){
+  for(const [id,items,active] of [['pages',Object.entries(views).map(([k,v])=>[k,v[0]]),page],['sizes',[['before','调整前 1366'],['1366','调整后 1366'],['1920','调整后 1920']],size]]){
+    const nav=document.getElementById(id);nav.replaceChildren();
+    for(const [key,label] of items){
+      const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-pressed',key===active);
+      b.onclick=()=>{if(id==='pages')page=key;else size=key;render()};nav.append(b)
+    }
+  }
+  document.querySelector('p').textContent=views[page][1]+'　·　Edge 隔离环境，合成数据';
+  document.querySelector('img').src='ux-'+(size==='before'?'before-'+page+'1366':page+size)+'.png';
+}
+render()
+</script></html>
