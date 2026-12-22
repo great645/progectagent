@@ -20,11 +20,11 @@ import ranking_view  # noqa: E402
 rows = []
 for i in range(1, 9):
     rows.append({
-        "terminal": ["华康医药·华东一区", "华康医药·华南二区", "仁泽医院", "安和堂药房", "云川医药", "星海医疗", "康宁医院", "远山医药"][i - 1],
-        "terminal_raw": ["华康医药·华东一区", "华康医药·华南二区", "仁泽医院", "安和堂药房", "云川医药", "星海医疗", "康宁医院", "远山医药"][i - 1],
+        "terminal": ["中华人康医药·华东一区", "中华人康医药·华南二区", "仁泽医院", "安和堂药房", "云川医药", "星海医疗", "康宁医院", "远山医药"][i - 1],
+        "terminal_raw": ["中华人康医药·华东一区", "中华人康医药·华南二区", "仁泽医院", "安和堂药房", "云川医药", "星海医疗", "康宁医院", "远山医药"][i - 1],
         "product": f"HC-{i:03d}",
         "cur_qty": [16800, 14200, 12600, 11800, 10400, 9800, -12000, 11200][i - 1],
-        "upstreams": "华康医药商业集团",
+        "upstreams": "中华人康医药商业集团",
         "y25_tot": [7000, 12000, 10000, 6000, 20000, 0, 15000, 8000][i - 1],
         "y25_n": [10, 10, 10, 10, 10, 0, 10, 10][i - 1],
         "y25_max": [9000, 15000, 12000, 8000, 24000, 0, 18000, 10000][i - 1],
@@ -99,7 +99,7 @@ for name, html in (("terminal-warning.html", warning_html),
                    ("terminal-ranking.html", ranking_html),
                    ("terminal-email.html", email_html)):
     # 数据已全部是合成数据；这里只处理品牌和主题色
-    html = html.replace("OGN", "华康").replace("DEMO", "HC").replace("示例", "华康")
+    html = html.replace("OGN", "中华人康医药").replace("DEMO", "HC").replace("示例", "中华人康医药")
     import re
     html = re.sub(r"\bognLv\b", "hcLv", html)
     html = re.sub(r"\bognLevel\b", "hcLevel", html)
