@@ -60,9 +60,9 @@ public class BudgetWorkflowService {
                 ORDER BY l.id
                 """, budgetYear));
         result.put("budgetLines", jdbcTemplate.queryForList("""
-                SELECT department_code, category, budget_amount
+                SELECT id, period_month, department_code, category, budget_amount
                 FROM public.fin_budget WHERE to_char(period_month,'YYYY') = ?
-                ORDER BY department_code, category
+                ORDER BY period_month, department_code, category, id
                 """, String.valueOf(budgetYear)));
         return result;
     }

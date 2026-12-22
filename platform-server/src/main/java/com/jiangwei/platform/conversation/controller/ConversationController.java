@@ -23,6 +23,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ConversationController {
 
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     private final ConversationService conversationService;
     private final PermissionService permissionService;
     private final KnowledgeBaseService knowledgeBaseService;
@@ -63,7 +64,24 @@ public class ConversationController {
 
     @GetMapping("/conversations/{id}/messages")
     public ApiResponse<List<ConversationMessage>> messages(@PathVariable UUID id) {
-        return ApiResponse.ok(conversationService.messages(id, currentUserId()));
+        Long user = currentUserId();
+        ChatConversation conversation = conversationService.getOwned(id, user);
+        if ("DOC".equals(conversation.getMode())) {
+            // A previous conversation may outlive the reader's access to its source libraries.
+            String scope = conversation.getKbIds();
+            if (scope == null || scope.isBlank()) throw BizException.forbidden("历史会话缺少知识库范围，请管理员核对");
+            try {
+                Long[] ids = objectMapper.readValue(scope, Long[].class);
+                if (ids == null || ids.length == 0) throw BizException.forbidden("历史会话缺少知识库范围，请管理员核对");
+                for (Long kbId : ids) {
+                    if (kbId == null) throw BizException.forbidden("历史知识库范围不完整，请管理员核对");
+                    permissionService.requireRead(kbId);
+                }
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                throw BizException.forbidden("无法核对历史会话权限，请管理员检查知识库范围");
+            }
+        }
+        return ApiResponse.ok(conversationService.messages(id, user));
     }
 
     @PostMapping("/conversations/{id}/messages")

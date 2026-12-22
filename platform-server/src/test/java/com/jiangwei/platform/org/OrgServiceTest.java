@@ -48,6 +48,7 @@ class OrgServiceTest {
         row.put("id", 1L);
         row.put("employee_no", "E-001");
         row.put("name", "张三");
+        row.put("phone", "private-test-number");
         row.put("status", "ACTIVE");
         row.put("hire_date", Date.valueOf("2024-01-01"));
         row.put("leave_date", null);
@@ -138,6 +139,7 @@ class OrgServiceTest {
         Map<String, Object> result = service.updateEmployee(1L, body);
         assertEquals(1L, result.get("id"));
         verify(jdbcTemplate).update(anyString(), any(Object[].class));
-        verify(auditLogService).logStrict(eq("ORG_EMPLOYEE_UPDATE"), eq("org.employee"), eq(1L), anyString());
+        verify(auditLogService).logStrict(eq("ORG_EMPLOYEE_UPDATE"), eq("org.employee"), eq(1L), org.mockito.ArgumentMatchers.<Map<String,Object>>argThat(detail ->
+                detail.containsKey("before") && detail.containsKey("after") && !detail.toString().contains("private-test-number")));
     }
 }

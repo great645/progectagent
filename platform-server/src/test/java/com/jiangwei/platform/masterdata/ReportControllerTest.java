@@ -52,6 +52,23 @@ class ReportControllerTest {
     }
 
     @Test
+    void scopedSalesCannotReadCompanySnapshotsOrLiveRollups() {
+        TerminalReportService service=mock(TerminalReportService.class);
+        try (MockedStatic<StpUtil> stp=Mockito.mockStatic(StpUtil.class)) {
+            SaSession session=mock(SaSession.class);
+            stp.when(StpUtil::getSession).thenReturn(session);
+            var reports=controller(service,mock(AuditLogService.class));
+            for(String role:java.util.List.of("SALES_REP","SALES_MANAGER")) {
+                when(session.get("role")).thenReturn(role);
+                for(String file:java.util.List.of("terminal-email.html","terminal-ranking.html","terminal-warning.html"))
+                    assertEquals(HttpStatus.FORBIDDEN,assertThrows(ResponseStatusException.class,()->reports.report(file)).getStatusCode());
+                assertThrows(ResponseStatusException.class,()->reports.currentSummary(null,null));
+            }
+        }
+        verifyNoInteractions(service);
+    }
+
+    @Test
     @DisplayName("静态报告仍受控返回，并注入历史快照+当前 DB 统计横幅与读取审计")
     void staticReportInjectsBannerAndAudits() throws Exception {
         TerminalReportService service = mock(TerminalReportService.class);
@@ -60,7 +77,7 @@ class ReportControllerTest {
         AuditLogService audit = mock(AuditLogService.class);
         try (MockedStatic<StpUtil> stp = Mockito.mockStatic(StpUtil.class)) {
             SaSession session = mock(SaSession.class);
-            when(session.get("role")).thenReturn("SALES_REP");
+            when(session.get("role")).thenReturn("MANAGEMENT");
             stp.when(StpUtil::getSession).thenReturn(session);
             ResponseEntity<String> response = controller(service, audit).report("terminal-warning.html");
             assertEquals(HttpStatus.OK, response.getStatusCode());

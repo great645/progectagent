@@ -141,8 +141,12 @@ public class ReportController {
     private String requireReportRole() {
         StpUtil.checkLogin();
         String role = String.valueOf(StpUtil.getSession().get("role"));
+        if ("SALES_REP".equals(role) || "SALES_MANAGER".equals(role)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "该报告包含全公司数据，尚未按个人或区域裁剪，暂不可查看");
+        }
         boolean terminalRole = "ADMIN".equals(role) || "MANAGEMENT".equals(role)
-                || "SUPPLY_CHAIN".equals(role) || role.startsWith("SALES_");
+                || "SUPPLY_CHAIN".equals(role) || "SALES_DIRECTOR".equals(role);
         if (!terminalRole) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权查看终端报告");
         }

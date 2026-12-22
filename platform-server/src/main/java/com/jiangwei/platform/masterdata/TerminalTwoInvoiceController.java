@@ -60,6 +60,12 @@ public class TerminalTwoInvoiceController {
     }
 
     /** 查询处置工单（可按预警记录过滤）。 */
+    @GetMapping("/{id}/history")
+    public ApiResponse<List<Map<String,Object>>> history(@PathVariable long id) {
+        requireReview();
+        return ApiResponse.ok(service.history(id));
+    }
+
     @GetMapping("/tickets")
     public ApiResponse<List<Map<String, Object>>> tickets(@RequestParam(required = false) Long warningId) {
         requireRead();

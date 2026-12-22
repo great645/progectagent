@@ -105,6 +105,7 @@ public class FinanceService {
         result.put("byRegion", byRegion(m));
         result.put("byProduct", byProduct(m));
         result.put("invoices", invoices(m));
+        result.put("monthReview", monthReview(m));
         result.put("expenseList", expenses(m));
         result.put("pendingExpenseList", expensesByStatuses(m, "PENDING", "PENDING_FINANCE", "DRAFT"));
         result.put("budgets", budgets(m));
@@ -150,6 +151,44 @@ public class FinanceService {
     public Map<String, Object> tobPerformance(String month) {
         String m = resolveMonth(month);
         return financeOverviewService.tobPerformance(m);
+    }
+
+    public List<Map<String,Object>> monthReview(String m) {
+        return jdbcTemplate.queryForList("""
+                SELECT 'LINK' AS kind,i.invoice_no AS document_no,d.delivery_no AS related_no,
+                       i.amount AS amount,NULL::numeric AS compared
+                FROM public.fin_invoice i LEFT JOIN sc.outbound_delivery d ON d.id=i.outbound_delivery_id
+                WHERE to_char(i.issue_date,'YYYY-MM')=? AND (i.sales_order_id IS NOT NULL OR i.outbound_delivery_id IS NOT NULL)
+                    AND (d.id IS NULL OR d.invoice_id IS DISTINCT FROM i.id OR d.sales_order_id IS DISTINCT FROM i.sales_order_id)
+                UNION ALL
+                SELECT 'COST',i.invoice_no,d.delivery_no,i.cost_amount,sum(b.quantity*b.unit_cost)
+                FROM public.fin_invoice i JOIN sc.outbound_delivery d ON d.id=i.outbound_delivery_id AND d.invoice_id=i.id
+                LEFT JOIN sc.outbound_delivery_batch b ON b.delivery_id=d.id
+                WHERE to_char(i.issue_date,'YYYY-MM')=?
+                GROUP BY i.id,d.id HAVING i.cost_amount IS NULL OR count(b.id)=0
+                    OR abs(i.cost_amount-sum(b.quantity*b.unit_cost))>0.01
+                UNION ALL
+                SELECT 'RECEIPT',i.invoice_no,NULL,i.paid_amount,sum(p.amount)
+                FROM public.fin_invoice i LEFT JOIN public.fin_payment p ON p.invoice_id=i.id
+                WHERE to_char(i.issue_date,'YYYY-MM')=? OR EXISTS
+                    (SELECT 1 FROM public.fin_payment x WHERE x.invoice_id=i.id AND to_char(x.payment_date,'YYYY-MM')=?)
+                GROUP BY i.id HAVING i.paid_amount IS DISTINCT FROM coalesce(sum(p.amount),0)
+                UNION ALL
+                SELECT 'CREDIT',c.credit_note_no,r.return_no,c.amount,r.refund_amount
+                FROM fin.credit_note c LEFT JOIN sc.return_order r ON r.id=c.return_order_id
+                LEFT JOIN sc.outbound_delivery d ON d.id=r.original_delivery_id
+                LEFT JOIN public.fin_invoice i ON i.id=c.invoice_id
+                WHERE to_char(c.credit_date,'YYYY-MM')=? AND c.status='ISSUED'
+                    AND (c.amount IS DISTINCT FROM r.refund_amount OR d.id IS NULL OR i.id IS NULL
+                      OR c.delivery_id IS DISTINCT FROM d.id OR d.invoice_id IS DISTINCT FROM i.id
+                      OR i.outbound_delivery_id IS DISTINCT FROM d.id OR i.customer_id IS DISTINCT FROM c.customer_id)
+                UNION ALL
+                SELECT 'PAYABLE',a.payable_no,a.invoice_no,a.paid_amount,coalesce(sum(p.amount),0)
+                FROM fin.ap_payable a LEFT JOIN fin.ap_payment p ON p.payable_id=a.id
+                WHERE EXISTS (SELECT 1 FROM fin.ap_payment x WHERE x.payable_id=a.id AND to_char(x.payment_date,'YYYY-MM')=?)
+                GROUP BY a.id HAVING a.paid_amount IS DISTINCT FROM coalesce(sum(p.amount),0)
+                ORDER BY kind,document_no
+                """, m,m,m,m,m,m);
     }
 
     public String resolveMonth(String month) {
@@ -281,10 +320,10 @@ public class FinanceService {
                 SELECT i.id, i.invoice_no, i.customer_id, i.drug_id, i.amount, i.tax_amount,
                        i.cost_amount, i.issue_date, i.due_date, i.paid_amount, i.status,
                        i.region_id, i.rep_id, i.sales_order_id, i.outbound_delivery_id, i.cost_basis,
-                       c.name AS customer_name, p.name AS product_name,
+                       COALESCE(NULLIF(btrim(o.customer_name),''), '原单名称缺失') AS customer_name, p.name AS product_name,
                        (i.amount - i.paid_amount) AS open_amount
                 FROM public.fin_invoice i
-                LEFT JOIN public.md_customer c ON c.id = i.customer_id
+                LEFT JOIN sales.sales_order o ON o.id = i.sales_order_id AND o.customer_id = i.customer_id
                 LEFT JOIN sales.product p ON p.id = i.drug_id
                 WHERE to_char(i.issue_date, 'YYYY-MM') = ?
                 ORDER BY i.issue_date DESC, i.id DESC

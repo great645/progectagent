@@ -93,6 +93,8 @@ public class SalesTobService {
                            AND (a.effective_to IS NULL OR a.effective_to >= CURRENT_DATE)
                            AND u.role = 'SALES_REP' AND u.region_id = a.region_id
                            AND (e.id IS NULL OR e.status = 'ACTIVE')) AS owner_name,
+                       (SELECT min(a.effective_from) FROM sales.customer_assignment a
+                         WHERE a.customer_id=c.id AND a.effective_from>CURRENT_DATE) AS scheduled_from,
                        c.contact, c.phone, c.status, c.party_id, c.credit_hold, c.credit_hold_reason
                 FROM public.md_customer c""" + where + " ORDER BY c.id DESC LIMIT ? OFFSET ?",
                 pageParams.toArray());
@@ -129,6 +131,71 @@ public class SalesTobService {
             params.add(customerId);
         }
         return jdbcTemplate.queryForList(sql + " ORDER BY r.name, 2, u.id", params.toArray());
+    }
+
+    public Map<String, Object> handoffState(CurrentActor.Actor actor, long id) {
+        if (actor == null || !CUSTOMER_WRITE_ROLES.contains(role(actor))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "请由销售负责人办理交接");
+        }
+        CustomerAccess.require(jdbcTemplate, actor, id);
+        var rows = jdbcTemplate.queryForList("""
+                SELECT a.id, a.rep_id, a.region_id, a.effective_from::text AS since,
+                       a.assignment_role, a.split_ratio, a.effective_to,
+                       coalesce(e.name,u.display_name,u.username) AS name, e.employee_no, r.name AS region
+                FROM sales.customer_assignment a LEFT JOIN public.sys_user u ON u.id=a.rep_id
+                LEFT JOIN org.employee e ON e.user_id=u.id
+                LEFT JOIN sales.sales_region r ON r.id=a.region_id
+                WHERE a.customer_id=? AND (a.effective_to IS NULL OR a.effective_to>=CURRENT_DATE)
+                ORDER BY a.effective_from, a.id
+                """, id);
+        String today = jdbcTemplate.queryForObject("SELECT CURRENT_DATE::text", String.class);
+        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT, "暂无归属，请由销售负责人在编辑客户中首次分配");
+        var row = rows.getFirst();
+        if (rows.size()!=1 || !"OWNER".equals(row.get("assignment_role"))
+                || row.get("rep_id")==null || row.get("region_id")==null
+                || !(row.get("split_ratio") instanceof BigDecimal ratio) || ratio.compareTo(BigDecimal.valueOf(100))!=0
+                || row.get("effective_to")!=null || today.compareTo(row.get("since").toString())<0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "存在共同、限期或预约归属，请销售负责人核对期间与分配规则");
+        }
+        return Map.of("owner", row, "today", today);
+    }
+
+    @Transactional
+    public Map<String, Object> handoff(CurrentActor.Actor actor, long id, Map<String, Object> body) {
+        if (actor == null || !CUSTOMER_WRITE_ROLES.contains(role(actor))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "请由销售负责人办理交接");
+        }
+        CustomerAccess.require(jdbcTemplate, actor, id);
+        var customers = jdbcTemplate.queryForList("SELECT code FROM public.md_customer WHERE id=? FOR UPDATE", id);
+        if (customers.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "客户已不存在");
+        var state = handoffState(actor, id);
+        var prior = (Map<?, ?>) state.get("owner");
+        var next = initialOwner(actor, body);
+        String reason = str(body.get("reason"));
+        if (next == null || reason == null || reason.isBlank() || reason.length()>200)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择接任代表并填写交接原因（200 字内）");
+        LocalDate day;
+        try { day = LocalDate.parse(String.valueOf(body.get("effectiveFrom"))); }
+        catch (java.time.DateTimeException ex) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请填写有效日期"); }
+        if (!prior.get("id").equals(lng(body.get("assignmentId"))) || prior.get("rep_id").equals(next.get("id"))
+                || day.isBefore(LocalDate.parse(state.get("today").toString()))
+                || !day.isAfter(LocalDate.parse(prior.get("since").toString()))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请刷新归属，选择不同代表，生效日须晚于原起日且不得追溯");
+        }
+        int changed = jdbcTemplate.update("""
+                UPDATE sales.customer_assignment SET effective_to=?
+                WHERE id=? AND customer_id=? AND effective_to IS NULL
+                """, day.minusDays(1), prior.get("id"), id);
+        if (changed!=1) throw new ResponseStatusException(HttpStatus.CONFLICT, "归属已变化，请刷新核对");
+        Long receipt = jdbcTemplate.queryForObject("""
+                INSERT INTO sales.customer_assignment(customer_id,rep_id,region_id,assignment_role,split_ratio,effective_from)
+                VALUES(?,?,?,'OWNER',100,?) RETURNING id
+                """, Long.class, id, next.get("id"), next.get("region_id"), day);
+        var result = Map.<String,Object>of("code",customers.getFirst().get("code"), "before",prior.get("rep_id"),
+                "after",next.get("id"), "effectiveFrom",day.toString(), "reason",reason,
+                "previousAssignment",prior.get("id"), "receipt",receipt);
+        auditLogService.logStrict("TOB_CUSTOMER_HANDOFF","md_customer",id,result);
+        return result;
     }
 
     private Map<String, Object> initialOwner(CurrentActor.Actor actor, Map<String, Object> body) {
@@ -275,7 +342,7 @@ public class SalesTobService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "客户唯一约束冲突");
         }
         assignOwner(actor, id, owner);
-        audit(actor, "TOB_CUSTOMER_UPDATE", id, "编辑 ToB 客户 id=" + id);
+        auditLogService.masterChange("TOB_CUSTOMER_UPDATE", "md_customer", id, existing, loadCustomerRow(id), body.get("reason"));
         String effectiveName = name == null ? str(existing.get("name")) : name;
         if (effectiveName != null) syncTerminalAlias(effectiveName, id);
         return loadCustomer(id);
@@ -341,13 +408,12 @@ public class SalesTobService {
         pageParams.add(s);
         pageParams.add(p * s);
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                SELECT o.id, o.order_no, o.customer_id, COALESCE(c.name, o.customer_name) AS customer_name,
+                SELECT o.id, o.order_no, o.customer_id, COALESCE(NULLIF(btrim(o.customer_name),''), '原单名称缺失') AS customer_name,
                        o.product_id, p.name AS product_name, o.rep_id, o.region_id, o.quantity,
                        o.unit_price, o.amount, o.cost, o.profit, o.status, o.order_date,
                        o.idempotency_key, o.invoice_id, o.data_source, o.created_at, o.updated_at,
                        i.invoice_no, i.status AS invoice_status
                 FROM sales.sales_order o
-                LEFT JOIN public.md_customer c ON c.id = o.customer_id
                 LEFT JOIN sales.product p ON p.id = o.product_id
                 LEFT JOIN public.fin_invoice i ON i.sales_order_id = o.id AND i.invoice_type = 'AR'
                 """ + where + " ORDER BY o.id DESC LIMIT ? OFFSET ?", pageParams.toArray());
@@ -364,16 +430,26 @@ public class SalesTobService {
         Map<String, Object> order = loadOrderRow(id);
         requireOrderVisible(actor, order);
         Map<String, Object> result = new LinkedHashMap<>(order);
+        if (str(order.get("customer_name")) == null) result.put("customer_name","原单名称缺失");
         List<Map<String, Object>> invoices = jdbcTemplate.queryForList("""
                 SELECT id, invoice_no, amount, paid_amount, status, issue_date, due_date, invoice_type
                 FROM public.fin_invoice WHERE sales_order_id = ? ORDER BY id
                 """, id);
         List<Map<String, Object>> returns = jdbcTemplate.queryForList("""
                 SELECT r.id, r.return_no, r.quantity, r.reason, r.status, r.finance_status,
-                       r.refund_amount, r.created_at
+                       r.refund_amount, r.created_at, d.delivery_no, i.invoice_no,
+                       c.credit_note_no, c.amount AS credit_amount, c.credit_date,
+                       CASE WHEN c.id IS NULL THEN 'UNVERIFIED'
+                            WHEN c.amount IS DISTINCT FROM r.refund_amount THEN 'MISMATCH'
+                            ELSE 'MATCHED' END AS credit_check
                 FROM sc.return_order r
-                LEFT JOIN sc.outbound_delivery d ON d.id = r.original_delivery_id
-                WHERE d.sales_order_id = ? ORDER BY r.id
+                JOIN sc.outbound_delivery d ON d.id = r.original_delivery_id
+                JOIN sales.sales_order o ON o.id = d.sales_order_id
+                LEFT JOIN public.fin_invoice i ON i.id=d.invoice_id AND i.sales_order_id=o.id
+                    AND i.outbound_delivery_id=d.id AND i.customer_id=o.customer_id
+                LEFT JOIN fin.credit_note c ON c.return_order_id=r.id AND c.delivery_id=d.id
+                    AND c.invoice_id=i.id AND c.customer_id=o.customer_id AND c.status='ISSUED'
+                WHERE o.id = ? ORDER BY r.id
                 """, id);
         result.put("invoices", invoices);
         result.put("returns", returns);

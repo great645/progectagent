@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import com.jiangwei.platform.finance.PeriodSupport;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -23,14 +24,29 @@ public class AcceptanceService {
     private final TerminalTwoInvoiceService terminalTwoInvoiceService;
     private final SupplyChainService supplyChainService;
 
-    public Map<String, Object> overview() {
+    private final com.jiangwei.platform.audit.AuditLogService audit;
+
+    @org.springframework.transaction.annotation.Transactional
+    public Map<String,Object> recheck(String month) {
+        var result = overview("",month);
+        String receipt = "CHECK-" + java.util.UUID.randomUUID();
+        var details = new LinkedHashMap<>(result);
+        details.remove("previous");
+        details.remove("receipts");
+        audit.logStrict("ACCEPTANCE_RECHECK","acceptance",receipt,details);
+        result.put("receipt",receipt);
+        return result;
+    }
+
+    public Map<String, Object> overview(String receipt, String requestedMonth) {
+        String month = requestedMonth.isBlank() ? PeriodSupport.currentMonth() : PeriodSupport.requireMonth(requestedMonth);
         List<Map<String, Object>> checks = new ArrayList<>();
         checks.add(checkFinanceBatchCoverage());
         checks.add(checkBatchCostMismatch());
-        checks.add(checkFinanceReconcile());
+        checks.add(checkFinanceReconcile(month));
         checks.add(checkOutboundQuantity());
         checks.add(checkInventoryNonNegative());
-        checks.add(checkPerformanceVsFinance());
+        checks.add(checkPerformanceVsFinance(month));
         checks.add(checkTwoInvoiceEvidence());
         checks.add(checkSupplierQualification());
         checks.add(checkOrgAndMasterData());
@@ -40,6 +56,7 @@ public class AcceptanceService {
         else if (checks.stream().anyMatch(c -> "WARN".equals(c.get("status")))) overall = "WARN";
 
         Map<String, Object> result = new LinkedHashMap<>();
+        result.put("month",month);
         result.put("overall", overall);
         result.put("serviceContract", "operations-1");
         result.put("schemaVersion", jdbcTemplate.queryForObject("""
@@ -47,6 +64,22 @@ public class AcceptanceService {
                 WHERE success AND version ~ '^[0-9]+$'
                 """, Integer.class));
         result.put("checks", checks);
+        result.put("receipts", jdbcTemplate.queryForList("""
+                SELECT resource_id,username,created_at FROM audit.operation_log
+                WHERE operation='ACCEPTANCE_RECHECK' AND resource='acceptance'
+                  AND detail->>'month'=?
+                ORDER BY created_at DESC,id DESC LIMIT 30
+                """, month));
+        result.put("previous", jdbcTemplate.queryForList("""
+                WITH latest AS (
+                    SELECT resource_id,username,created_at,detail FROM audit.operation_log
+                    WHERE operation='ACCEPTANCE_RECHECK' AND resource='acceptance'
+                      AND detail->>'month'=? AND (?='' OR resource_id=?)
+                    ORDER BY created_at DESC,id DESC LIMIT 1
+                )
+                SELECT resource_id,username,created_at,c->>'key' AS key,c->>'status' AS status,c->>'value' AS value
+                FROM latest CROSS JOIN LATERAL jsonb_array_elements(detail->'checks') c
+                """, month,receipt,receipt));
         result.put("summary", Map.of(
                 "total", checks.size(),
                 "pass", checks.stream().filter(c -> "PASS".equals(c.get("status"))).count(),
@@ -103,12 +136,12 @@ public class AcceptanceService {
                 String.valueOf(bad), "已关联发票的成本应等于对应出库批次数量×批次成本。");
     }
 
-    private Map<String, Object> checkFinanceReconcile() {
+    private Map<String, Object> checkFinanceReconcile(String month) {
         Map<String, Object> row = jdbcTemplate.queryForMap("""
                 SELECT COALESCE(SUM(amount),0) revenue,
                        COALESCE(SUM(cost_amount),0) cost
-                FROM public.fin_invoice WHERE to_char(issue_date,'YYYY-MM')='2026-11'
-                """);
+                FROM public.fin_invoice WHERE to_char(issue_date,'YYYY-MM')=?
+                """,month);
         BigDecimal revenue = dec(row.get("revenue"));
         BigDecimal cost = dec(row.get("cost"));
         BigDecimal gross = revenue.subtract(cost);
@@ -157,37 +190,37 @@ public class AcceptanceService {
                 String.valueOf(bad), "FEFO 扣减后不允许出现负库存。");
     }
 
-    private Map<String, Object> checkPerformanceVsFinance() {
+    private Map<String, Object> checkPerformanceVsFinance(String month) {
         BigDecimal finance = dec(jdbcTemplate.queryForObject("""
                 SELECT COALESCE(SUM(amount),0) FROM public.fin_invoice
-                WHERE to_char(issue_date,'YYYY-MM')='2026-11'
-                """, BigDecimal.class));
+                WHERE to_char(issue_date,'YYYY-MM')=?
+                """, BigDecimal.class, month));
         BigDecimal target = dec(jdbcTemplate.queryForObject("""
                 SELECT COALESCE(SUM(target_revenue),0) FROM perf.sales_target_plan
-                WHERE to_char(period_month,'YYYY-MM')='2026-11'
-                """, BigDecimal.class));
+                WHERE to_char(period_month,'YYYY-MM')=?
+                """, BigDecimal.class, month));
         Long targetRows = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM perf.sales_target_plan
-                WHERE to_char(period_month,'YYYY-MM')='2026-11'
-                """, Long.class);
+                WHERE to_char(period_month,'YYYY-MM')=?
+                """, Long.class, month);
         Long orphanInvoices = jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM public.fin_invoice i
-                WHERE to_char(i.issue_date,'YYYY-MM')='2026-11'
+                WHERE to_char(i.issue_date,'YYYY-MM')=?
                   AND NOT EXISTS (
                       SELECT 1 FROM perf.sales_target_plan t
-                      WHERE to_char(t.period_month,'YYYY-MM')='2026-11'
+                      WHERE to_char(t.period_month,'YYYY-MM')=?
                         AND t.rep_id = i.rep_id
                   )
-                """, Long.class);
+                """, Long.class, month, month);
         BigDecimal covered = dec(jdbcTemplate.queryForObject("""
                 SELECT COALESCE(SUM(i.amount),0) FROM public.fin_invoice i
-                WHERE to_char(i.issue_date,'YYYY-MM')='2026-11'
+                WHERE to_char(i.issue_date,'YYYY-MM')=?
                   AND EXISTS (
                       SELECT 1 FROM perf.sales_target_plan t
-                      WHERE to_char(t.period_month,'YYYY-MM')='2026-11'
+                      WHERE to_char(t.period_month,'YYYY-MM')=?
                         AND t.rep_id = i.rep_id
                   )
-                """, BigDecimal.class));
+                """, BigDecimal.class, month, month));
         long rows = targetRows == null ? 0 : targetRows;
         long orphans = orphanInvoices == null ? 0 : orphanInvoices;
         boolean ok = target.compareTo(BigDecimal.ZERO) > 0

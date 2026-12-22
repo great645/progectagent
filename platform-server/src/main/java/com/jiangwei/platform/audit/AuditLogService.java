@@ -119,15 +119,39 @@ public class AuditLogService {
                 resourceId == null ? null : String.valueOf(resourceId), detailJson, traceId);
     }
 
+    public void masterChange(String operation, String resource, long id, Map<String,Object> oldRow,
+                             Map<String,Object> newRow, Object reason) {
+        var before = new LinkedHashMap<String,Object>();
+        var after = new LinkedHashMap<String,Object>();
+        for (String key : List.of("code","sku_code","name","type","region","status","credit_limit","payment_terms_days",
+                "credit_hold","party_id","partner_role","terminal_type","province_code","rating","category","unit_price","cost","generic_name","dosage_form",
+                "specification","unit","manufacturer","shelf_life_months","storage_condition","therapeutic_area",
+                "gmp_certified","contact","phone","credit_hold_reason")) {
+            if (java.util.Objects.equals(oldRow.get(key),newRow.get(key))) continue;
+            boolean masked = List.of("contact","phone","credit_hold_reason").contains(key);
+            before.put(key, masked ? "已隐藏" : oldRow.get(key));
+            after.put(key, masked ? "已隐藏" : newRow.get(key));
+        }
+        if (after.isEmpty()) return;
+        String why = reason == null ? "" : reason.toString().trim();
+        logStrict(operation, resource, id, Map.of("code",String.valueOf(newRow.getOrDefault("code",newRow.get("sku_code"))),
+                "before", before, "after", after, "reason", why.isEmpty() ? "未提供" : why));
+    }
+
     public List<Map<String, Object>> recent(int limit) {
+        return recent(limit, "");
+    }
+
+    public List<Map<String, Object>> recent(int limit, String businessKey) {
         int safeLimit = Math.min(Math.max(limit, 1), 500);
         return jdbcTemplate.queryForList("""
                 SELECT id, user_id, username, role, operation, resource, resource_id,
-                       detail->>'message' AS message, detail, trace_id, created_at
+                       detail->>'message' AS message, detail::text AS detail, trace_id, created_at
                 FROM audit.operation_log
+                WHERE ?='' OR strpos(lower(detail::text),lower(?))>0 OR resource_id=?
                 ORDER BY created_at DESC, id DESC
                 LIMIT ?
-                """, safeLimit);
+                """, businessKey,businessKey,businessKey,safeLimit);
     }
 
     private Actor currentActor() {

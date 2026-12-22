@@ -169,7 +169,7 @@ public class FinanceReturnService {
                     WHERE d.sales_order_id = o.id AND r.status = 'CLOSED')
                 """, link.get("sales_order_id"));
 
-        // 奖金追回台账：引用发票/订单销售代表，按 source_type+source_id 幂等（WRITTEN_OFF 不追回）
+        // 退款金额只作复核基准，业务批准具体金额后才进入 PENDING。引用发票/订单销售代表，按 source_type+source_id 幂等（WRITTEN_OFF 不追回）
         int clawbackInserted = 0;
         LocalDate originPeriod = null;
         if (repId != null && !"WRITTEN_OFF".equals(financeStatus)) {
@@ -182,7 +182,7 @@ public class FinanceReturnService {
             clawbackInserted = jdbcTemplate.update("""
                     INSERT INTO perf.bonus_clawback_ledger
                     (rep_id, origin_period, clawback_amount, reason, status, source_type, source_id, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, 'PENDING', 'RETURN_ORDER', ?, now(), now())
+                    VALUES (?, ?, ?, ?, 'REVIEW', 'RETURN_ORDER', ?, now(), now())
                     ON CONFLICT (source_type, source_id) WHERE source_type IS NOT NULL DO NOTHING
                     """, repId, originPeriod, refund, clawbackReason, returnId);
         }

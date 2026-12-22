@@ -32,6 +32,13 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(404).body(ApiResponse.error(404, "未找到请求的资源，请核对地址或服务版本"));
     }
 
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> integrity(org.springframework.dao.DataIntegrityViolationException e) {
+        String reason=String.valueOf(e.getMostSpecificCause().getMessage());
+        String message=reason.contains("财务期间已锁定")?"财务期间已锁定，请提交更正申请":"数据约束冲突，请检查重复凭证或原单状态";
+        return ResponseEntity.status(409).body(ApiResponse.error(409,message));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleException(Exception e) {
         log.error("[系统异常] {}", e.getMessage(), e);

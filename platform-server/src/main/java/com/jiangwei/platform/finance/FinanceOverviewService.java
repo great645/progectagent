@@ -635,7 +635,7 @@ public class FinanceOverviewService {
         Map<String, Object> ledger = jdbcTemplate.queryForMap("""
                 SELECT COUNT(*) AS ledger_count, COALESCE(SUM(l.clawback_amount), 0) AS ledger_amount
                 FROM perf.bonus_clawback_ledger l
-                WHERE to_char(l.origin_period, 'YYYY-MM') = ?
+                WHERE to_char(l.origin_period, 'YYYY-MM') = ? AND l.status NOT IN ('REVIEW','WAIVED')
                 """, month);
         Map<String, Object> returnsMap = new LinkedHashMap<>();
         returnsMap.put("creditNoteCount", longVal(returns.get("credit_count")));

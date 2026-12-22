@@ -37,6 +37,10 @@ public class SalesPerformanceService {
     public Map<String, Object> overview(String month, String role, Long scopeRepId, Long scopeRegionId) {
         String m = resolveMonth(month);
         String normalizedRole = role == null ? "" : role.trim().toUpperCase();
+        if(("SALES_MANAGER".equals(normalizedRole) && scopeRegionId==null)
+                || ("SALES_REP".equals(normalizedRole) && scopeRepId==null))
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.FORBIDDEN,"销售数据范围缺失，请核对岗位和区域");
         BonusCalculator.Rule rule = bonusCalculator.loadActiveRule();
         BonusCalculator.Scheme scheme = bonusCalculator.loadActiveScheme();
         Map<String, Object> schemeMap = new LinkedHashMap<>();
@@ -159,6 +163,17 @@ public class SalesPerformanceService {
             row.put("regionId", t.get("region_id"));
             row.put("regionName", t.get("region_name"));
             row.put("salesAmount", sales);
+            // Independent comparison by credit issue month. Never overwrite grade, payout or original invoice.
+            var credits=jdbcTemplate.queryForList("""
+                SELECT c.credit_note_no,c.amount,i.invoice_no,r.return_no FROM fin.credit_note c
+                JOIN public.fin_invoice i ON i.id=c.invoice_id
+                LEFT JOIN sc.return_order r ON r.id=c.return_order_id
+                WHERE i.rep_id=? AND c.status='ISSUED' AND to_char(c.credit_date,'YYYY-MM')=? ORDER BY c.id
+                """,repId,m);
+            BigDecimal creditTotal=credits.stream().map(c->dec(c.get("amount"))).reduce(BigDecimal.ZERO,BigDecimal::add);
+            row.put("creditDetails",credits);
+            row.put("creditTotal",creditTotal);
+            row.put("netSalesComparison",sales.subtract(creditTotal));
             row.put("targetAmount", target);
             row.put("achievementRate", achievement);
             row.put("costAmount", cost);

@@ -186,6 +186,47 @@ public class OrgService {
         return employeeById(id);
     }
 
+    public Map<String, Object> impact(long id) {
+        var rows = jdbcTemplate.queryForList("""
+                SELECT e.employee_no, e.xmin::text AS version, e.user_id IS NOT NULL AS linked,
+                  (SELECT count(*) FROM oa.request r WHERE r.status='PENDING' AND
+                     (r.applicant_employee_id=e.id OR r.applicant_id=e.user_id OR EXISTS
+                      (SELECT 1 FROM oa.request_step s WHERE s.request_id=r.id
+                       AND s.approver_id=e.id AND s.status='PENDING'))) AS approvals,
+                  (SELECT count(*) FROM fin.payroll_adjustment a WHERE a.status LIKE 'PENDING%'
+                     AND (a.employee_id=e.id OR (a.direct_approver_employee_id=e.id AND a.status='PENDING_DIRECT_MANAGER')
+                       OR (a.dept_approver_employee_id=e.id AND a.status IN ('PENDING_DIRECT_MANAGER','PENDING_DEPT_MANAGER')))) AS payroll,
+                  (SELECT count(*) FROM org.employee d WHERE d.manager_id=e.id AND d.status='ACTIVE') AS reports,
+                  (SELECT count(*) FROM public.md_department d WHERE d.leader_employee_id=e.id) AS departments,
+                  (SELECT count(*) FROM org.approval_route_step s JOIN org.approval_route r ON r.id=s.route_id
+                    WHERE s.approver_employee_id=e.id AND r.status='ACTIVE') AS routes,
+                  (SELECT count(*) FROM sales.customer_assignment a WHERE a.rep_id=e.user_id
+                     AND (a.effective_to IS NULL OR a.effective_to>=CURRENT_DATE)) AS customers
+                FROM org.employee e WHERE e.id=?
+                """, id);
+        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "员工不存在");
+        return rows.getFirst();
+    }
+
+    private void checkMovement(long id, Map<String,Object> existing, Map<String,Object> sets, Map<String,Object> body) {
+        var changed = sets.keySet().stream().filter(k -> !java.util.Objects.equals(existing.get(k), sets.get(k))).toList();
+        boolean move = changed.stream().anyMatch(Set.of("department_id","position_id","region_id","company_id",
+                "status","leave_date")::contains);
+        if (!move && !changed.contains("manager_id")) return;
+        var state = impact(id);
+        if (body.containsKey("version") && !state.get("version").equals(body.get("version")))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "员工档案已变化，请刷新后核对");
+        if ((long)state.get("approvals")>0 || (long)state.get("payroll")>0)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请原审批人及财务先办结在途审批，历史审批人保持不变");
+        if (move && ((long)state.get("reports")>0 || (long)state.get("departments")>0 || (long)state.get("routes")>0))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请 HR 先核对并交接下属、部门负责人和固定审批节点");
+        if (move && (long)state.get("customers")>0)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请销售负责人先核对当前和预约客户归属并完成交接");
+        if (move && Boolean.TRUE.equals(state.get("linked")))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "请业务负责人确认异动账号规则，由平台管理员核对权限后办理");
+        if (text(body.get("reason")).isBlank() || text(body.get("reason")).length()>200) throw bad("请填写异动原因（200 字内）");
+    }
+
     @Transactional
     public Map<String, Object> updateEmployee(long id, Map<String, Object> body) {
         if (body == null) {
@@ -312,6 +353,7 @@ public class OrgService {
                 ? (LocalDate) sets.get("leave_date") : toDate(existing.get("leave_date"));
         validateLeaveDates(finalHire, finalLeave, finalStatus);
 
+        checkMovement(id, existing, sets, body);
         StringBuilder sql = new StringBuilder("UPDATE org.employee SET ");
         int idx = 0;
         for (String column : sets.keySet()) {
@@ -334,10 +376,20 @@ public class OrgService {
         }
         if (sets.containsKey("user_id")) {
             auditLogService.logStrict("ORG_ACCOUNT_BIND", "org.employee", id,
-                    Map.of("message", "首次绑定系统账号", "accountId", sets.get("user_id")));
+                    Map.of("message", "首次绑定系统账号 " + existing.get("employee_no"), "accountId", sets.get("user_id")));
         }
-        auditLogService.logStrict("ORG_EMPLOYEE_UPDATE", "org.employee", id,
-                "更新员工 " + existing.get("employee_no") + " 字段：" + String.join(",", sets.keySet()));
+        if (!sets.containsKey("user_id")) {
+            var before = new LinkedHashMap<String,Object>();
+            var after = new LinkedHashMap<String,Object>();
+            for (String key : sets.keySet()) {
+                if (java.util.Objects.equals(existing.get(key), sets.get(key))) continue;
+                boolean sensitive = Set.of("email","phone","work_location","name").contains(key);
+                before.put(key, sensitive ? "已隐藏" : existing.get(key));
+                after.put(key, sensitive ? "已隐藏" : sets.get(key));
+            }
+            if (!after.isEmpty()) auditLogService.logStrict("ORG_EMPLOYEE_UPDATE", "org.employee", id,
+                    Map.of("employeeNo",existing.get("employee_no"),"before",before,"after",after,"reason",text(body.get("reason"))));
+        }
         return employeeById(id);
     }
 

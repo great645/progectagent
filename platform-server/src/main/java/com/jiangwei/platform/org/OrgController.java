@@ -35,6 +35,12 @@ public class OrgController {
         return ApiResponse.ok(canMaintain() ? employees : directory(employees));
     }
 
+    @GetMapping("/employees/{id}/impact")
+    public ApiResponse<Map<String, Object>> impact(@PathVariable long id) {
+        requireWrite();
+        return ApiResponse.ok(service.impact(id));
+    }
+
     @GetMapping("/employees/{id}/accounts")
     public ApiResponse<List<Map<String, Object>>> accounts(@PathVariable long id) {
         requireAccountAdmin();

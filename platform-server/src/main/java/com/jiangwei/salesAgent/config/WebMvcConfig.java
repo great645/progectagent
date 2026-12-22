@@ -18,6 +18,9 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Slf4j
 public class WebMvcConfig implements WebMvcConfigurer {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
     @Value("${app.auth.enabled:true}")
     private boolean authEnabled;
 
@@ -78,6 +81,16 @@ public class WebMvcConfig implements WebMvcConfigurer {
                     String role = (String) session.get("role");
                     Long regionId = session.get("regionId") instanceof Number n ? n.longValue() : null;
                     Long repId = session.get("repId") instanceof Number n ? n.longValue() : null;
+                    if (request.getRequestURI().startsWith("/api/v1/") && !request.getRequestURI().startsWith("/api/v1/auth/")) {
+                        boolean live=Boolean.TRUE.equals(jdbc.queryForObject("""
+                            SELECT EXISTS(SELECT FROM public.sys_user u WHERE u.id=? AND u.username=? AND u.role=?
+                            AND CASE WHEN u.role LIKE 'SALES_%' THEN u.region_id IS NOT DISTINCT FROM ?::bigint
+                                ELSE u.department_id IS NOT DISTINCT FROM ?::text END
+                            AND NOT EXISTS(SELECT FROM org.employee e WHERE e.user_id=u.id AND e.status<>'ACTIVE'))
+                            """,Boolean.class,userId,username,role,regionId,session.get("departmentId")));
+                        if(!live) throw new org.springframework.web.server.ResponseStatusException(
+                                org.springframework.http.HttpStatus.FORBIDDEN,"账号或权限已变化，请重新登录并核对授权");
+                    }
                     UserContext.set(new UserContext.UserInfo(userId, username, role, regionId, repId));
                     log.debug("用户已认证: userId={}, role={}", userId, role);
                 }

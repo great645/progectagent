@@ -28,6 +28,7 @@ class SourceBuilderTest {
         DocChunk c = new DocChunk();
         c.setId(id);
         c.setDocId(docId);
+        c.setDocVersion(2);
         c.setKbId(kbId);
         c.setContent("内容" + id);
         return c;
@@ -62,6 +63,8 @@ class SourceBuilderTest {
 
         assertEquals(1, sources.size());
         assertEquals("有效.pdf", sources.get(0).getDocName());
+        assertEquals(1L, sources.get(0).getKbId());
+        assertEquals(2, sources.get(0).getDocumentVersion());
         assertEquals(1L, sources.get(0).getChunkId());
     }
 }

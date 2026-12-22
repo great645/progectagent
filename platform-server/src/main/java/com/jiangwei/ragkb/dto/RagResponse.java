@@ -23,8 +23,10 @@ public class RagResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class Source {
+        private Long kbId;
         private Long chunkId;
         private Long docId;
+        private Integer documentVersion;
         private Integer pageNum;
         private String sectionTitle;
         private String excerpt;        // 相关段落摘要（前200字）

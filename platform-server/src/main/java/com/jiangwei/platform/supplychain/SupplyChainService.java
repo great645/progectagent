@@ -680,11 +680,11 @@ public class SupplyChainService {
                        r.recovered_qty, r.recovered_at, r.closed_at, r.closed_by,
                        r.close_note, r.created_at, r.updated_at,
                        p.name AS product_name,
-                       (SELECT COUNT(DISTINCT so.customer_name)
+                       (SELECT COUNT(DISTINCT so.customer_id)
                         FROM sc.outbound_delivery_batch b
                         JOIN sc.outbound_delivery d ON d.id = b.delivery_id
                         JOIN sales.sales_order so ON so.id = d.sales_order_id
-                        WHERE b.batch_no = r.batch_no AND d.status <> 'CANCELLED')
+                        WHERE b.batch_no = r.batch_no AND so.product_id = r.product_id AND d.status <> 'CANCELLED')
                            AS actual_affected_customers
                 FROM sc.recall_task r LEFT JOIN sales.product p ON p.id = r.product_id
                 ORDER BY r.created_at DESC
@@ -702,31 +702,34 @@ public class SupplyChainService {
         }
         Map<String, Object> task = tasks.get(0);
         String batchNo = str(task.get("batch_no"));
+        Object product = task.get("product_id");
         List<Map<String, Object>> batches = batchNo == null ? List.of() : jdbcTemplate.queryForList("""
                 SELECT i.id, i.warehouse_id, w.name AS warehouse_name, i.batch_no, i.quantity,
                        i.locked_qty, i.expiry_date, i.quality_status, i.status
                 FROM public.sc_inventory i
                 LEFT JOIN public.md_warehouse w ON w.id = i.warehouse_id
-                WHERE i.batch_no = ?
+                WHERE i.batch_no = ? AND i.drug_id = ?
                 ORDER BY i.id
-                """, batchNo);
+                """, batchNo, product);
         List<Map<String, Object>> customers = batchNo == null ? List.of() : jdbcTemplate.queryForList("""
                 SELECT d.id AS delivery_id, d.delivery_no, d.delivery_date, d.status AS delivery_status,
-                       so.id AS sales_order_id, so.order_no, so.customer_name,
+                       so.id AS sales_order_id, so.order_no, so.customer_id, so.customer_name,
                        SUM(b.quantity) AS shipped_qty
                 FROM sc.outbound_delivery_batch b
                 JOIN sc.outbound_delivery d ON d.id = b.delivery_id
                 LEFT JOIN sales.sales_order so ON so.id = d.sales_order_id
-                WHERE b.batch_no = ? AND d.status <> 'CANCELLED'
-                GROUP BY d.id, d.delivery_no, d.delivery_date, d.status, so.id, so.order_no, so.customer_name
+                WHERE b.batch_no = ? AND so.product_id = ? AND d.status <> 'CANCELLED'
+                GROUP BY d.id, d.delivery_no, d.delivery_date, d.status, so.id, so.order_no, so.customer_id, so.customer_name
                 ORDER BY d.delivery_date DESC, d.id
-                """, batchNo);
+                """, batchNo, product);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("task", task);
         result.put("batches", batches);
         result.put("customers", customers);
         result.put("affectedBatchCount", batches.size());
-        result.put("affectedCustomerCount", customers.size());
+        result.put("affectedCustomerCount", customers.stream().map(row -> row.get("customer_id"))
+                .filter(java.util.Objects::nonNull).distinct().count());
+        result.put("unidentifiedDeliveries", customers.stream().filter(row -> row.get("customer_id")==null).count());
         return result;
     }
 
@@ -755,27 +758,17 @@ public class SupplyChainService {
                 WHERE batch_no = ? ORDER BY id FOR UPDATE
                 """, batchNo);
         Long productId = bodyLong(body, "productId", "product_id");
-        if (productId == null && !invRows.isEmpty()) {
-            productId = asLong(invRows.get(0).get("drug_id"));
-        }
-        if (invRows.isEmpty()) {
-            Integer refs = jdbcTemplate.queryForObject("""
-                    SELECT (SELECT COUNT(*) FROM sc.production_report WHERE batch_no = ?)
-                         + (SELECT COUNT(*) FROM sc.quality_inspection WHERE batch_no = ?)
-                    """, Integer.class, batchNo, batchNo);
-            if (refs == null || refs == 0) {
-                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "批次不存在: " + batchNo);
-            }
-            if (productId == null) {
-                List<Map<String, Object>> prodIds = jdbcTemplate.queryForList("""
-                        SELECT product_id FROM sc.production_report WHERE batch_no = ?
-                        UNION ALL
-                        SELECT product_id FROM sc.quality_inspection WHERE batch_no = ?
-                        LIMIT 1
-                        """, batchNo, batchNo);
-                if (!prodIds.isEmpty()) productId = asLong(prodIds.get(0).get("product_id"));
-            }
-        }
+        // Batch-level locks must not freeze another product with the same batch number.
+        var products = new java.util.HashSet<Long>();
+        for (var row : invRows) products.add(asLong(row.get("drug_id")));
+        products.addAll(jdbcTemplate.queryForList("""
+                SELECT product_id FROM sc.production_report WHERE batch_no = ?
+                UNION SELECT product_id FROM sc.quality_inspection WHERE batch_no = ?
+                """, Long.class, batchNo, batchNo));
+        if (products.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "批次不存在");
+        if (products.size()!=1 || products.contains(null) || (productId!=null && !products.contains(productId)))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "批号对应的产品不唯一或不匹配，请质量负责人核对库存和生产记录");
+        productId = products.iterator().next();
 
         List<Map<String, Object>> active = jdbcTemplate.queryForList("""
                 SELECT id, recall_no FROM sc.recall_task
@@ -788,12 +781,12 @@ public class SupplyChainService {
         }
 
         Integer affected = jdbcTemplate.queryForObject("""
-                SELECT COUNT(DISTINCT so.customer_name)
+                SELECT COUNT(DISTINCT so.customer_id)
                 FROM sc.outbound_delivery_batch b
                 JOIN sc.outbound_delivery d ON d.id = b.delivery_id
                 JOIN sales.sales_order so ON so.id = d.sales_order_id
-                WHERE b.batch_no = ? AND d.status <> 'CANCELLED'
-                """, Integer.class, batchNo);
+                WHERE b.batch_no = ? AND so.product_id = ? AND d.status <> 'CANCELLED'
+                """, Integer.class, batchNo, productId);
         int affectedCustomers = affected == null ? 0 : affected;
 
         Long id = jdbcTemplate.queryForObject(
@@ -813,8 +806,8 @@ public class SupplyChainService {
         }
 
         int frozen = jdbcTemplate.update("""
-                UPDATE public.sc_inventory SET quality_status = 'RECALLED' WHERE batch_no = ?
-                """, batchNo);
+                UPDATE public.sc_inventory SET quality_status = 'RECALLED' WHERE batch_no = ? AND drug_id = ?
+                """, batchNo, productId);
         syncAlerts();
         auditLogService.logStrict("RECALL_CREATE", "sc.recall_task", id,
                 "创建质量召回 " + recallNo + "，批次 " + batchNo + "，冻结库存行 " + frozen

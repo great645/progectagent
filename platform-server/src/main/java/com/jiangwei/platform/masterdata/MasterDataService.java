@@ -261,6 +261,7 @@ public class MasterDataService {
         }
         CustomerAccess.checkVersion(jdbcTemplate, "public.md_customer", id, body.get("version"));
         CustomerAccess.checkAlias(jdbcTemplate, id, name);
+        var before = id == null ? null : findById("public.md_customer", id);
         BigDecimal creditLimit = decOr(body.get("creditLimit"), decOr(body.get("credit_limit"), BigDecimal.ZERO));
         if (creditLimit.signum() < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "信用额度不能为负");
@@ -322,7 +323,7 @@ public class MasterDataService {
                         partnerRole, terminalType, provinceCode, partyId,
                         supplied(body, "creditHold", "credit_hold") ? hold : null, holdReason, id);
                 if (rows == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "客户不存在：" + id);
-                audit(actor, "MASTER_CUSTOMER_UPDATE", id, "更新客户 id=" + id);
+                auditLogService.masterChange("MASTER_CUSTOMER_UPDATE", "public.md_customer", id, before, findById("public.md_customer", id), body.get("reason"));
             }
         } catch (DataIntegrityViolationException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "客户编码、名称或外部标识冲突，请核对已有资料");
@@ -424,6 +425,7 @@ public class MasterDataService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "供应商编码、名称、类型不能为空");
         }
         CustomerAccess.checkVersion(jdbcTemplate, "public.md_supplier", id, body.get("version"));
+        var before = id == null ? null : findById("public.md_supplier", id);
         BigDecimal rating = decOr(body.get("rating"), new BigDecimal("4.5"));
         if (rating.signum() < 0 || rating.compareTo(BigDecimal.valueOf(5)) > 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "供应商评分必须在 0-5 之间");
@@ -455,7 +457,7 @@ public class MasterDataService {
                         """, code, name, type, str(body.get("contact")), str(body.get("phone")),
                         supplied(body, "rating") ? rating : null, supplied(body, "status") ? status : null, id);
                 if (rows == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "供应商不存在：" + id);
-                audit(actor, "MASTER_SUPPLIER_UPDATE", id, "更新供应商 id=" + id);
+                auditLogService.masterChange("MASTER_SUPPLIER_UPDATE", "public.md_supplier", id, before, findById("public.md_supplier", id), body.get("reason"));
             }
         } catch (DataIntegrityViolationException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "供应商编码、名称或外部标识冲突，请核对已有资料");
@@ -522,6 +524,7 @@ public class MasterDataService {
         String sku = strOr(body.get("skuCode"), str(body.get("sku_code")));
         String name = str(body.get("name"));
         CustomerAccess.checkVersion(jdbcTemplate, "sales.product", id, body.get("version"));
+        var before = id == null ? null : findById("sales.product", id);
         String category = strOr(body.get("category"), "常规药品");
         String status = activeStatus(body);
         BigDecimal unitPrice = decOr(body.get("unitPrice"), decOr(body.get("unit_price"), null));
@@ -580,7 +583,7 @@ public class MasterDataService {
                         str(body.get("storageCondition")), str(body.get("therapeuticArea")),
                         supplied(body, "gmpCertified") ? boolOr(body.get("gmpCertified"), false) : null, id);
                 if (rows == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "产品不存在：" + id);
-                audit(actor, "MASTER_PRODUCT_UPDATE", id, "更新产品 id=" + id);
+                auditLogService.masterChange("MASTER_PRODUCT_UPDATE", "sales.product", id, before, findById("sales.product", id), body.get("reason"));
             }
         } catch (DataIntegrityViolationException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "产品编码、名称或外部标识冲突，请核对已有资料");

@@ -23,6 +23,16 @@ public class SalesTobController {
         return ApiResponse.ok(service.orderProducts(CurrentActor.current(), keyword));
     }
 
+    @GetMapping("/customers/{id}/handoff")
+    public ApiResponse<Map<String, Object>> handoff(@PathVariable long id) {
+        return ApiResponse.ok(service.handoffState(CurrentActor.current(), id));
+    }
+
+    @PostMapping("/customers/{id}/handoff")
+    public ApiResponse<Map<String, Object>> handoff(@PathVariable long id, @RequestBody Map<String, Object> body) {
+        return ApiResponse.ok(service.handoff(CurrentActor.current(), id, body));
+    }
+
     @GetMapping("/representatives")
     public ApiResponse<java.util.List<Map<String, Object>>> representatives(@RequestParam(required = false) Long customerId) {
         return ApiResponse.ok(service.representatives(CurrentActor.current(), customerId));

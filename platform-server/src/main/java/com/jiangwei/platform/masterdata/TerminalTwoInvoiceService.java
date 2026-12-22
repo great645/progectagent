@@ -228,7 +228,8 @@ public class TerminalTwoInvoiceService {
     @Transactional
     public Map<String, Object> closeTicket(long ticketId, String note, CurrentActor.Actor actor) {
         requireReviewRole(actor);
-        String trimmedNote = (note == null || note.isBlank()) ? "关闭工单" : note.trim();
+        if (note == null || note.isBlank()) throw unprocessable("请填写处置结果和关闭依据，缺证请联系接收人补充");
+        String trimmedNote = note.trim();
         if (trimmedNote.length() > 500) {
             throw unprocessable("复核/处置说明不能超过 500 个字符");
         }
@@ -760,6 +761,13 @@ public class TerminalTwoInvoiceService {
                 (warning_id, assignee_role, assignee_name, assignee_source, status, note, created_by)
                 VALUES (?, ?, ?, ?, 'OPEN', ?, ?)
                 """, warningId, role, assignee, source, note, reviewerName(actor));
+    }
+
+    public List<Map<String,Object>> history(long warningId) {
+        return jdbcTemplate.queryForList("""
+                SELECT id, ticket_id, action, from_status, to_status, actor, actor_role, note, created_at
+                FROM tw.review_history WHERE warning_id=? ORDER BY created_at DESC, id DESC
+                """, warningId);
     }
 
     private void writeHistory(long warningId, Long ticketId, String action, String fromStatus,

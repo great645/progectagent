@@ -70,9 +70,11 @@ public class SourceBuilder {
             String content = sc.content() == null ? "" : sc.content();
 
             sources.add(RagResponse.Source.builder()
+                    .kbId(doc.getKbId())
                     .chunkId(sc.id())
                     .docId(sc.chunk().getDocId())
                     .docName(doc.getFileName())
+                    .documentVersion(sc.chunk().getDocVersion())
                     .pageNum(sc.chunk().getPageNum())
                     .sectionTitle(sc.chunk().getSectionTitle())
                     .excerpt(content.substring(0, Math.min(200, content.length())))
