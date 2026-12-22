@@ -1,0 +1,33 @@
+下午2:58:46 [vite] (client) Re-optimizing dependencies because vite config has changed
+PASS mobile login
+PASS login
+PASS warning 1440
+PASS ranking 1440
+PASS sku 1440
+PASS warning 390
+PASS ranking 390
+PASS sku 390
+PASS navigation and employee drawer
+PASS source table loading, paging, retry
+PASS customer pagination and filter reset
+PASS approval chain and cancel
+PASS OA initiation
+PASS inventory confirmation
+PASS report fail and retry
+PASS review queue isolation
+PASS budget confirmation
+PASS chat draft
+PASS knowledge base, files, eval, usage
+PASS payroll creation and formula inspection
+PASS sales alias and trace empty state
+PASS FINANCE home
+PASS SUPPLY_CHAIN home
+PASS SALES_MANAGER home
+PASS MANAGEMENT home
+PASS HR home
+PASS DEPT_MANAGER home
+PASS SALES_DIRECTOR home
+PASS SALES_REP home
+PASS 404
+PASS member landing and 403
+failures 0 unexpected writes 0

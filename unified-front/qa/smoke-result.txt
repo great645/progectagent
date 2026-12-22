@@ -1,0 +1,92 @@
+PASS mobile login
+PASS login
+PASS 1440 /oa
+PASS 1440 /approval-center
+PASS 1440 /finance-approvals
+PASS 1440 /terminal-warning
+PASS 1440 /terminal-ranking
+PASS 1440 /terminal-sku
+PASS 1440 /terminal-review
+PASS 1440 /terminal-email
+PASS 1440 /sales-performance
+PASS 1440 /sales/tob
+PASS 1440 /finance
+PASS 1440 /finance/ap-reconciliation
+PASS 1440 /finance/budget
+PASS 1440 /finance/payroll-adjustments
+PASS 1440 /finance/payroll-payments
+PASS 1440 /finance/bonus
+PASS 1440 /supply-chain
+PASS 1440 /supply-chain/inventory
+PASS 1440 /supply-chain/procurement
+PASS 1440 /supply-chain/production
+PASS 1440 /supply-chain/planning
+PASS 1440 /master-data
+PASS 1440 /org
+PASS 1440 /chat
+PASS 1440 /kb
+PASS 1440 /kb/1/documents
+PASS 1440 /eval
+PASS 1440 /dashboard
+PASS 1440 /audit
+PASS 1440 /acceptance
+PASS 390 /oa
+PASS 390 /approval-center
+PASS 390 /finance-approvals
+PASS 390 /terminal-warning
+PASS 390 /terminal-ranking
+PASS 390 /terminal-sku
+PASS 390 /terminal-review
+PASS 390 /terminal-email
+PASS 390 /sales-performance
+PASS 390 /sales/tob
+PASS 390 /finance
+PASS 390 /finance/ap-reconciliation
+PASS 390 /finance/budget
+PASS 390 /finance/payroll-adjustments
+PASS 390 /finance/payroll-payments
+PASS 390 /finance/bonus
+PASS 390 /supply-chain
+PASS 390 /supply-chain/inventory
+PASS 390 /supply-chain/procurement
+PASS 390 /supply-chain/production
+PASS 390 /supply-chain/planning
+PASS 390 /master-data
+PASS 390 /org
+PASS 390 /chat
+PASS 390 /kb
+PASS 390 /kb/1/documents
+PASS 390 /eval
+PASS 390 /dashboard
+PASS 390 /audit
+PASS 390 /acceptance
+PASS warning 1440
+PASS ranking 1440
+PASS sku 1440
+PASS warning 390
+PASS ranking 390
+PASS sku 390
+PASS navigation and employee drawer
+PASS source table loading, paging, retry
+PASS customer pagination and filter reset
+PASS approval chain and cancel
+PASS OA initiation
+PASS inventory confirmation
+PASS report fail and retry
+PASS review queue isolation
+PASS budget confirmation
+PASS chat draft
+PASS knowledge base, files, eval, usage
+PASS payroll creation and formula inspection
+PASS sales alias and trace empty state
+PASS FINANCE home
+PASS SUPPLY_CHAIN home
+PASS SALES_MANAGER home
+PASS MANAGEMENT home
+PASS HR home
+PASS DEPT_MANAGER home
+PASS SALES_DIRECTOR home
+PASS SALES_REP home
+PASS 404
+PASS member landing and 403
+failures 0 unexpected writes 0
