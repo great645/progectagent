@@ -1,0 +1,2 @@
+cd D:\AAAA-ProjectAgent
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start.ps1
